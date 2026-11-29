@@ -1080,6 +1080,22 @@ test('text delivery tracking: Twilio reports back (signed); a text that did not 
   await report({ MessageSid: sid, MessageStatus: 'undelivered', ErrorCode: '30032' });
   assert.equal((hist().match(/NOT delivered/g) || []).length, 1);
   assert.equal(await report({ MessageSid: 'SMnotours', MessageStatus: 'delivered' }), 200);
+  // every driver text says to save the HaulProof number so the link turns blue
+  assert.match(sent.body, /Save this number \(888-401-7286\) in your contacts as HaulProof and the link will turn blue/);
+  // the driver texts back: signed by Twilio, kept, put on the load, emailed to who sent the text, no auto-reply
+  const inbound = async (fields, sig) => {
+    const url = B + '/api/twilio/inbound';
+    const good = crypto.createHmac('sha1', 'tok-test').update(url + Object.keys(fields).sort().map(k => k + fields[k]).join('')).digest('base64');
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': sig === undefined ? good : sig }, body: new URLSearchParams(fields).toString() });
+    return { status: r.status, text: await r.text() };
+  };
+  const msg = { From: '+19135550177', To: '+18884017286', Body: 'Running late, there by 3', NumMedia: '0', MessageSid: 'SMin1' };
+  assert.equal((await inbound(msg, 'forged')).status, 403, 'only Twilio can post a reply');
+  const got = await inbound(msg);
+  assert.equal(got.status, 200); assert.match(got.text, /<Response\/>/);
+  const inRow = db.prepare('SELECT * FROM sms_inbox WHERE twilioSid = ?').get('SMin1');
+  assert.equal(inRow.body, 'Running late, there by 3'); assert.equal(inRow.notified, 'disp@test.example'); assert.equal(inRow.loadId, lid);
+  assert.match(hist(), /Text from Tess Track \(913-555-0177\) to the HaulProof number: "Running late, there by 3"/);
 });
 
 test('check-on list: pickup close and the driver not "On my way" (or no driver, or past pickup) lists the load with numbers to call; emailed once per reason', async () => {

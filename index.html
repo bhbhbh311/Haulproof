@@ -3552,7 +3552,7 @@
     let n = String(d.phone || '').replace(/\D/g, ''); if (n.length === 10) n = '1' + n;
     const first = String(d.name || '').trim().split(/\s+/)[0], co = (user && user.orgName) || 'dispatch';
     // Short, with the link on its own last line: iMessage then shows a HaulProof preview card instead of a raw address
-    const body = co + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link, pick your own PIN, and your loads show up there.\n' + d.link;
+    const body = co + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link, pick your own PIN, and your loads show up there. Save my number in your contacts and the link will turn blue so you can tap it.\n' + d.link;
     return 'sms:' + (n ? '+' + n : '') + '?&body=' + encodeURIComponent(body);
   }
   // The "Text link" control: with Twilio on and a phone # saved, a button that texts from the server (works on a PC);

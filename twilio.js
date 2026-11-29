@@ -27,6 +27,11 @@ function toE164(phone) {
 
 class SmsError extends Error {}
 
+// iPhones and many Androids don't make links tappable in a text from an unknown number. Every driver text says so:
+// save the HaulProof number and the link turns blue.
+const fromDisplay = () => { const n = String(process.env.TWILIO_FROM || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return n.length === 10 ? n.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') : ''; };
+const saveNumberLine = () => 'Save this number' + (fromDisplay() ? ' (' + fromDisplay() + ')' : '') + ' in your contacts as HaulProof and the link will turn blue so you can tap it.';
+
 // callbackBase: the site's own address (https://haulproofepod.com); Twilio posts the delivery result there.
 async function sendText({ to, body, orgId = null, driverId = null, sentBy = null, loadId = null, notifyEmail = null, link = null, driverName = null, callbackBase = null }, { fetchFn = fetch } = {}) {
   if (!configured()) throw new SmsError('Texting isn’t set up yet (Twilio settings in Render)');
@@ -110,7 +115,48 @@ function statusRoute(originOf) {
     }
     res.status(200).send('ok');
   });
+
+  // ---- A driver texts the HaulProof number back: POST /api/twilio/inbound (Twilio's "A message comes in" webhook) ----
+  // Signed like the delivery report. The reply is emailed to whoever last texted that number from HaulProof (else the
+  // master admin), goes on the driver's latest load history, and is kept in sms_inbox. STOP / HELP and the like are
+  // answered by Twilio itself; we log them and tell the sender, but don't reply. The empty <Response/> = no auto-reply.
+  router.post('/inbound', express.urlencoded({ extended: false }), (req, res) => {
+    const p = req.body || {};
+    if (!signatureOk(originOf(req) + req.originalUrl, p, req.get('X-Twilio-Signature'))) return res.status(403).send('bad signature');
+    const from = toE164(p.From) || String(p.From || '');
+    const body = String(p.Body || '').trim();
+    const media = []; for (let i = 0; i < Math.min(10, Number(p.NumMedia) || 0); i++) if (p['MediaUrl' + i]) media.push(String(p['MediaUrl' + i]));
+    const last = db.prepare(`SELECT * FROM sms_log WHERE toNumber = ? ORDER BY at DESC LIMIT 1`).get(from);
+    const ten = from.replace(/\D/g, '').slice(-10);
+    const drv = db.prepare(`SELECT id, name, orgId FROM drivers WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),'-',''),' ',''),'(',''),')',''),'.','') LIKE ? ORDER BY active DESC LIMIT 1`).get('%' + ten);
+    const who = (drv && drv.name) || (last && last.driverName) || 'Unknown sender';
+    const ph = fmtPhone(from);
+    const load = (drv && db.prepare(`SELECT id, orgId, poNumber, loadNumber FROM loads WHERE assignedDriverId = ? ORDER BY createdAt DESC LIMIT 1`).get(drv.id))
+      || (last && last.loadId ? db.prepare(`SELECT id, orgId, poNumber, loadNumber FROM loads WHERE id = ?`).get(last.loadId) : null);
+    const keyword = /^(stop|stopall|unsubscribe|cancel|end|quit|start|unstop|yes|help|info)$/i.test(body);
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS sms_inbox (id TEXT PRIMARY KEY, fromNumber TEXT, body TEXT, media TEXT, driverId TEXT, driverName TEXT, loadId TEXT, notified TEXT, twilioSid TEXT, at INTEGER NOT NULL)`);
+    } catch (e) {}
+    const to = [last && last.notifyEmail, process.env.SUPERADMIN_EMAIL].filter(Boolean)[0] || null;
+    try {
+      db.prepare(`INSERT INTO sms_inbox (id, fromNumber, body, media, driverId, driverName, loadId, notified, twilioSid, at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+        .run(crypto.randomUUID(), from, body, media.length ? JSON.stringify(media) : null, drv ? drv.id : null, who, load ? load.id : null, to, p.MessageSid ? String(p.MessageSid) : null, Date.now());
+    } catch (e) { console.error('sms inbox', e.message); }
+    const what = load ? `load ${load.loadNumber && load.loadNumber !== load.poNumber ? load.loadNumber + ' (PO ' + load.poNumber + ')' : load.poNumber}` : '';
+    if (load) {
+      try { require('./events').logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'note', actor: who,
+        detail: `Text from ${who} (${ph}) to the HaulProof number: "${body.slice(0, 300)}"` + (media.length ? ` (+${media.length} picture${media.length === 1 ? '' : 's'})` : '') }); } catch (e) {}
+    }
+    if (to) {
+      require('./mailer').sendMail({ to, subject: `Text from ${who} (${ph})${what ? ' about ' + what : ''}: ${body.slice(0, 60) || '(picture)'}`,
+        text: `${who} (${ph}) texted the HaulProof number:\n\n"${body || '(no text)'}"\n` + (media.length ? `\nPictures:\n${media.join('\n')}\n` : '') +
+          (keyword ? `\n(That's an automatic keyword: Twilio answers STOP/HELP/START on its own. After STOP, HaulProof can't text this number until they text START.)\n` : '') +
+          (what ? `\nTheir latest load in HaulProof: ${what}.\n` : '') +
+          `\nTo answer, text or call ${who} at ${ph} from your phone. Replies to this email don't reach the driver.` }).catch(() => {});
+    }
+    res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response/>');
+  });
   return router;
 }
 
-module.exports = { configured, toE164, sendText, SmsError, statusRoute, signatureOk };
+module.exports = { configured, toE164, sendText, SmsError, statusRoute, signatureOk, saveNumberLine };

@@ -893,7 +893,7 @@ router.post('/:id/text-link', requireAuth, requireDriverManager, async (req, res
 });
 // The text itself: short, with the link on its own last line so phones show a preview card.
 function driverLinkSms(first, orgName, link) {
-  return (orgName || 'Dispatch') + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link, pick your own PIN, and your loads show up there. Reply STOP to opt out.\n' + link;
+  return (orgName || 'Dispatch') + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link, pick your own PIN, and your loads show up there. ' + require('./twilio').saveNumberLine() + ' Reply STOP to opt out.\n' + link;
 }
 async function textDriverLink(req, res, d, orgName) {
   const T = require('./twilio');
@@ -906,7 +906,7 @@ async function textDriverLink(req, res, d, orgName) {
     const me = String(req.user.email || '');
     const cur = db.prepare(`SELECT id FROM loads WHERE assignedDriverId = ? ORDER BY createdAt DESC LIMIT 1`).get(d.id);
     const r = await T.sendText({ to: d.phone, body: driverLinkSms(first, orgName, link), orgId: req.user.orgId || null, driverId: d.id, sentBy: me || null,
-      loadId: cur ? cur.id : null, notifyEmail: me && !/^haulproofhelp\+/i.test(me) ? me : null, link, driverName: d.name,
+      loadId: cur ? cur.id : null, notifyEmail: me && !/^haulproofhelp\+/i.test(me) ? me : (process.env.SUPERADMIN_EMAIL || null), link, driverName: d.name,
       callbackBase: require('./invite').originOf(req) });
     return res.json({ ok: true, sentTo: r.to, status: r.status });
   } catch (e) {
