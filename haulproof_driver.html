@@ -962,7 +962,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-11-25c";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-11-29a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   function loadUnlock(){ var u=lsGet("hp_unlock",null); return (u && u.key===currentKey()) ? (u.unlock||"") : ""; }
   function saveUnlock(v){ lsSet("hp_unlock",{key:currentKey(), unlock:v}); }
@@ -3367,11 +3367,13 @@ window.__startApp=function(){
     return new Promise(function(res,rej){
       var im=new Image();
       im.onload=function(){
-        var maxD=3100, w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, maxD/Math.max(w,h));
+        // 2200 px on the long side ≈ 200 dpi on a letter page: every line of a BOL stays readable, and a page is
+        // ~0.4-0.9 MB instead of 2-3 MB, so a multi-page signed copy still fits as an email attachment.
+        var maxD=2200, w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, maxD/Math.max(w,h));
         var cw=Math.max(1,Math.round(w*s)), ch=Math.max(1,Math.round(h*s));
         var c=document.createElement("canvas"); c.width=cw; c.height=ch;
-        var g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cw,ch); g.drawImage(im,0,0,cw,ch);
-        res({dataUrl:c.toDataURL("image/jpeg",0.95), w:cw, h:ch});
+        var g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cw,ch); g.imageSmoothingQuality="high"; g.drawImage(im,0,0,cw,ch);
+        res({dataUrl:c.toDataURL("image/jpeg",0.8), w:cw, h:ch});
       };
       im.onerror=function(){ rej(new Error("decode failed")); };
       im.src=dataUrl;

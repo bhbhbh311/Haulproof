@@ -69,6 +69,7 @@ function getTransport() {
 // The built-in HaulProof Help logins (haulproofhelp+<company>@haulproofepod.com) are sign-in identities, not mailboxes:
 // a signed copy sent to one bounces (550 5.1.10 RecipientNotFound). Never send them document copies.
 const isHelpAddress = (e) => /^haulproofhelp\+/i.test(String(e || '').trim());
+const ATTACH_SHRINK_OVER = 2.7 * 1024 * 1024;   // just under what graphmail.js can attach in one request
 async function emailPodCopy({ to, pod, filePath, contentBytes }) {
   to = (to || []).filter(e => !isHelpAddress(e));
   if (!to.length) return { sent: false, reason: 'no recipients' };
@@ -79,6 +80,16 @@ async function emailPodCopy({ to, pod, filePath, contentBytes }) {
     console.log(`[mailer] POD ${pod.id}: all ${blocked.length} recipient(s) opted out — nothing sent`);
     return { sent: false, reason: 'all recipients opted out', blocked };
   }
+  // A photo PDF too big to attach (over ~2.8 MB, e.g. a lossless phone scan) gets its photos re-saved smaller for the
+  // email; the copy on file is untouched. If it still won't fit, the download-link fallback below takes over.
+  try {
+    const size = contentBytes ? contentBytes.length : (filePath ? require('fs').statSync(filePath).size : 0);
+    if (size > ATTACH_SHRINK_OVER) {
+      const orig = contentBytes ? Buffer.from(contentBytes) : require('fs').readFileSync(filePath);
+      const r = await require('./pdfshrink').shrinkPdf(orig);
+      if (r.changed) { console.log(`[mailer] POD ${pod.id}: photos shrunk for email ${(orig.length / 1048576).toFixed(1)} MB -> ${(r.bytes.length / 1048576).toFixed(1)} MB`); contentBytes = r.bytes; }
+    }
+  } catch (e) { console.error('[mailer] shrink POD', pod.id, e.message); }
   const from = fromAddr();
   const LF = require('./loadfields');
   const subject = `Signed delivery receipt — ${pod.poNumber ? LF.term(pod.orgId, 'poNumber', true) + ' ' + pod.poNumber : LF.term(pod.orgId, 'loadNumber', true) + ' ' + (pod.loadNumber || pod.id)}`;
