@@ -1096,6 +1096,16 @@ test('text delivery tracking: Twilio reports back (signed); a text that did not 
   const inRow = db.prepare('SELECT * FROM sms_inbox WHERE twilioSid = ?').get('SMin1');
   assert.equal(inRow.body, 'Running late, there by 3'); assert.equal(inRow.notified, 'disp@test.example'); assert.equal(inRow.loadId, lid);
   assert.match(hist(), /Text from Tess Track \(913-555-0177\) to the HaulProof number: "Running late, there by 3"/);
+  // passed on from the FMS (Twilio signed the FMS's URL): accepted only from the trusted FMS address
+  const relayed = async (signedUrl, fields) => {
+    const s = crypto.createHmac('sha1', 'tok-test').update(signedUrl + Object.keys(fields).sort().map(k => k + fields[k]).join('')).digest('base64');
+    return (await fetch(B + '/api/twilio/inbound', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': s, 'X-Twilio-Signed-Url': signedUrl }, body: new URLSearchParams(fields).toString() })).status;
+  };
+  const m2 = { From: '+19135550177', Body: 'Unloaded', NumMedia: '0', MessageSid: 'SMin2' };
+  assert.equal(await relayed('https://haulprooffms.onrender.com/api/sms/incoming', m2), 200);
+  assert.ok(db.prepare('SELECT 1 FROM sms_inbox WHERE twilioSid = ?').get('SMin2'));
+  assert.equal(await relayed('https://evil.example/api/sms/incoming', { ...m2, MessageSid: 'SMin3' }), 403);
+  assert.equal(await relayed('https://haulprooffms.onrender.com/other', { ...m2, MessageSid: 'SMin4' }), 403);
 });
 
 test('check-on list: pickup close and the driver not "On my way" (or no driver, or past pickup) lists the load with numbers to call; emailed once per reason', async () => {

@@ -122,7 +122,18 @@ function statusRoute(originOf) {
   // answered by Twilio itself; we log them and tell the sender, but don't reply. The empty <Response/> = no auto-reply.
   router.post('/inbound', express.urlencoded({ extended: false }), (req, res) => {
     const p = req.body || {};
-    if (!signatureOk(originOf(req) + req.originalUrl, p, req.get('X-Twilio-Signature'))) return res.status(403).send('bad signature');
+    // Twilio posts replies to the FMS (the number's one webhook), which passes them on here with Twilio's signature and
+    // the URL Twilio signed. Accept that only for an FMS address we trust and its incoming-text path.
+    const sig = req.get('X-Twilio-Signature');
+    let ok = signatureOk(originOf(req) + req.originalUrl, p, sig);
+    if (!ok && req.get('X-Twilio-Signed-Url')) {
+      try {
+        const u = new URL(req.get('X-Twilio-Signed-Url'));
+        const trusted = (process.env.TWILIO_RELAY_ORIGINS || 'https://haulprooffms.onrender.com').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
+        if (trusted.includes(u.origin) && u.pathname === '/api/sms/incoming') ok = signatureOk(u.href, p, sig);
+      } catch (e) {}
+    }
+    if (!ok) return res.status(403).send('bad signature');
     const from = toE164(p.From) || String(p.From || '');
     const body = String(p.Body || '').trim();
     const media = []; for (let i = 0; i < Math.min(10, Number(p.NumMedia) || 0); i++) if (p['MediaUrl' + i]) media.push(String(p['MediaUrl' + i]));
