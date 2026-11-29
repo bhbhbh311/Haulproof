@@ -148,10 +148,14 @@ function statusRoute(originOf) {
     try {
       db.exec(`CREATE TABLE IF NOT EXISTS sms_inbox (id TEXT PRIMARY KEY, fromNumber TEXT, body TEXT, media TEXT, driverId TEXT, driverName TEXT, loadId TEXT, notified TEXT, twilioSid TEXT, at INTEGER NOT NULL)`);
     } catch (e) {}
-    const to = [last && last.notifyEmail, process.env.SUPERADMIN_EMAIL].filter(Boolean)[0] || null;
+    // Who sent the text (else the master admin), plus anyone in SMS_REPLY_CC (comma-separated) on every reply.
+    const first = [last && last.notifyEmail, process.env.SUPERADMIN_EMAIL].filter(Boolean)[0] || null;
+    const cc = String(process.env.SMS_REPLY_CC || '').split(',').map(s => s.trim()).filter(Boolean);
+    const toList = [...new Set([first, ...cc].filter(Boolean).map(s => s.toLowerCase()))];
+    const to = toList.length ? toList : null;
     try {
       db.prepare(`INSERT INTO sms_inbox (id, fromNumber, body, media, driverId, driverName, loadId, notified, twilioSid, at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-        .run(crypto.randomUUID(), from, body, media.length ? JSON.stringify(media) : null, drv ? drv.id : null, who, load ? load.id : null, to, p.MessageSid ? String(p.MessageSid) : null, Date.now());
+        .run(crypto.randomUUID(), from, body, media.length ? JSON.stringify(media) : null, drv ? drv.id : null, who, load ? load.id : null, toList.join(', ') || null, p.MessageSid ? String(p.MessageSid) : null, Date.now());
     } catch (e) { console.error('sms inbox', e.message); }
     const what = load ? `load ${load.loadNumber && load.loadNumber !== load.poNumber ? load.loadNumber + ' (PO ' + load.poNumber + ')' : load.poNumber}` : '';
     if (load) {
