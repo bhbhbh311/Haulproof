@@ -765,6 +765,36 @@ test('short driver link: /go/<code> opens the driver app with that driver\'s key
   assert.equal(card.status, 200); assert.equal(card.headers.get('content-type'), 'image/png');
 });
 
+test('field names shown to other companies: "BOL # (PO #)", but a swap (PO # called "Load #") shows without the contradicting brackets', () => {
+  const LF = require('../loadfields');
+  const org = 'lbl-test-' + Date.now();
+  LF.setLabel(org, 'poNumber', 'BOL #', 'test');
+  assert.deepEqual(LF.shared(org), { poNumber: 'BOL # (PO #)' });
+  LF.setLabel(org, 'poNumber', 'Load #', 'test'); LF.setLabel(org, 'loadNumber', 'PO #', 'test');
+  assert.deepEqual(LF.shared(org), { poNumber: 'Load #', loadNumber: 'PO #' });
+});
+
+test('a company whose second number is "PO #": it IS the pickup PO (either one sets both), never a copy of the load #', async () => {
+  const api = await login('ship@test.example');
+  const org = db.prepare("SELECT orgId FROM users WHERE email = 'ship@test.example'").get().orgId;
+  const LF = require('../loadfields');
+  LF.setLabel(org, 'poNumber', 'Load #', 'test'); LF.setLabel(org, 'loadNumber', 'PO #', 'test');
+  try {
+    const a = (await api('POST', '/api/loads', { poNumber: 'SW-1', pickupPo: '403366', deliveryPo: 'D-9' })).body.load;
+    let r = db.prepare('SELECT loadNumber, pickupPo, deliveryPo FROM loads WHERE id = ?').get(a.id);
+    assert.deepEqual([r.loadNumber, r.pickupPo, r.deliveryPo], ['403366', '403366', 'D-9'], 'pickup PO fills PO #');
+    await api('PUT', '/api/loads/' + a.id, { loadNumber: '777', pickupPo: '403366' });   // edited "PO #" only (auto-save re-sends the other)
+    r = db.prepare('SELECT loadNumber, pickupPo FROM loads WHERE id = ?').get(a.id);
+    assert.deepEqual([r.loadNumber, r.pickupPo], ['777', '777']);
+    await api('PUT', '/api/loads/' + a.id, { loadNumber: '777', pickupPo: '888' });      // edited "Pickup PO" only
+    r = db.prepare('SELECT loadNumber, pickupPo FROM loads WHERE id = ?').get(a.id);
+    assert.deepEqual([r.loadNumber, r.pickupPo], ['888', '888']);
+    // the old sync's "load # 125463 on PO 125463-0" is not a pickup PO
+    const b = (await api('POST', '/api/loads', { poNumber: '125463-0', loadNumber: '125463' })).body.load;
+    assert.equal(db.prepare('SELECT pickupPo FROM loads WHERE id = ?').get(b.id).pickupPo, null);
+  } finally { LF.setLabel(org, 'poNumber', '', 'test'); LF.setLabel(org, 'loadNumber', '', 'test'); }
+});
+
 test('a driver taps their link: dispatch sees when (driver list + the load\'s history), before any PIN; link previews and repeat taps don\'t add lines', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Tap Test Tom', phone: '816-555-0191' })).body.driver;

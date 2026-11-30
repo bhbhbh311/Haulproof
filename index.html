@@ -2026,6 +2026,8 @@
   const LABEL_DEFAULTS = { poNumber: 'PO #', loadNumber: 'Load #', customer: 'Customer', receiver: 'Delivered to', salesRep: 'Sales rep', driver: 'Driver', truck: 'Truck' };
   let orgLabels = Object.assign({}, LABEL_DEFAULTS);
   function lbl(k) { return orgLabels[k] || LABEL_DEFAULTS[k] || k; }
+  // A load's second number (Load #, or whatever the company calls it), blank when it only repeats the PO #
+  function otherNum(x) { const n = String((x && x.loadNumber) || '').trim(), p = String((x && x.poNumber) || '').trim(); return n && n !== p && !p.startsWith(n + '-') ? n : ''; }
   // Renamed fields show everywhere: "#" names (PO #, Load #) are swapped wherever they appear; the others only where a
   // label or heading is exactly that word, so sentences that happen to say "customer" are left alone.
   let _relabelOn = false, _relabelObs = null;
@@ -5157,13 +5159,17 @@
     const rows = [];
     // Another company's load: show their names for its fields with the standard name after ("BOL # (PO #)")
     const _own = _ldOwnerLabels || {};
-    rows.push([_own.poNumber ? '<span data-nolbl>Customer ' + esc(_own.poNumber) + '</span>' : 'Customer PO #', esc(curLoad.poNumber) || '—']);
-    rows.push([_own.loadNumber ? '<span data-nolbl>' + esc(_own.loadNumber) + '</span>' : esc(lbl('loadNumber')), esc(curLoad.loadNumber) || '—']);
+    // (an owner that calls its PO # "Load #" gets just that: "Customer Load #" would read as the customer's number)
+    rows.push([_own.poNumber ? '<span data-nolbl>' + (/\(/.test(_own.poNumber) ? 'Customer ' : '') + esc(_own.poNumber) + '</span>' : 'Customer PO #', esc(curLoad.poNumber) || '—']);
+    // The second number only when it's a different number (a copy of the first one is just noise)
+    rows.push([_own.loadNumber ? '<span data-nolbl>' + esc(_own.loadNumber) + '</span>' : esc(lbl('loadNumber')), esc(otherNum(curLoad)) || '—']);
     if (curLoad.customer) rows.push(['Customer', esc(curLoad.customer)]);
     // Pickup and delivery: city, state and that end's own PO #, if any
     const _end = (place, po) => (place ? '<b>' + esc(place) + '</b>' : '<span style="color:var(--muted);">city not set</span>')
       + (po ? ' · <span data-nolbl style="color:var(--muted);">PO #</span> <b>' + esc(po) + '</b>' : '');   // the shipper's/receiver's PO, never renamed
-    if (curLoad.origin || curLoad.pickupPo) rows.push(['<span data-nolbl>Pickup at</span>', _end(curLoad.origin, curLoad.pickupPo)]);
+    // (the pickup PO isn't repeated here when it's already the load's PO # line above)
+    const _puPo = curLoad.pickupPo && curLoad.pickupPo !== otherNum(curLoad) ? curLoad.pickupPo : '';
+    if (curLoad.origin || _puPo) rows.push(['<span data-nolbl>Pickup at</span>', _end(curLoad.origin, _puPo)]);
     if (curLoad.destination || curLoad.deliveryPo) rows.push(['<span data-nolbl>Deliver to</span>', _end(curLoad.destination, curLoad.deliveryPo)]);
     // Consignee lives on each stop now (via the stop's receiver / delivered-to), not on the load.
     const asg = [];
@@ -7918,7 +7924,7 @@
           ? '<span style="color:var(--muted);">↳</span>'
           : (x.loadId?`<a href="#" class="poHist" data-load="${x.loadId}" title="Open load" style="color:var(--primary);font-weight:700;text-decoration:none;">${esc(x.poNumber)||'—'}</a>`:(esc(x.poNumber) || '—'));
         return `<tr class="${childCls?(childCls+' hide'):''}"${childCls?' style="background:var(--primary-soft);"':''}>
-          <td class="mono">${poCell}</td><td class="mono">${childCls?'':(esc(x.loadNumber) || '—')}</td>
+          <td class="mono">${poCell}</td><td class="mono">${childCls?'':(esc(otherNum(x)) || '—')}</td>
           <td>${esc(x.consignee) || esc(x.receiverName) || '—'}${x.driver ? `<div style="color:var(--muted);font-size:12px;">✍ ${esc(x.driver)}</div>` : ''}</td><td>${`<span style="display:inline-block;background:var(--primary);color:#fff;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;margin-right:6px;">Stop ${x.stopNumber || 1}</span>`}${esc(x.docType) || 'BOL'}</td>
           <td><span class="chip ${x.status}">${x.status === 'prepared' ? 'Ready to sign' : x.status === 'signed' ? 'Signed' : x.status === 'emailed' ? 'Emailed' : 'On file'}</span></td>
           <td style="font-size:12px;color:var(--muted);white-space:nowrap;">${x.uploadedAt ? new Date(x.uploadedAt).toLocaleDateString() : '—'}</td>
@@ -7952,7 +7958,7 @@
           </div>` : '';
         html += `<tr class="cmGrpHead" data-cls="${cls}" data-load="${g.loadId||''}" style="cursor:pointer;background:var(--primary-soft);">
           <td class="mono"><span class="cmGrpCaret" data-cls="${cls}" style="display:inline-block;width:12px;color:var(--muted);">▸</span> <b style="color:var(--primary);font-weight:800;">${esc(g.poNumber)||'—'}</b></td>
-          <td class="mono">${esc(g.loadNumber)||'—'}</td>
+          <td class="mono">${esc(otherNum(g))||'—'}</td>
           <td colspan="3" style="color:var(--muted);">${esc(summary)}</td>
           <td><span class="chip prepared">${g.docs.length} stops</span></td>
           <td style="white-space:nowrap;text-align:right;">${headAssign}</td>
@@ -8559,7 +8565,7 @@
         ? '<span style="color:var(--muted);">↳</span>'
         : (x.loadId?`<a href="#" class="poHist" data-load="${x.loadId}" title="Open load" style="color:var(--primary);font-weight:700;text-decoration:none;">${esc(x.poNumber)||'—'}</a>`:(esc(x.poNumber)||'—'));
       return `<tr class="${childCls?(childCls+' hide'):''}"${childCls?' style="background:var(--primary-soft);"':''}>
-      <td class="mono">${poCell}</td><td class="mono">${childCls?'':(esc(x.loadNumber)||'—')}</td>
+      <td class="mono">${poCell}</td><td class="mono">${childCls?'':(esc(otherNum(x))||'—')}</td>
       <td>${esc(x.consignee)||esc(x.receiverName)||'—'}${x.driver?`<div style="color:var(--muted);font-size:12px;">✍ ${esc(x.driver)}</div>`:''}</td><td>${`<span style="display:inline-block;background:var(--primary);color:#fff;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;margin-right:6px;">Stop ${x.stopNumber || 1}</span>`}${x.docType||'BOL'}</td>
       <td>${(x.status==='signed'||x.status==='emailed')?(x.signedAt?new Date(x.signedAt).toLocaleString():'—')+(x.mapUrl?` <a href="${x.mapUrl}" target="_blank" rel="noopener" title="Signing location in Google Maps${x.gpsAcc?(' · ~'+x.gpsAcc+'m accuracy'):''}" style="white-space:nowrap;">📍 Map</a>${gpsSrcLabel(x)}`:''):'<span style="color:var(--muted);">Not signed yet</span>'}</td>
       <td><span class="chip ${x.status}">${x.status==='awaiting_build'?'From driver — needs setup':x.status==='prepared'?'Ready to sign':x.status==='signed'?'Signed':x.status==='emailed'?'Emailed':'On file'}</span></td>
@@ -8599,7 +8605,7 @@
         : (curName ? `<span style="font-size:12px;color:var(--muted);">Driver: <b style="color:var(--ink,var(--ink));font-weight:700;">${esc(curName)}</b></span>` : '');
       html += `<tr class="grpHead" data-cls="${cls}" data-load="${g.loadId||''}" style="cursor:pointer;background:var(--primary-soft);">
         <td class="mono"><span class="grpCaret" data-cls="${cls}" style="display:inline-block;width:12px;color:var(--muted);">▸</span> <b style="color:var(--primary);font-weight:800;">${esc(g.poNumber)||'—'}</b></td>
-        <td class="mono">${esc(g.loadNumber)||'—'}</td>
+        <td class="mono">${esc(otherNum(g))||'—'}</td>
         <td colspan="3" style="color:var(--muted);">${esc(summary)}</td>
         <td><span class="chip prepared">${g.docs.length} stops</span></td>
         <td style="white-space:nowrap;">${headAssign}</td>
@@ -9255,7 +9261,7 @@
       const d = await api('/api/pods/received' + (q ? ('?q=' + encodeURIComponent(q)) : ''));
       const rows = d.results || [];
       if (!rows.length){ box.innerHTML = '<tr><td colspan="5" class="empty">No delivered documents yet.</td></tr>'; return; }
-      box.innerHTML = rows.map(r => `<tr><td class="mono">${esc(r.poNumber||'')}</td><td class="mono">${esc(r.loadNumber||'')}</td><td>${esc(r.shipperName||r.driver||r.consignee||'')}</td><td>${r.signedAt?new Date(r.signedAt).toLocaleDateString():''}</td><td><a href="${r.fileUrl}" target="_blank" rel="noopener">View</a></td></tr>`).join('');
+      box.innerHTML = rows.map(r => `<tr><td class="mono">${esc(r.poNumber||'')}</td><td class="mono">${esc(otherNum(r))}</td><td>${esc(r.shipperName||r.driver||r.consignee||'')}</td><td>${r.signedAt?new Date(r.signedAt).toLocaleDateString():''}</td><td><a href="${r.fileUrl}" target="_blank" rel="noopener">View</a></td></tr>`).join('');
     } catch(e){ box.innerHTML = '<tr><td colspan="5" class="empty">Could not load documents.</td></tr>'; }
   }
   if ($('recvRefresh')) $('recvRefresh').onclick = loadReceived;

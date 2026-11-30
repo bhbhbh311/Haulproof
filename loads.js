@@ -80,9 +80,25 @@ function defaultPodMode(orgId, customerId) {
   } catch (e) { return null; }
 }
 
+// A company that calls its second number "PO #" (Callahan: main number = "Load #", the load # itself) uses it for the
+// pickup's PO #, so the two are one number: setting either sets both. Only the one that changed is copied, so an
+// auto-save that re-sends both untouched values changes nothing. `load` is the current load (null when creating).
+function pickupPoIsSecondNumber(orgId, load, b) {
+  try { if (require('./loadfields').labels(orgId).loadNumber !== 'PO #') return; } catch (e) { return; }
+  const v = x => String(x == null ? '' : x).trim() || null;
+  const lChanged = b.loadNumber !== undefined && v(b.loadNumber) !== v(load && load.loadNumber);
+  const pChanged = b.pickupPo !== undefined && v(b.pickupPo) !== v(load && load.pickupPo);
+  // A "second number" that's just the load # again (125541, or 125463 on PO 125463-0) is not a pickup PO
+  const po = v(b.poNumber !== undefined ? b.poNumber : load && load.poNumber) || '';
+  const isLoadNo = x => !!x && (x === po || po.startsWith(x + '-'));
+  if (pChanged && !lChanged) b.loadNumber = v(b.pickupPo) || '';
+  else if (lChanged && !pChanged && !isLoadNo(v(b.loadNumber))) b.pickupPo = v(b.loadNumber) || '';
+}
+
 // Create/name a load (PO# is the primary identifier, unique per customer).
 router.post('/', requireAuth, (req, res) => {
   const orgId = myOrg(req);
+  if (req.body) pickupPoIsSecondNumber(orgId, null, req.body);
   const { loadNumber, poNumber, customer, consignee, origin, destination } = req.body || {};
   const instructions = String((req.body || {}).instructions || '').trim().slice(0, 4000) || null;
   const asked = podModeIn((req.body || {}).podMode), chosen = asked ? podModeFor(orgId, asked) : null;
@@ -499,6 +515,7 @@ router.put('/:id', requireAuth, (req, res) => {
     return res.json({ load: loadOut(load, req) });
   }
   const b = req.body || {};
+  pickupPoIsSecondNumber(load.orgId, load, b);
   const loadNumber = (b.loadNumber !== undefined) ? ((b.loadNumber || '').trim() || null) : load.loadNumber;
   const consignee = (b.consignee !== undefined) ? ((b.consignee || '').trim() || null) : load.consignee;
   let poNumber = load.poNumber;

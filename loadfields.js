@@ -119,7 +119,10 @@ function term(orgId, field, short = false) {
   return own === std ? cut(std) : `${cut(own)} (${cut(std)})`;
 }
 // Standard names next to the owner's on screens where two companies meet: { field: "BOL # (PO #)" } for renamed ones only
-function shared(orgId) { const l = labels(orgId), out = {}; Object.keys(RENAMABLE).forEach(k => { if (l[k] !== RENAMABLE[k]) out[k] = `${l[k]} (${RENAMABLE[k]})`; }); return out; }
+// Another company's names for a load's fields, with the standard name after: "BOL # (PO #)". Not when the name IS one of
+// the standard "#" names (a company that calls its PO # "Load #"): "Load # (PO #)" would say the opposite of itself.
+const STD_HASH = new Set(Object.values(RENAMABLE).filter(v => v.endsWith('#')));
+function shared(orgId) { const l = labels(orgId), out = {}; Object.keys(RENAMABLE).forEach(k => { if (l[k] !== RENAMABLE[k]) out[k] = STD_HASH.has(l[k]) ? l[k] : `${l[k]} (${RENAMABLE[k]})`; }); return out; }
 
 // ---------- settings + who changed them ----------
 db.exec(`CREATE TABLE IF NOT EXISTS load_field_changes (id INTEGER PRIMARY KEY, orgId TEXT NOT NULL, detail TEXT NOT NULL, byName TEXT, at INTEGER NOT NULL)`);
