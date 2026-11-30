@@ -140,11 +140,30 @@ function maskEmail(e) {
   const name = s.slice(0, at), dom = s.slice(at);
   return (name[0] || '') + '***' + (name.length > 1 ? name[name.length - 1] : '') + dom;
 }
-router.post('/forgot-pin', (req, res) => {
+// Drivers rarely have an email on file but nearly always a cell #, so a temporary PIN is TEXTED to the phone on file
+// first (when texting is set up), then emailed, then support is asked. The text log keeps the message with the PIN
+// blanked out. At most one reset text per driver a minute, so repeated taps don't run up texts.
+function maskPhone(p) { const n = String(p || '').replace(/\D/g, ''); return n.length >= 4 ? '(***) ***-' + n.slice(-4) : 'your phone'; }
+const _lastPinText = new Map();
+router.post('/forgot-pin', async (req, res) => {
   const r = resolveKey(req);
   if (!r || !r.driver) return res.status(401).json({ error: 'This link is not valid' });
   const d = r.driver;
   const orgName = r.org ? r.org.name : '';
+  const T = require('./twilio');
+  let textErr = null;
+  if (d.phone && T.configured()) {
+    const last = _lastPinText.get(d.id) || 0;
+    if (Date.now() - last < 60 * 1000) return res.json({ ok: true, texted: true, to: maskPhone(d.phone), recent: true });
+    const temp = String(1000 + Math.floor(Math.random() * 9000));
+    const msg = t => `${orgName || 'HaulProof'}: your temporary HaulProof PIN is ${t}. Enter it on your driver link, then pick your own PIN. If you didn't ask for this, call your dispatcher.`;
+    try {
+      await T.sendText({ to: d.phone, body: msg(temp), logBody: msg('****'), orgId: d.orgId || null, driverId: d.id, sentBy: 'driver: forgot PIN', driverName: d.name });
+      db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
+      _lastPinText.set(d.id, Date.now());
+      return res.json({ ok: true, texted: true, to: maskPhone(d.phone) });
+    } catch (e) { textErr = e.message; }   // fall through to email / support
+  }
   if (d.email) {
     const temp = String(1000 + Math.floor(Math.random() * 9000));   // fresh 4-digit temporary PIN
     db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
@@ -159,7 +178,7 @@ router.post('/forgot-pin', (req, res) => {
   sendMail({
     to: helpEmail(),
     subject: 'HaulProof help request — driver PIN reset',
-    text: `Driver "${d.name || '(unnamed)'}"${orgName ? ' at ' + orgName : ''} tapped "Forgot PIN" but has no email on file, so an automatic reset couldn't be sent.\n\nPlease reset this driver's PIN from the portal (Drivers → Edit → Reset PIN); they pick a new one the next time they open their link.\n\n— Sent automatically from the HaulProof driver app.`,
+    text: `Driver "${d.name || '(unnamed)'}"${orgName ? ' at ' + orgName : ''}${d.phone ? ' (' + d.phone + ')' : ''} tapped "Forgot PIN", but ${textErr ? 'the reset text didn’t go through (' + textErr + ') and there is no email on file' : d.phone ? 'texting isn’t set up and there is no email on file' : 'there is no cell # or email on file'}, so an automatic reset couldn't be sent.\n\nPlease reset this driver's PIN from the portal (Drivers → Edit → Reset PIN); they pick a new one the next time they open their link.\n\n— Sent automatically from the HaulProof driver app.`,
   });
   res.json({ ok: true, emailed: false, helpSent: true });
 });

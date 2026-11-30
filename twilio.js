@@ -33,7 +33,8 @@ const fromDisplay = () => { const n = String(process.env.TWILIO_FROM || '').repl
 const saveNumberLine = () => 'Save this number' + (fromDisplay() ? ' (' + fromDisplay() + ')' : '') + ' in your contacts as HaulProof and the link will turn blue so you can tap it.';
 
 // callbackBase: the site's own address (https://haulproofepod.com); Twilio posts the delivery result there.
-async function sendText({ to, body, orgId = null, driverId = null, sentBy = null, loadId = null, notifyEmail = null, link = null, driverName = null, callbackBase = null }, { fetchFn = fetch } = {}) {
+// logBody: what goes in the text log instead of body (e.g. a temporary PIN blanked out)
+async function sendText({ to, body, logBody = null, orgId = null, driverId = null, sentBy = null, loadId = null, notifyEmail = null, link = null, driverName = null, callbackBase = null }, { fetchFn = fetch } = {}) {
   if (!configured()) throw new SmsError('Texting isn’t set up yet (Twilio settings in Render)');
   const num = toE164(to);
   if (!num) throw new SmsError('That phone number doesn’t look like a US mobile number');
@@ -43,7 +44,7 @@ async function sendText({ to, body, orgId = null, driverId = null, sentBy = null
   if (callbackBase) form.set('StatusCallback', callbackBase.replace(/\/+$/, '') + '/api/twilio/status');
   const log = (status, sid, error) => db.prepare(`INSERT INTO sms_log (id, orgId, driverId, toNumber, body, status, twilioSid, error, sentBy, at, loadId, notifyEmail, link, driverName)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(crypto.randomUUID(), orgId, driverId, num, body, status, sid || null, error || null, sentBy, Date.now(), loadId, notifyEmail, link, driverName);
+    .run(crypto.randomUUID(), orgId, driverId, num, logBody || body, status, sid || null, error || null, sentBy, Date.now(), loadId, notifyEmail, link, driverName);
   let r, j = {};
   try {
     r = await fetchFn(`${API()}/2010-04-01/Accounts/${encodeURIComponent(process.env.TWILIO_ACCOUNT_SID)}/Messages.json`, {

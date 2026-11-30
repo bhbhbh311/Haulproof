@@ -97,6 +97,24 @@ test('signed BOLs go to every admin and dispatcher by default; each can opt out 
   assert.ok(who().includes('cdisp@test.example'), 'back on');
 });
 
+test('Forgot PIN with no email: a temporary PIN is texted to the driver\'s cell (not kept in the text log), once a minute', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Forgot Pin Fred', phone: '501-555-0187' })).body.driver;
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const before = smsSent.length;
+  const r = await drv('POST', '/api/drivers/forgot-pin', {});
+  assert.equal(r.status, 200); assert.equal(r.body.texted, true); assert.equal(r.body.to, '(***) ***-0187');
+  assert.equal(smsSent.length, before + 1); assert.equal(smsSent[before].to, '+15015550187');
+  const pin = (smsSent[before].body.match(/PIN is (\d{4})/) || [])[1];
+  assert.ok(pin, smsSent[before].body);
+  const row = db.prepare('SELECT pinHash, mustChangePin FROM drivers WHERE id = ?').get(d.id);
+  assert.ok(require('bcryptjs').compareSync(pin, row.pinHash)); assert.equal(row.mustChangePin, 1);
+  const logged = db.prepare('SELECT body FROM sms_log WHERE driverId = ? ORDER BY at DESC').get(d.id).body;
+  assert.ok(!logged.includes(pin) && logged.includes('****'), 'the PIN is blanked in the log');
+  assert.equal((await drv('POST', '/api/drivers/forgot-pin', {})).body.recent, true);
+  assert.equal(smsSent.length, before + 1, 'a second tap within a minute sends nothing');
+});
+
 test('Remove driver takes the load off the driver\'s phone and clears driver, truck and trailer', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Old Load Driver' })).body.driver;

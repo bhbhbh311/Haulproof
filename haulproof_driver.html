@@ -964,7 +964,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-11-30a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-11-30b";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   function loadUnlock(){ var u=lsGet("hp_unlock",null); return (u && u.key===currentKey()) ? (u.unlock||"") : ""; }
   function saveUnlock(v){ lsSet("hp_unlock",{key:currentKey(), unlock:v}); }
@@ -1403,7 +1403,7 @@ window.__startApp=function(){
   $("pinInput").addEventListener("keydown", function(e){ if(e.key==="Enter"){ verifyPin(); } });
   $("pinInput").addEventListener("input", function(){ this.value=this.value.replace(/\D/g,"").slice(0,6); });
 
-  /* ---- Forgot PIN (emails a temp PIN to the driver, or asks support to reset) + still-need-help note ---- */
+  /* ---- Forgot PIN (texts a temp PIN to the driver's cell, else emails it, else asks support to reset) + still-need-help note ---- */
   async function forgotPin(){
     var msg=$("forgotPinMsg"); if($("pinHelpPanel")) $("pinHelpPanel").classList.add("hide");
     var url=driverApi("/forgot-pin"); if(!url){ msg.style.color="var(--danger)"; msg.textContent="No connection — try again when you're online"; return; }
@@ -1413,7 +1413,8 @@ window.__startApp=function(){
       $("forgotPinLink").style.pointerEvents="";
       if(!r.ok){ msg.style.color="var(--danger)"; msg.textContent="Couldn't do that — try 'Still need help?' below"; return; }
       var d=await r.json();
-      if(d.emailed){ msg.style.color="var(--muted)"; msg.textContent="We emailed a temporary PIN to "+(d.to||"your email")+". Enter it above, then pick your own."; }
+      if(d.texted){ msg.style.color="var(--muted)"; msg.textContent=(d.recent?"We just texted":"We texted")+" a temporary PIN to "+(d.to||"your phone")+". Enter it above, then pick your own."; }
+      else if(d.emailed){ msg.style.color="var(--muted)"; msg.textContent="We emailed a temporary PIN to "+(d.to||"your email")+". Enter it above, then pick your own."; }
       else{ msg.style.color="var(--muted)"; msg.textContent="No email is on file, so we've asked support to reset your PIN. They'll be in touch."; }
     }catch(e){ $("forgotPinLink").style.pointerEvents=""; msg.style.color="var(--danger)"; msg.textContent="No connection — try again when you're online"; }
   }
