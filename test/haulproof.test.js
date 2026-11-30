@@ -255,6 +255,37 @@ test('carrier cancels: unassigning the carrier also takes its driver off, and th
   assert.ok(hist.some(e => /Carrier unassigned \(Test Carrier Inc\); driver Cancel Driver taken off too/.test(e.detail)));
 });
 
+test('switching carriers takes the old carrier’s driver off; the new carrier’s own driver stays', async () => {
+  const api = await login('brk@test.example');
+  const other = org('Switch Carrier LLC', 'carrier');
+  const l = (await api('POST', '/api/loads', { poNumber: 'SWITCH-1' })).body.load;
+  db.prepare('UPDATE loads SET carrierId = ?, carrierName = ? WHERE id = ?').run(carrier, 'Test Carrier Inc', l.id);
+  const drv = (await api('POST', `/api/drivers/for-carrier/${carrier}`, { name: 'Old Carrier Driver', phone: '555-0177' })).body.driver;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: drv.id, truck: '9' })).status, 200);
+  const sw = await api('POST', `/api/loads/${l.id}/assign-carrier`, { carrierId: other });
+  assert.equal(sw.status, 200, JSON.stringify(sw.body));
+  const row = db.prepare('SELECT carrierId, driverName, truck, assignedDriverId FROM loads WHERE id = ?').get(l.id);
+  assert.deepEqual([row.carrierId, row.driverName, row.truck, row.assignedDriverId], [other, null, null, null]);
+  assert.ok((await api('GET', `/api/loads/${l.id}/history`)).body.events.some(e => /driver Old Carrier Driver \(other carrier\) taken off/.test(e.detail)));
+  // the new carrier's own driver survives re-assigning the same carrier
+  const mine = (await api('POST', `/api/drivers/for-carrier/${other}`, { name: 'New Carrier Driver', phone: '555-0178' })).body.driver;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: mine.id })).status, 200);
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-carrier`, { carrierId: other })).status, 200);
+  assert.equal(db.prepare('SELECT assignedDriverId FROM loads WHERE id = ?').get(l.id).assignedDriverId, mine.id);
+});
+
+test('unassigning the carrier also clears a driver left over from an earlier carrier', async () => {
+  const api = await login('brk@test.example');
+  const other = org('Leftover Carrier LLC', 'carrier');
+  const l = (await api('POST', '/api/loads', { poNumber: 'LEFTOVER-1' })).body.load;
+  db.prepare('UPDATE loads SET carrierId = ?, carrierName = ? WHERE id = ?').run(carrier, 'Test Carrier Inc', l.id);
+  const drv = (await api('POST', `/api/drivers/for-carrier/${carrier}`, { name: 'Leftover Driver', phone: '555-0179' })).body.driver;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: drv.id })).status, 200);
+  db.prepare('UPDATE loads SET carrierId = ?, carrierName = ? WHERE id = ?').run(other, 'Leftover Carrier LLC', l.id);  // the old bug's state
+  assert.equal((await api('POST', `/api/loads/${l.id}/unassign-carrier`, {})).status, 200);
+  assert.equal(db.prepare('SELECT assignedDriverId FROM loads WHERE id = ?').get(l.id).assignedDriverId, null);
+});
+
 // ---- AI connector: a token for a login, then tools/call the way Claude does ----
 function mcpToken(email) {
   const u = db.prepare('SELECT id FROM users WHERE email = ?').get(email);

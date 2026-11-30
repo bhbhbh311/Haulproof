@@ -664,9 +664,12 @@ router.post('/:id/assign-carrier', requireAuth, async (req, res) => {
   // When the ASSIGNED BROKER assigns a carrier, that carrier sits UNDER the broker, so the broker stays.
   if (isAssignedBroker) db.prepare(`UPDATE loads SET carrierId = ?, carrierName = ?, status = 'assigned' WHERE id = ?`).run(carrier.id, carrier.name, load.id);
   else db.prepare(`UPDATE loads SET carrierId = ?, carrierName = ?, brokerId = NULL, brokerName = NULL, status = 'assigned' WHERE id = ?`).run(carrier.id, carrier.name, load.id);
+  // Switching carriers: a driver who belongs to some other carrier (the old one) comes off with it.
+  const dropped = dropCarrierDriver(load, load.carrierId && load.carrierId !== carrier.id ? load.carrierId : null, carrier.id);
   const tag = carrier.fmcsaVerified ? 'FMCSA-verified' : 'admin override — not FMCSA verified';
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'carrier_assigned',
-    detail: (isAssignedBroker ? 'Broker assigned ' : 'Assigned to ') + carrier.name + (carrier.mcNumber ? ' (MC ' + carrier.mcNumber + ')' : '') + ' — ' + tag, actor: actorOf(req) });
+    detail: (isAssignedBroker ? 'Broker assigned ' : 'Assigned to ') + carrier.name + (carrier.mcNumber ? ' (MC ' + carrier.mcNumber + ')' : '') + ' — ' + tag
+      + (dropped ? '; driver ' + dropped + ' (other carrier) taken off' : ''), actor: actorOf(req) });
   res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
 });
 
@@ -685,14 +688,21 @@ router.post('/:id/unassign-carrier', requireAuth, (req, res) => {
 // A carrier that's taken off a load (it cancelled) takes its driver with it: the load's driver, truck and trailer are
 // cleared and its unsigned documents leave that driver's phone, so the load is clean for the next carrier. Signed
 // documents keep who signed them. A driver from the load owner's own company is left alone. Returns the name dropped.
-function dropCarrierDriver(load, carrierId) {
+// keepCarrierId: the carrier the load now has (assign-carrier) — its own drivers stay. Any OTHER company's driver
+// goes, so a driver left over from an earlier carrier (load moved J5 -> D&J -> unassigned) doesn't stick around.
+function dropCarrierDriver(load, carrierId, keepCarrierId) {
   const drv = load.assignedDriverId ? db.prepare(`SELECT id, name, orgId FROM drivers WHERE id = ?`).get(load.assignedDriverId) : null;
-  const carriersDriver = drv ? String(drv.orgId || '') === String(carrierId) : !!load.driverName;
-  if (!carriersDriver) return null;
+  let drop;
+  if (drv) {
+    const org = String(drv.orgId || '');
+    drop = org !== String(load.orgId || '') && org !== String(keepCarrierId || '');
+  } else drop = !!load.driverName && !keepCarrierId;   // free-typed name: only when the carrier comes off
+  if (!drop) return null;
   db.prepare(`UPDATE loads SET driverName = NULL, truck = NULL, trailer = NULL, assignedDriverId = NULL WHERE id = ?`).run(load.id);
-  const carrierDrivers = db.prepare(`SELECT id FROM drivers WHERE orgId = ?`).all(carrierId).map(d => d.id);
-  if (carrierDrivers.length) db.prepare(`UPDATE pods SET assignedDriverId = NULL, assignedDriverName = NULL
-     WHERE loadId = ? AND status IN ('received','prepared','awaiting_build') AND assignedDriverId IN (${carrierDrivers.map(() => '?').join(',')})`).run(load.id, ...carrierDrivers);
+  const ids = new Set(carrierId ? db.prepare(`SELECT id FROM drivers WHERE orgId = ?`).all(carrierId).map(d => d.id) : []);
+  if (drv) ids.add(drv.id);
+  if (ids.size) db.prepare(`UPDATE pods SET assignedDriverId = NULL, assignedDriverName = NULL
+     WHERE loadId = ? AND status IN ('received','prepared','awaiting_build') AND assignedDriverId IN (${[...ids].map(() => '?').join(',')})`).run(load.id, ...ids);
   return (drv && drv.name) || load.driverName || 'the driver';
 }
 // Unassign the broker from a load (owner or super). Also clears any carrier the broker had put on it.
