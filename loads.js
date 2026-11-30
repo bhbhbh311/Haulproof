@@ -261,8 +261,30 @@ router.get('/:id', requireAuth, (req, res) => {
   res.json({ load: { ...lo, archived, myDispatcherId: disp ? disp.userId : null, myDispatcherName: disp ? disp.name : null, carrierAuthWarning: lo.carrierId ? warnOf(lo.carrierId) : null, brokerAuthWarning: warnOf(load.brokerId) }, pods, stopTimes: stoptimes.listFor(load.id), loadFields: require('./loadfields').valuesFor(load),
     // another company's load: their names for its fields, with the standard name after ("BOL # (PO #)")
     ownerLabels: (load.orgId && load.orgId !== req.user.orgId) ? require('./loadfields').shared(load.orgId) : null,
-    stepAnswers: require('./steps').answersFor(load.id).map(a => ({ name: a.name || '(removed step)', when: a.whenAt, stopNumber: a.stopNumber, value: a.value, at: a.at })) });
+    stepAnswers: require('./steps').answersFor(load.id).map(a => ({ name: a.name || '(removed step)', when: a.whenAt, stopNumber: a.stopNumber, value: a.value, at: a.at })),
+    driverInfo: loadDriverInfo(req, load) });
 });
+
+// The assigned driver, for the load screen: when they last tapped their HaulProof link, and — for someone who may
+// manage that driver (their own company's, or a broker allowed to manage the carrier's roster) — the link and where
+// "Text link" posts. The link itself is a driver credential, so other viewers only get the opened times.
+function loadDriverInfo(req, load) {
+  if (!load.assignedDriverId) return null;
+  try {
+    const d = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(load.assignedDriverId);
+    if (!d) return null;
+    const out = { id: d.id, name: d.name, hasPin: !!d.pinHash, linkOpenedAt: d.linkOpenedAt || null, linkLastOpenedAt: d.linkLastOpenedAt || null };
+    const manager = req.user && (['admin', 'superadmin', 'dispatcher'].includes(req.user.role)
+      || (typeof require('./auth').userHasCap === 'function' && require('./auth').userHasCap(req, 'manage_drivers')));
+    if (!manager || d.active === 0) return out;
+    let textUrl = null;
+    if (d.orgId && d.orgId === req.user.orgId) textUrl = '/api/drivers/' + encodeURIComponent(d.id) + '/text-link';
+    else if (d.orgId && d.orgId === load.carrierId && require('./drivers').brokerMayManageCarrier(req, load.carrierId).ok)
+      textUrl = '/api/drivers/for-carrier/' + encodeURIComponent(load.carrierId) + '/' + encodeURIComponent(d.id) + '/text-link';
+    if (!textUrl) return out;
+    return Object.assign(out, { phone: d.phone || '', link: require('./driverlink').driverLink(req, d), textUrl });
+  } catch (e) { return null; }
+}
 
 // Serve one of a load's pickup proof-photos (dispatcher/portal view). Auth'd like the load itself.
 router.get('/:loadId/pickup-photo/:photoId', requireAuth, (req, res) => {

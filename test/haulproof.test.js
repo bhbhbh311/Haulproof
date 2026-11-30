@@ -754,6 +754,13 @@ test('a driver taps their link: dispatch sees when (driver list + the load\'s hi
   await fetch(B + go.headers.get('location'));
   const lines = db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND type = 'driver_opened'").all(l.id);
   assert.deepEqual(lines.map(e => e.detail), ['Tap Test Tom opened their HaulProof link (no PIN yet)'], 'one line, not one per tap');
+  // the load screen gets it too, with the driver's link and where Text link posts
+  const di = (await api('GET', `/api/loads/${l.id}`)).body.driverInfo;
+  assert.equal(di.id, d.id); assert.equal(di.linkLastOpenedAt, db.prepare('SELECT linkLastOpenedAt FROM drivers WHERE id = ?').get(d.id).linkLastOpenedAt); assert.equal(di.hasPin, false);
+  assert.equal(di.textUrl, '/api/drivers/' + d.id + '/text-link'); assert.ok(di.link && di.link.includes('/go/'));
+  // no driver on the load → nothing
+  const l2 = (await api('POST', '/api/loads', { poNumber: 'TAP-2' })).body.load;
+  assert.equal((await api('GET', `/api/loads/${l2.id}`)).body.driverInfo, null);
 });
 
 test('texted driver link preview: iMessage gets the HaulProof card saying whose paper BOL upload it is, and never the driver\'s key', async () => {

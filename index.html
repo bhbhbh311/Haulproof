@@ -2329,7 +2329,7 @@
       var sig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields]);
       if (sig === _ldDetailSig && curLoad && curLoad.id === r.load.id) return;
       _ldDetailSig = sig;
-      curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null;
+      curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null;
       var sm = $('ldSummary'); if (sm) sm.textContent = 'Status: ' + (curLoad.status || 'open');
       try { renderDispBar(curLoad); } catch (e) {}
       renderLdView();
@@ -3562,6 +3562,18 @@
     if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '" title="Texts ' + esc(d.phone) + ' their link from HaulProof" style="padding:' + pad + ';font-size:12px;">Text link</button>';
     return '<a class="ghost btnlink" href="' + esc(drvSmsHref(d)) + '" title="' + (d.phone ? 'Opens Messages on your phone with their number and link filled in; you press send' : 'No phone # saved: Messages opens with the link filled in and you pick who to send it to') + '" style="padding:' + pad + ';font-size:12px;">Text link</a>';
   }
+  // Load screen, next to the driver's name: a Text link button, and whether they've tapped their HaulProof link
+  // (logged each time they open it from the link; opening a saved home-screen icon isn't counted).
+  function ldDriverLinkHtml() {
+    const d = _ldDriverInfo;
+    if (!d || !curLoad || d.id !== curLoad.assignedDriverId) return '';
+    const fmt = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const txt = d.textUrl ? drvTextHtml(d, d.textUrl, '3px 9px').replace('font-size:12px;', 'font-size:11.5px;margin-left:6px;vertical-align:middle;') : '';
+    const seen = d.linkLastOpenedAt
+      ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
+      : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
+    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>';
+  }
   // One handler for every server "Text link" button on the page.
   document.addEventListener('click', async function (e) {
     const b = e.target.closest && e.target.closest('.drvText'); if (!b) return;
@@ -4732,7 +4744,7 @@
     }
     try {
       const r = await api('/api/loads/' + id);
-      curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; _ldBackFn = (opts && opts.back) || null;
+      curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null; _ldBackFn = (opts && opts.back) || null;
       _ldDetailSig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields]);   // the next refresh only redraws if something changed
       $('loadsCard').classList.add('hide'); $('loadDetailCard').classList.remove('hide', 'tabhidden');
       setFindVisForDetail(true);   // a single load is open — hide Find a document + the recent-docs list
@@ -5162,7 +5174,8 @@
       : (ownTruck(curLoad) ? ownTruckTag(curLoad) + ' ' + esc(curLoad.driverName) : '<span class="ld-missing">Not assigned</span>')]);
     const drv = curLoad.driverName
       ? (esc(curLoad.driverName) + (curLoad.truck ? (' · Truck ' + esc(curLoad.truck)) : '') + (curLoad.trailer ? (' · Trailer ' + esc(curLoad.trailer)) : '')
-        + ' <button id="ldRemoveDriver" type="button" class="ghost" title="Take this driver off the load — it leaves their phone" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Remove driver</button>')
+        + ' <button id="ldRemoveDriver" type="button" class="ghost" title="Take this driver off the load — it leaves their phone" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Remove driver</button>'
+        + ldDriverLinkHtml())
       : '<span class="ld-missing">Not set</span>';
     rows.push(['Driver & equipment', drv]);
     // How the driver delivers: Paper BOL (a photo of the BOL the receiver signed on paper) or ePOD (signed on the phone).
@@ -5322,6 +5335,7 @@
     return slots.map(s => Object.assign(s, { t: _ldStopTimes.find(t => t.kind === s.kind && (s.kind === 'pickup' || t.stopNumber === s.stopNumber)) || {} }));
   }
   var _ldStepAnswers = [];   // var for the same reason as _ldStopTimes
+  var _ldDriverInfo = null;  // the assigned driver: last tapped their link, and their link / Text link target (GET /api/loads/:id)
   var _ldFields = [];        // the company's own load fields with this load's values
   var _ldOwnerLabels = null; // another company's load: their field names with the standard name after
   function renderLdFieldInputs() {
@@ -5368,7 +5382,7 @@
         const v = (sel) => { const x = row.querySelector(sel).value; return x ? new Date(x).getTime() : null; };
         try {
           const r = await api('/api/loads/' + curLoad.id + '/stop-times', { method: 'PUT', body: JSON.stringify({ kind: s.kind, stopNumber: s.stopNumber, inAt: v('.stInIn'), outAt: v('.stOutIn') }) });
-          _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null;
+          _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null;
           renderLdView();
           try { loadHistory(curLoad.id); } catch (e) {}
         } catch (e) { row.querySelector('.stMsg').textContent = e.message || 'Could not save'; }
