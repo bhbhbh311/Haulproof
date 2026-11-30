@@ -3863,6 +3863,17 @@
     // Part-way through a multi-stop load → show progress instead of a flat "Ready to sign".
     if (l.stopsDone > 0 && l.stopsTotal > 0) return '<span class="chip prepared">' + l.stopsDone + ' of ' + l.stopsTotal + ' stops signed</span>';
     if (l.readyToSign) return '<span class="chip prepared">Ready to sign</span>';
+    // Where the driver is, from their taps: arrived at a stop (checked in, not out yet) → picked up → on the way.
+    const hm = ms => { try { return new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+    if (l.atStop && l.atStop.inAt) {
+      const where = l.atStop.kind === 'pickup' ? 'At pickup' : 'At delivery' + (l.atStop.stop > 1 ? ' (stop ' + l.atStop.stop + ')' : '');
+      return '<span class="chip prepared">📍 ' + where + ' since ' + esc(hm(l.atStop.inAt)) + '</span>';
+    }
+    if (l.pickedUpAt) {
+      const delOut = l.lastOut && l.lastOut.kind === 'delivery';
+      return '<span class="chip prepared">' + (delOut ? 'Left delivery' + (l.lastOut.stop > 1 ? ' (stop ' + l.lastOut.stop + ')' : '') + ' · waiting on the signed BOL' : '🚚 In transit to delivery') + '</span>';
+    }
+    if (l.enRouteAt) return '<span class="chip prepared">🚚 On the way to pickup since ' + esc(hm(l.enRouteAt)) + '</span>';
     if (noDriver(l)) return '<span class="chip received" style="background:var(--warn-soft);color:var(--warn);">Open · No driver</span>';
     const t = l.lastEvent && l.lastEvent.type;
     const map = { created: ['received', 'Open'], document_uploaded: ['prepared', 'Doc uploaded'], prepared: ['prepared', 'Ready to sign'],

@@ -302,6 +302,19 @@ function mcpToken(email) {
   };
 }
 
+test('loads list says where the driver is: checked in at pickup, then checked out', async () => {
+  const api = await login('brk@test.example');
+  const l = (await api('POST', '/api/loads', { poNumber: 'ATSTOP-1' })).body.load;
+  const row = () => api('GET', '/api/loads?q=ATSTOP-1').then(r => r.body.results.find(x => x.id === l.id));
+  assert.equal((await row()).atStop, null);
+  const t = Date.now() - 60000;
+  db.prepare("INSERT INTO stop_times (id, loadId, kind, stopNumber, inAt, updatedAt) VALUES (?, ?, 'pickup', 0, ?, ?)").run(crypto.randomUUID(), l.id, t, t);
+  assert.deepEqual((await row()).atStop, { kind: 'pickup', stop: null, inAt: t });
+  db.prepare("UPDATE stop_times SET outAt = ? WHERE loadId = ?").run(t + 1000, l.id);
+  const r = await row();
+  assert.equal(r.atStop, null); assert.deepEqual(r.lastOut, { kind: 'pickup', stop: null, outAt: t + 1000 });
+});
+
 test('connector: remove_document asks first, removes to the recovery bin, and restore_document puts it back', async () => {
   const api = await login('brk@test.example');
   const l = (await api('POST', '/api/loads', { poNumber: 'RMDOC-1' })).body.load;

@@ -226,6 +226,11 @@ router.get('/', requireAuth, (req, res) => {
      SUM(CASE WHEN redoOf IS NOT NULL AND status IN ('prepared','awaiting_build') THEN 1 ELSE 0 END) AS redoout
      FROM pods WHERE loadId = ?`);
   const noteCount = db.prepare(`SELECT COUNT(*) AS n FROM load_events WHERE loadId = ? AND type = 'note' AND detail LIKE '📝 %'`);
+  // Where the driver is right now: the latest check-in at a stop that hasn't been checked out of yet (the driver's
+  // "Arrived" tap). Drives "At pickup" / "At delivery" in the list instead of a flat "Assigned".
+  let atStopQ = null;
+  try { atStopQ = db.prepare(`SELECT kind, stopNumber, inAt FROM stop_times WHERE loadId = ? AND inAt IS NOT NULL AND outAt IS NULL ORDER BY inAt DESC LIMIT 1`); } catch (e) {}
+  const lastOutQ = (() => { try { return db.prepare(`SELECT kind, stopNumber, outAt FROM stop_times WHERE loadId = ? AND outAt IS NOT NULL ORDER BY outAt DESC LIMIT 1`); } catch (e) { return null; } })();
   const dispOf = dispatcherMap(req.user.orgId, rows.map(l => l.id));
   const out = rows.map(l => {
     // Scrub the carrier out of the list row's last-event too, so a "Carrier assigned (X)" event doesn't leak
@@ -249,6 +254,8 @@ router.get('/', requireAuth, (req, res) => {
     o.pickPending = Number(rs.pickpend || 0);   // stops with two signed copies waiting for dispatch to keep one
     o.redoOut = Number(rs.redoout || 0);        // stops sent to the driver again, not signed yet
     if (o.pickPending) o.complete = false;
+    try { const a = atStopQ && atStopQ.get(l.id); o.atStop = a ? { kind: a.kind, stop: a.stopNumber || null, inAt: a.inAt } : null; } catch (e) { o.atStop = null; }
+    try { const b = lastOutQ && lastOutQ.get(l.id); o.lastOut = b ? { kind: b.kind, stop: b.stopNumber || null, outAt: b.outAt } : null; } catch (e) { o.lastOut = null; }
     if (viewerIsCB && (l.orgId || null) !== (req.user.orgId || null)) o.customerName = (orgName.get(l.orgId) || {}).name || null;
     o.archived = archSet.has(l.id);   // this user has hidden this load from their own list
     o.noteCount = l.lastNote ? noteCount.get(l.id).n : 0;   // call notes kept on the load (Dashboard: "2 earlier")
