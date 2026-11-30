@@ -302,6 +302,26 @@ function mcpToken(email) {
   };
 }
 
+test('connector: remove_document asks first, removes to the recovery bin, and restore_document puts it back', async () => {
+  const api = await login('brk@test.example');
+  const l = (await api('POST', '/api/loads', { poNumber: 'RMDOC-1' })).body.load;
+  const p = pod(broker, l.id, 'signed');
+  const call = mcpToken('brk@test.example');
+  const ask = await call('remove_document', { load: 'RMDOC-1' });
+  assert.equal(ask.err, false, JSON.stringify(ask.out));
+  assert.deepEqual([ask.out.would_remove, ask.out.document], [true, p]);
+  assert.match(ask.out.note, /signed/);
+  assert.ok(db.prepare('SELECT id FROM pods WHERE id = ?').get(p), 'nothing removed without confirm');
+  const rm = await call('remove_document', { document: p, confirm: true });
+  assert.equal(rm.err, false, JSON.stringify(rm.out)); assert.equal(rm.out.removed, true);
+  assert.equal(db.prepare('SELECT id FROM pods WHERE id = ?').get(p), undefined);
+  const list = await call('restore_document', { load: 'RMDOC-1' });
+  assert.equal(list.out.in_bin.length, 1);
+  const back = await call('restore_document', { document: list.out.in_bin[0].id });
+  assert.equal(back.err, false, JSON.stringify(back.out)); assert.equal(back.out.restored, true);
+  assert.ok(db.prepare('SELECT id FROM pods WHERE id = ?').get(p), 'back on the load');
+});
+
 test('connector: a broker dispatcher works an approved carrier’s drivers and logins (carrier option)', async () => {
   createUser({ email: 'brkdisp@test.example', name: 'Broker Dispatcher', role: 'dispatcher', password: PW, orgId: broker });
   const car = org('Connector Carrier LLC', 'carrier');

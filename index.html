@@ -2346,6 +2346,27 @@
   setInterval(autoRefreshTick, 12000);                                   // poll every 12s while the tab is awake
   document.addEventListener('visibilitychange', function () { if (!document.hidden) autoRefreshTick(); });
   window.addEventListener('focus', autoRefreshTick);                     // and the moment the window regains focus
+  // The sign-in is one cookie shared by every tab. If another tab switches it (Master Admin ↔ "HaulProof Help" for a
+  // company, or a different login), this tab would keep showing the old company while its requests go out as the new
+  // login — lists come back empty ("No customer specified") or, worse, a save lands in the wrong account. When the
+  // tab comes back into view, check who the cookie is now; if it changed, cover the page with a Reload bar.
+  var _sessCheckAt = 0;
+  async function checkSessionSame() {
+    if (!user || Date.now() - _sessCheckAt < 5000) return; _sessCheckAt = Date.now();
+    var me; try { me = await api('/api/me'); } catch (e) { return; }
+    var now = me && me.user; if (!now) return;
+    if ((now.sub || now.id) === (user.sub || user.id) && (now.orgId || null) === (user.orgId || null)) return;
+    if (document.getElementById('sessChangedBar')) return;
+    var bar = document.createElement('div'); bar.id = 'sessChangedBar';
+    bar.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(10,15,30,.72);display:flex;align-items:flex-start;justify-content:center;padding-top:80px;';
+    bar.innerHTML = '<div style="background:var(--surface);color:var(--text);border-radius:12px;padding:20px 24px;max-width:440px;box-shadow:0 8px 30px rgba(0,0,0,.4);font-size:15px;line-height:1.5;">'
+      + '<b>You signed in as someone else in another tab.</b><br>This tab still shows ' + esc(user.orgName || user.email || 'the old login')
+      + ', but you are now ' + esc((now.name || now.email || 'another login') + (now.orgName ? ' — ' + now.orgName : '')) + '. Reload to continue as that login.'
+      + '<div style="margin-top:14px;text-align:right;"><button type="button" class="btn" onclick="location.reload()">Reload</button></div></div>';
+    document.body.appendChild(bar);
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkSessionSame(); });
+  window.addEventListener('focus', checkSessionSame);
   // Chrome FREEZES timers in a backgrounded tab — so the 12s poll stops while you're away and the list can sit stale
   // for as long as you're gone (an hour, a day). focus/visibilitychange don't always fire on wake (e.g. the tab was
   // already the active one when the computer slept). Safety net: the instant you touch the page again, if the list

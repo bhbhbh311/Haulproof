@@ -663,6 +663,58 @@ const TOOLS = [
       return { restored: true, load_id: hit.id, po_number: hit.poNumber, documents_restored: r.restoredDocs };
     } },
 
+  { name: 'remove_document', title: 'Remove a document from a load',
+    description: 'Takes one document off a load, the same as Delete on the document in HaulProof: it goes to the recovery bin (restore_document brings it back). '
+      + 'Use it for a file put on the wrong load, a duplicate, or a pickup BOL filed as the signed delivery BOL — removing the signed BOL puts the stop back to waiting. '
+      + 'If a driver was waiting to sign it, they get a notice that dispatch removed it. Nothing is emailed. '
+      + 'Call it first without confirm to see the document (load, stop, file name, status), tell the user, and call again with confirm true only after they say yes.',
+    inputSchema: { type: 'object', properties: {
+      document: str('Document id (from get_load). Or give load (+ stop) instead'),
+      load: str('Or: PO #, load #, or load id — used when the load has one document on that stop'),
+      stop: { type: 'integer', minimum: 1, description: 'Stop number with load (default: the only document on the load)' },
+      confirm: { type: 'boolean', description: 'true = remove it now (only after the user agreed)' } } },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    run: async (user, a) => {
+      needCompany(user);
+      let doc;
+      if (a.document) {
+        doc = db.prepare(`SELECT * FROM pods WHERE id = ?`).get(String(a.document).trim());
+        if (!doc) throw new ToolError('No document with that id. Use get_load to see the load’s documents.');
+        await resolveLoad(user, doc.loadId);   // access check: the load must be visible to this login
+      } else if (a.load) {
+        const d = await resolveLoad(user, a.load);
+        let docs = db.prepare(`SELECT * FROM pods WHERE loadId = ? ORDER BY uploadedAt`).all(d.load.id);
+        if (a.stop) docs = docs.filter(x => (x.stopNumber || 1) === a.stop);
+        if (!docs.length) throw new ToolError('That load has no document' + (a.stop ? ' on stop ' + a.stop : '') + '.');
+        if (docs.length > 1) return { removed: false, note: 'More than one document — pick one by id and call again.',
+          documents: docs.map(x => ({ id: x.id, stop: x.stopNumber || null, type: x.docType || 'BOL', filename: x.filename, status: x.status })) };
+        doc = docs[0];
+      } else throw new ToolError('Give document (its id) or load.');
+      const what = { document: doc.id, po_number: doc.poNumber, stop: doc.stopNumber || null, type: doc.docType || 'BOL', filename: doc.filename, status: doc.status };
+      if (!a.confirm) return Object.assign({ would_remove: true }, what, { note: 'Nothing removed yet. '
+        + (doc.status === 'signed' || doc.status === 'emailed' ? 'It is signed — removing it puts that stop back to waiting for a signed BOL. ' : '')
+        + 'Ask the user, then call again with confirm true.' });
+      await api(user, 'DELETE', '/api/pods/' + encodeURIComponent(doc.id));
+      return Object.assign({ removed: true }, what, { note: 'Removed. It is in the recovery bin; restore_document brings it back.' });
+    } },
+
+  { name: 'restore_document', title: 'Restore a removed document',
+    description: 'Puts a document that was removed on its own (remove_document, or Delete in HaulProof) back on its load from the recovery bin. '
+      + 'Give the document id, or the PO # / load # to see what is in the bin for that load. Admin logins only.',
+    inputSchema: { type: 'object', properties: { document: str('Removed document id'), load: str('Or: PO # / load # to list its removed documents') } },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    run: async (user, a) => {
+      needCompany(user);
+      const bin = await api(user, 'GET', '/api/trash');
+      const q = String(a.load || '').trim().toLowerCase();
+      const docs = (bin.docs || []).filter(x => a.document ? x.id === String(a.document).trim()
+        : [x.poNumber, x.loadNumber, x.loadId].some(v => v && String(v).toLowerCase().replace(/-0$/, '') === q.replace(/-0$/, '')));
+      const list = docs.map(x => ({ id: x.id, po_number: x.poNumber, stop: x.stopNumber || null, filename: x.filename, status: x.status, removed_at: new Date(x.deletedAt).toISOString(), removed_by: x.deletedBy }));
+      if (docs.length !== 1 || !a.document) return { restored: false, note: docs.length ? 'Call again with document set to the one to restore.' : 'Nothing matching in this company’s recovery bin.', in_bin: list.slice(0, 25) };
+      await api(user, 'POST', '/api/trash/doc/' + encodeURIComponent(docs[0].id) + '/restore');
+      return Object.assign({ restored: true }, list[0]);
+    } },
+
   { name: 'list_customers', title: 'List customers',
     description: 'Lists the companies on this account’s customer list (the customer a load is for). Optionally filter by name.',
     inputSchema: { type: 'object', properties: { search: str('Part of a customer name to filter by') } }, annotations: { readOnlyHint: true },
