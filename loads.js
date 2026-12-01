@@ -248,6 +248,12 @@ router.get('/', requireAuth, (req, res) => {
     // Per-stop signing progress so the list can show "1 of 2 signed" and a "✓ Completed" state.
     o.stopsTotal = ps ? Number(ps.total || 0) : 0;      // documents/stops filed on this load
     o.stopsDone = ps ? Number(ps.done || 0) : 0;        // how many are signed/emailed
+    // A paper-BOL load needs a signed-BOL photo from every delivery stop: with 1 of 2 photos in it is
+    // "1 of 2 stops signed", not "Completed" (125568: the second drop has no document until the driver sends it).
+    if (l.podMode === 'paper' && o.stopsTotal > 0 && Number(l.paperStops || 1) > o.stopsTotal) {
+      o.stopsTotal = Number(l.paperStops);
+      o.complete = false;
+    }
     o.emailFailed = ps ? Number(ps.mailfail || 0) : 0;  // signed copies whose email didn't go out (dashboard + Resend)
     o.lastSignedAt = ps && ps.lastSigned ? Number(ps.lastSigned) : null;
     const rs = redoStat.get(l.id) || {};

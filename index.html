@@ -5280,7 +5280,8 @@
       const all = _lastPods || [];
       const active = all.filter(p => p.status !== 'parked' && p.status !== 'not_used' && !(p.redoOf && (p.status === 'prepared' || p.status === 'awaiting_build' || p.pickPending)));
       const picking = all.some(p => p.pickPending), redoing = all.some(p => p.redoOf && p.status === 'prepared');
-      const total = active.length;
+      // A paper-BOL load needs a signed-BOL photo from every delivery stop, so 1 photo of 2 stops isn't "Completed".
+      const total = curLoad.podMode === 'paper' && active.length ? Math.max(active.length, Number(curLoad.paperStops) || 1) : active.length;
       const done = active.filter(p => p.status === 'signed' || p.status === 'emailed').length;
       const awaiting = active.filter(p => p.status === 'awaiting_build').length;
       let label;
@@ -5734,6 +5735,20 @@
     const a = document.createElement('a'); a.href = _docViewerUrl; a.download = nm; document.body.appendChild(a); a.click();
     setTimeout(() => { try { document.body.removeChild(a); } catch (e) {} }, 500);
   };
+  // Paper-BOL load with more delivery stops than documents (e.g. stop 1's photo is in, stop 2 not yet):
+  // a row per missing stop, so the table shows every drop instead of looking finished after the first.
+  function paperStopsWaitingRows(pods, showRecv, showRep) {
+    if (!curLoad || curLoad.podMode !== 'paper') return '';
+    const n = Number(curLoad.paperStops) || 1, have = new Set(pods.map(p => Number(p.stopNumber) || 1));
+    let html = '';
+    for (let s = 1; s <= n; s++) {
+      if (have.has(s)) continue;
+      html += '<tr><td><span style="display:inline-block;background:var(--primary);color:#fff;border-radius:4px;padding:1px 8px;font-size:12px;font-weight:700;">Stop ' + s + '</span></td>'
+        + '<td>BOL</td>' + (showRecv ? '<td><span class="empty">—</span></td>' : '') + (showRep ? '<td><span class="empty">—</span></td>' : '')
+        + '<td><span class="chip" style="background:var(--surface2,var(--primary-soft));color:var(--muted);">Waiting for the driver\'s signed-BOL photo</span></td><td></td></tr>';
+    }
+    return html;
+  }
   function renderLoadDocs(allPods) {
     const box = $('ldDocs'); if (!box) return;
     const editing = $('loadDetailCard') && $('loadDetailCard').classList.contains('editing');
@@ -5797,6 +5812,7 @@
           ${(p.status !== 'needs_reupload' && p.status !== 'signed' && p.status !== 'emailed' && !(p.redoOf && p.status === 'prepared')) ? `<a class="dl ldSign" href="/prepare?id=${encodeURIComponent(p.id)}" style="color:var(--primary);font-weight:600;" title="Set up the signature boxes — saving releases this document to the driver">✍ Setup signatures</a>` : ''}
           ${editing ? `&nbsp;<button class="ghost ldDocRm btn-danger btn-sm" data-id="${p.id}" data-name="${esc(p.filename||'this document')}">Remove</button>` : ''}
         </td></tr>`).join('') +
+      paperStopsWaitingRows(pods, showRecv, showRep) +
       '</tbody></table>';
     const byId = {}; pods.forEach(p => byId[p.id] = p);
     // (Releasing to the driver now happens automatically when signatures are set up and saved — no separate button.)

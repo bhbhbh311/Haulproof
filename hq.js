@@ -21,7 +21,8 @@ function locationsFor(req) {
 const inList = ids => ids.map(() => '?').join(',');
 
 const LOAD_COLS = `l.id, l.orgId, l.poNumber, l.loadNumber, l.customer, l.consignee, l.carrierName, l.brokerName, l.driverName, l.createdAt, l.pickedUpAt, o.name AS location,
-  (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status NOT IN ('parked','not_used')) AS total,
+  (SELECT CASE WHEN l.podMode = 'paper' AND COUNT(*) > 0 THEN MAX(COUNT(*), COALESCE(l.paperStops, 1)) ELSE COUNT(*) END
+     FROM pods p WHERE p.loadId = l.id AND p.status NOT IN ('parked','not_used')) AS total,   -- paper BOL: every delivery stop needs its photo
   (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed')) AS done,
   (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status = 'awaiting_build') AS setup,
   (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.emailFailedTo IS NOT NULL AND p.emailFailedTo NOT IN ('', '[]')) AS mailfail,

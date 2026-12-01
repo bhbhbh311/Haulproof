@@ -695,7 +695,12 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   assert.equal(db.prepare('SELECT COUNT(*) n FROM pods WHERE loadId = ?').get(l.id).n, 1, 'no second copy');
   mine = await card();
   assert.equal(mine.length, 1, 'still on the list: stop 2 needs its photo'); assert.equal(mine[0].loadSigned, 1);
+  const listed = () => api('GET', '/api/loads?q=PAPER-1').then(r => (r.body.results || r.body.loads || []).find(x => x.id === l.id));
+  let row = await listed();
+  assert.deepEqual([row.stopsDone, row.stopsTotal, row.complete], [1, 2, false], 'Loads list: 1 of 2 stops, not Completed');
   assert.ok((await photo(2, 'paper-s2')).status < 300);
+  row = await listed();
+  assert.deepEqual([row.stopsDone, row.stopsTotal, row.complete], [2, 2, true], 'both photos in: Completed');
   assert.equal((await card()).length, 0, 'every stop has its photo: done');
   // the load page shows the photo as signed on paper; the history says so
   const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(l.id).map(e => e.detail).join('\n');
