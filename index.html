@@ -117,6 +117,7 @@
   .ld-drv-status.on{border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.12);}
   .ld-drv-status.off{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);}
   .ld-drv-status .sub{display:block;font-weight:400;font-size:12.5px;margin-top:2px;}
+  .ldNoDrv{display:block;width:max-content;margin-bottom:4px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;color:var(--warn);background:var(--warn-soft);border:1px solid rgba(245,158,11,.55);white-space:nowrap;}
   .bdOnLoad{font-size:12px;font-weight:700;color:#16a34a;padding:5px 9px;border:1px solid rgba(34,197,94,.55);border-radius:8px;white-space:nowrap;}
   /* Darker, clearer separators between the sections of a load. */
   #loadDetailCard [style*="border-top"]{border-top-color:var(--divider)!important;}
@@ -4624,7 +4625,8 @@
           <td>${ownTruck(l) ? ownTruckTag(l) : (esc(l.carrierName) || '<span style="color:var(--muted)">— none —</span>')}</td>
           <td class="ldDrvCell" data-id="${l.id}">${l.driverName
             ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
-            : (canSetDrv && !l.complete ? `<button type="button" class="ghost ldDrvAdd" data-id="${l.id}" data-carrier="${esc(l.carrierId || '')}" style="padding:3px 9px;font-size:12px;">＋ Driver</button>` : '—')}</td>
+            : (noDriver(l) ? `<span class="ldNoDrv" title="Nobody is on this load yet, so it isn't on a driver's phone">⚠ No driver</span>` : '')
+              + (canSetDrv && !l.complete ? `<button type="button" class="${noDriver(l) ? '' : 'ghost '}ldDrvAdd" data-id="${l.id}" data-carrier="${esc(l.carrierId || '')}" style="padding:3px 9px;font-size:12px;">＋ Driver</button>` : (noDriver(l) ? '' : '—'))}</td>
           <td>${loadStatusChip(l)}${pickupBadge(l)}</td>
           <td style="text-align:right;white-space:nowrap;">
             <button class="ghost ldArch" data-id="${l.id}" data-on="${l.archived ? '0' : '1'}" title="${l.archived ? 'Bring this load back into your list' : 'Hide this load from your list (does not delete it)'}" style="padding:6px 9px;font-size:12px;margin-right:6px;">${l.archived ? '↩ Unarchive' : '🗄 Archive'}</button>
