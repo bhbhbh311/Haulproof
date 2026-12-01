@@ -1961,7 +1961,7 @@
   <div class="card" style="max-width:460px;width:100%;margin:0;">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
       <span id="swStep" style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;"></span>
-      <button class="ghost" id="swClose" type="button" style="padding:4px 10px;font-size:12px;">✕ Exit guide</button>
+      <button class="ghost" id="swClose" type="button" style="padding:4px 10px;font-size:12px;" title="Close the guide and stop it opening on its own in this browser. The Guide me button still opens it.">✕ Exit guide</button>
     </div>
     <h1 id="swTitle" style="font-size:19px;margin:8px 0 4px;"></h1>
     <p class="sub" id="swHelp" style="margin:0 0 12px;"></p>
@@ -4860,7 +4860,9 @@
       window.scrollTo(0, 0);
       // Dropping into setup opens the step-by-step wizard every time (not just the first), so it always guides the
       // correct order. "Exit guide" dismisses it for anyone who'd rather edit by hand.
-      if (_enterSetup || (_resumeSign && _pendingSign) || _wizardResumeKey) { clearTimeout(_swAutoTimer); _swAutoTimer = setTimeout(() => { if ($('loadDetailCard') && !$('loadDetailCard').classList.contains('hide') && $('setupWizard') && $('setupWizard').classList.contains('hide')) openSetupWizard(); }, 450); }
+      // Someone who clicked "Exit guide" before doesn't get it popping up on its own again (this browser); "Guide me" still opens it.
+      let _guideAutoOff = false; try { _guideAutoOff = localStorage.getItem('hp_guide_auto') === 'off'; } catch (e) {}
+      if (!_guideAutoOff && (_enterSetup || (_resumeSign && _pendingSign) || _wizardResumeKey)) { clearTimeout(_swAutoTimer); _swAutoTimer = setTimeout(() => { if ($('loadDetailCard') && !$('loadDetailCard').classList.contains('hide') && $('setupWizard') && $('setupWizard').classList.contains('hide')) openSetupWizard(); }, 450); }
     } catch (e) { alert(e.message); }
   }
   // Customer control in the load edit. Three modes:
@@ -7033,7 +7035,8 @@
     return true;
   }
   if ($('ldGuideBtn')) $('ldGuideBtn').onclick = openSetupWizard;
-  if ($('swClose')) $('swClose').onclick = closeSetupWizard;
+  // Exit guide = stop opening it on its own in this browser (Brian, 12/1: the popup gets in the way). "Guide me" still opens it.
+  if ($('swClose')) $('swClose').onclick = () => { try { localStorage.setItem('hp_guide_auto', 'off'); } catch (e) {} closeSetupWizard(); };
   if ($('swBack')) $('swBack').onclick = () => { if (_swIdx > 0) { _swIdx--; renderSetupStep(); } };
   if ($('swSkip')) $('swSkip').onclick = () => { if (_swIdx < _swSteps.length - 1) { _swIdx++; renderSetupStep(); } else closeSetupWizard(); };
   if ($('swNext')) $('swNext').onclick = () => { if (!commitSetupStep()) return; if (_swIdx < _swSteps.length - 1) { _swIdx++; renderSetupStep(); } else closeSetupWizard(); };
