@@ -112,6 +112,12 @@
   @media (prefers-reduced-motion: reduce){.lead-cta{animation:none;}}
   /* Missing/unset values shown in red so they stand out (e.g. "Not assigned", "Not set"). */
   .ld-missing{color:var(--danger)!important;font-weight:700;}
+  /* "Driver on this load" status: green when someone is on it, amber when nobody is yet */
+  .ld-drv-status{padding:10px 14px;border-radius:10px;font-size:14px;font-weight:600;border:1px solid var(--line);}
+  .ld-drv-status.on{border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.12);}
+  .ld-drv-status.off{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);}
+  .ld-drv-status .sub{display:block;font-weight:400;font-size:12.5px;margin-top:2px;}
+  .bdOnLoad{font-size:12px;font-weight:700;color:#16a34a;padding:5px 9px;border:1px solid rgba(34,197,94,.55);border-radius:8px;white-space:nowrap;}
   /* Darker, clearer separators between the sections of a load. */
   #loadDetailCard [style*="border-top"]{border-top-color:var(--divider)!important;}
   #loadDetailCard [style*="border-bottom"]{border-bottom-color:var(--divider)!important;}
@@ -1330,28 +1336,6 @@
       <div style="margin-top:18px;" id="ldCarrierSection" class="ld-editonly hide">
         <h1 style="font-size:16px;" id="ldAssignTitle">Assign</h1>
         <div id="ldCarrierNow" class="sub"></div>
-        <!-- broker only: once a carrier is assigned AND that carrier allows it, add / see the carrier's drivers -->
-        <div id="ldBrokerDrivers" class="hide" style="margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel,var(--sunk));">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <b id="ldBrokerDriversTitle" style="font-size:14px;">Drivers at the carrier</b>
-            <button class="ghost sm" id="ldBrokerDriverAdd" type="button" style="margin-left:auto;padding:5px 10px;font-size:12.5px;">＋ Add a driver for them</button>
-          </div>
-          <p class="sub" style="margin:6px 0 0;">Add a driver straight into this carrier’s account so their phone gets the signing link — handy for an owner-operator who drives themselves. The carrier can manage these too.</p>
-          <div id="ldBrokerDriverList" style="margin-top:10px;"></div>
-          <div id="ldBrokerDriverForm" class="hide" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
-              <div style="flex:1;min-width:140px;"><label>Name</label><input id="ldBdName" placeholder="Driver name"></div>
-              <div style="flex:1;min-width:140px;"><label>Mobile (optional)</label><input id="ldBdPhone" placeholder="(555) 123-4567" inputmode="tel"></div>
-              <div style="flex:1;min-width:160px;"><label>Email (optional)</label><input id="ldBdEmail" placeholder="driver@email.com" inputmode="email"></div>
-            </div>
-            <div id="ldBdDupWarn" class="dup-warn hide"></div>
-            <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-              <button id="ldBdSave" type="button">Add driver</button>
-              <button id="ldBdCancel" type="button" class="ghost">Cancel</button>
-              <span id="ldBdMsg" style="font-size:13px;font-weight:600;"></span>
-            </div>
-          </div>
-        </div>
         <!-- customer/super: choose whether to hand the load to a carrier directly, or to a broker -->
         <div id="ldAssignToggle" style="display:flex;gap:8px;margin:10px 0;">
           <button class="ghost sm" id="ldModeCarrier" type="button" style="padding:6px 12px;font-size:13px;">Assign a carrier</button>
@@ -1383,13 +1367,17 @@
           <div id="ldCarResults" style="margin-top:10px;"></div>
         </div>
       </div>
-      <div id="ldDriverSection" class="ld-editonly hide" style="margin-top:22px;padding-top:16px;border-top:1px solid var(--line);">
+      <!-- Driver on this load: right under the carrier, so picking the driver is the next thing you see. Picking one saves it
+           right away. The carrier's driver list (broker) sits below the picker; adding a driver there isn't the same as
+           putting them on the load, so each one there has its own "Put on this load" button. -->
+      <div id="ldDriverSection" class="ld-editonly hide" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);">
         <div id="ldDrvToggle" style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;">
           <span id="ldDrvCaret" style="font-size:14px;color:var(--muted);width:14px;">▸</span>
-          <h1 style="font-size:16px;margin:0;">Driver &amp; equipment</h1>
+          <h1 style="font-size:16px;margin:0;">Driver on this load</h1>
           <span id="ldDrvSummary" style="font-size:13px;color:var(--muted);margin-left:auto;"></span>
         </div>
         <div id="ldDrvBody" class="hide" style="margin-top:12px;">
+          <div id="ldDrvStatus" class="ld-drv-status" style="margin-bottom:10px;"></div>
           <div class="row" style="grid-template-columns:1fr;margin-bottom:10px;">
             <div><label>Assign a driver <span id="ldDrvSelectHint" style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">pick from your drivers — routes the load to their phone</span></label>
               <select id="ldDrvSelect"><option value="">— choose a driver —</option></select>
@@ -1397,6 +1385,28 @@
               <button type="button" id="ldAskCarrier" class="ghost" style="display:none;margin-top:6px;font-size:12px;padding:5px 9px;" title="Email the carrier a short form for the driver’s name and cell #. The driver is then put on this load and texted their link.">✉ Ask the carrier who’s driving</button></div>
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;align-items:center;"><button id="ldDrvBtn" type="button">Save driver</button><button id="ldDrvRemove" type="button" class="ghost hide" title="Take this driver off the load — it leaves their phone">Remove driver</button><span id="ldDrvMsg" style="font-size:13px;font-weight:600;"></span></div>
+          <!-- broker only: once a carrier is assigned AND that carrier allows it, add / see the carrier's drivers -->
+          <div id="ldBrokerDrivers" class="hide" style="margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel,var(--sunk));">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <b id="ldBrokerDriversTitle" style="font-size:14px;">Drivers at the carrier</b>
+              <button class="ghost sm" id="ldBrokerDriverAdd" type="button" style="margin-left:auto;padding:5px 10px;font-size:12.5px;">＋ Add a driver for them</button>
+            </div>
+            <p class="sub" style="margin:6px 0 0;">Everyone on this carrier’s account. Being on this list doesn’t put a driver on the load — tap <b>Put on this load</b> (or pick them above). A driver you add here goes on this load when it has no driver yet.</p>
+            <div id="ldBrokerDriverList" style="margin-top:10px;"></div>
+            <div id="ldBrokerDriverForm" class="hide" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+                <div style="flex:1;min-width:140px;"><label>Name</label><input id="ldBdName" placeholder="Driver name"></div>
+                <div style="flex:1;min-width:140px;"><label>Mobile (optional)</label><input id="ldBdPhone" placeholder="(555) 123-4567" inputmode="tel"></div>
+                <div style="flex:1;min-width:160px;"><label>Email (optional)</label><input id="ldBdEmail" placeholder="driver@email.com" inputmode="email"></div>
+              </div>
+              <div id="ldBdDupWarn" class="dup-warn hide"></div>
+              <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                <button id="ldBdSave" type="button">Add driver</button>
+                <button id="ldBdCancel" type="button" class="ghost">Cancel</button>
+                <span id="ldBdMsg" style="font-size:13px;font-weight:600;"></span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <!-- Stops & documents on this load -->
@@ -5241,7 +5251,7 @@
         + ' <button id="ldRemoveDriver" type="button" class="ghost" title="Take this driver off the load — it leaves their phone" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Remove driver</button>'
         + ldDriverLinkHtml())
       : '<span class="ld-missing">Not set</span>';
-    rows.push(['Driver & equipment', drv]);
+    rows.push(['Driver on this load', drv]);
     // How the driver delivers: Paper BOL (a photo of the BOL the receiver signed on paper) or ePOD (signed on the phone).
     // Set by the FMS hand-off, or here for a load made by hand.
     if (!fieldOn('allowPaperBol')) {
@@ -6214,7 +6224,7 @@
   async function rejectSplitPagePrompt(pi) {
     if (!_splitPod) return;
     if (!_splitPod.assignedDriverId && !(curLoad && curLoad.driverName)) {
-      alert('Assign a driver to this load first (under Driver & equipment), so they can re-shoot the page.');
+      alert('Assign a driver to this load first (under Driver on this load), so they can re-shoot the page.');
       return;
     }
     let ov = $('splitReject');
@@ -6542,7 +6552,7 @@
   if ($('cropRejectBtn')) $('cropRejectBtn').onclick = () => {
     if (!_cropPod) return;
     if (!_cropPod.assignedDriverId && !(curLoad && curLoad.driverName)) {
-      alert('Assign a driver to this load first (under Driver & equipment), so they can re-shoot the page.');
+      alert('Assign a driver to this load first (under Driver on this load), so they can re-shoot the page.');
       return;
     }
     $('cropRejectForm').classList.remove('hide');
@@ -7553,17 +7563,25 @@
     const host = $('ldBrokerDriverList'); if (!host) return;
     if (!list.length) { host.innerHTML = '<div class="sub" style="margin:0;">No drivers on this carrier’s account yet.</div>'; return; }
     host.innerHTML = list.map(function (d) {
+      const onLoad = ldDriverIsOnLoad(d);
+      const put = onLoad ? '<span class="bdOnLoad">✓ On this load</span>'
+        : (d.active !== false ? '<button class="bdPut" data-id="' + esc(d.id) + '" style="padding:5px 9px;font-size:12px;">Put on this load</button>' : '');
       const added = d.addedByName ? ('<span class="sub" style="font-size:11.5px;display:block;margin-top:1px;">added by ' + esc(d.addedByName) + '</span>') : '';
       const off = d.active ? '' : ' <span class="sub" style="color:var(--danger);">(inactive)</span>';
       return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line);">'
         + '<div style="flex:1;min-width:120px;"><b style="font-size:13.5px;">' + esc(d.name || 'Driver') + '</b>' + off
         + (d.phone ? ' <span class="sub" style="font-size:12px;">· ' + esc(d.phone) + '</span>' : '') + added + '</div>'
+        + put
         + '<button class="ghost bdCopy" data-link="' + esc(d.link) + '" data-name="' + esc(d.name || 'Driver') + '" style="padding:5px 9px;font-size:12px;">Copy link</button>'
         + drvTextHtml(d, '/api/drivers/for-carrier/' + encodeURIComponent(curLoad.carrierId) + '/' + encodeURIComponent(d.id) + '/text-link', '5px 9px')
         + (d.email ? ('<button class="ghost bdEmail" data-id="' + esc(d.id) + '" style="padding:5px 9px;font-size:12px;">Email link</button>') : '')
         + '</div>';
     }).join('');
     const cid = curLoad.carrierId;
+    host.querySelectorAll('.bdPut').forEach(function (b) { b.onclick = async function () {
+      b.disabled = true; b.textContent = 'Putting on…';
+      if (!(await assignLdDriverNow(b.dataset.id))) { b.disabled = false; b.textContent = 'Put on this load'; }
+    }; });
     host.querySelectorAll('.bdCopy').forEach(function (b) { b.onclick = async function () { const ok = await copyRichLink(b.dataset.link, 'HaulProof — ' + (b.dataset.name || 'Driver')); b.textContent = ok ? 'Copied ✓' : 'Copy failed'; setTimeout(function () { b.textContent = 'Copy link'; }, 1600); }; });
     host.querySelectorAll('.bdEmail').forEach(function (b) { b.onclick = async function () {
       b.disabled = true; const o = b.textContent; b.textContent = 'Sending…';
@@ -7595,22 +7613,21 @@
     _bdBusy = true; if (msg) { msg.textContent = 'Adding…'; msg.className = ''; }
     const cid = curLoad.carrierId;
     try {
-      await api('/api/drivers/for-carrier/' + encodeURIComponent(cid), { method: 'POST', body: JSON.stringify({ name: name, phone: phone, email: email }) });
+      const added = await api('/api/drivers/for-carrier/' + encodeURIComponent(cid), { method: 'POST', body: JSON.stringify({ name: name, phone: phone, email: email }) });
       if (msg) { msg.textContent = 'Added ✓'; msg.className = 'umsg-ok'; }
       ['ldBdName','ldBdPhone','ldBdEmail'].forEach(function (id) { if ($(id)) $(id).value = ''; });
       $('ldBrokerDriverForm').classList.add('hide');
-      refreshBrokerDrivers();
-      try { populateLdDrivers(); } catch (e) {}   // new driver also appears in the "Assign a driver" dropdown
+      await ldAfterBrokerDriverAdded(added && added.driver, msg);
     } catch (e) {
       // Namesake confirm: the server returns DUPLICATE_NAME when an active driver with this name already exists.
       if (/DUPLICATE_NAME/.test(e.message || '')) {
         _bdBusy = false;
         if (confirm(e.message.replace(/^DUPLICATE_NAME:\s*/, '') + '\n\nAdd anyway as a second driver with the same name?')) {
           _bdBusy = true;
-          try { await api('/api/drivers/for-carrier/' + encodeURIComponent(cid), { method: 'POST', body: JSON.stringify({ name: name, phone: phone, email: email, allowDuplicateName: true }) });
+          try { const added2 = await api('/api/drivers/for-carrier/' + encodeURIComponent(cid), { method: 'POST', body: JSON.stringify({ name: name, phone: phone, email: email, allowDuplicateName: true }) });
             if (msg) { msg.textContent = 'Added ✓'; msg.className = 'umsg-ok'; }
             ['ldBdName','ldBdPhone','ldBdEmail'].forEach(function (id) { if ($(id)) $(id).value = ''; });
-            $('ldBrokerDriverForm').classList.add('hide'); refreshBrokerDrivers(); try { populateLdDrivers(); } catch (e3) {}
+            $('ldBrokerDriverForm').classList.add('hide'); await ldAfterBrokerDriverAdded(added2 && added2.driver, msg);
           } catch (e2) { if (msg) { msg.textContent = e2.message; msg.className = 'umsg-err'; } }
         } else { if (msg) { msg.textContent = ''; } }
       } else { if (msg) { msg.textContent = e.message; msg.className = 'umsg-err'; } }
@@ -7860,13 +7877,14 @@
     ssApply(sel, 'Type to search drivers…');
     _ldLastSavedDriverId = _ldSelectedDriverId;   // baseline: the driver already on the load, so auto-save won't re-assign it
     if ($('ldDrvRemove')) $('ldDrvRemove').classList.toggle('hide', !(curLoad && (curLoad.driverName || curLoad.assignedDriverId)));
+    renderLdDrvStatus();
   }
   if ($('ldDrvRemove')) $('ldDrvRemove').onclick = async () => {
     if (!curLoad || !confirm('Take ' + (curLoad.driverName || 'the driver') + ' off this load?\n\nIt leaves their phone. You can pick a driver again any time.')) return;
     $('ldDrvMsg').textContent = 'Removing…'; $('ldDrvMsg').className = '';
     try {
       const r = await api('/api/loads/' + curLoad.id + '/remove-driver', { method: 'POST' }); if (r && r.load) curLoad = r.load;
-      await populateLdDrivers();
+      await populateLdDrivers(); refreshBrokerDrivers();
       if ($('ldDrvSummary')) { $('ldDrvSummary').textContent = 'Not set — tap to add'; $('ldDrvSummary').classList.add('ld-missing'); }
       $('ldDrvMsg').textContent = 'Driver removed ✓'; $('ldDrvMsg').className = 'umsg-ok'; loadHistory(curLoad.id); renderLdView();
     } catch (e) { $('ldDrvMsg').textContent = e.message; $('ldDrvMsg').className = 'umsg-err'; }
@@ -7874,19 +7892,58 @@
   let _ldDrvMsgTimer = null;
   if ($('ldDrvSelect')) $('ldDrvSelect').onchange = function () {
     _ldSelectedDriverId = this.value || '';
-    // Immediate feedback while the auto-save runs; it flips to "Saved ✓" when the assign completes.
+    // Picking a driver puts them on the load right away (no separate Save to forget).
     // Only when the driver actually changed — re-picking the same one (e.g. the guide's Next) saves nothing.
-    if ($('ldDrvMsg')) { clearTimeout(_ldDrvMsgTimer); $('ldDrvMsg').textContent = (_ldSelectedDriverId && _ldSelectedDriverId !== _ldLastSavedDriverId) ? 'Saving…' : ''; $('ldDrvMsg').className = ''; }
+    if (_ldSelectedDriverId && _ldSelectedDriverId !== _ldLastSavedDriverId && curLoad && curLoad.id) assignLdDriverNow(_ldSelectedDriverId);
+    else if ($('ldDrvMsg')) { clearTimeout(_ldDrvMsgTimer); $('ldDrvMsg').textContent = ''; }
   };
+  // Is this driver (from a list) the one actually on the load?
+  function ldDriverIsOnLoad(d) {
+    if (!curLoad || !d) return false;
+    return curLoad.assignedDriverId ? d.id === curLoad.assignedDriverId : (curLoad.assignedDriverId === undefined && !!curLoad.driverName && d.name === curLoad.driverName);
+  }
+  // The green / amber line at the top of "Driver on this load"
+  function renderLdDrvStatus() {
+    const box = $('ldDrvStatus'); if (!box) return;
+    const on = !!(curLoad && (curLoad.driverName || curLoad.assignedDriverId));
+    box.className = 'ld-drv-status ' + (on ? 'on' : 'off');
+    box.innerHTML = on
+      ? '✓ ' + esc(curLoad.driverName || 'A driver') + ' is on this load<span class="sub">It’s on their phone. Pick someone else below to change it.</span>'
+      : '⚠ No driver on this load yet<span class="sub">Pick one below' + (isBrokerUser() && curLoad && curLoad.carrierId ? ', or tap “Put on this load” next to a driver in the carrier’s list' : '') + '. Adding a driver to the carrier doesn’t put them on the load.</span>';
+    if ($('ldDrvSummary')) { $('ldDrvSummary').textContent = on ? (curLoad.driverName + (curLoad.truck ? (' · Truck ' + curLoad.truck) : '')) : 'Not set — tap to add'; $('ldDrvSummary').classList.toggle('ld-missing', !on); }
+  }
+  // Put a driver on the load now: saves, updates the picker, the status line and the carrier's list
+  async function assignLdDriverNow(driverId) {
+    if (!curLoad || !driverId) return false;
+    const m = $('ldDrvMsg'); clearTimeout(_ldDrvMsgTimer);
+    if (m) { m.textContent = 'Saving…'; m.className = ''; }
+    try {
+      const r = await api('/api/loads/' + curLoad.id + '/assign-driver', { method: 'POST', body: JSON.stringify({ driverId: driverId }) });
+      if (r && r.load) curLoad = r.load;
+      _ldSelectedDriverId = driverId; _ldLastSavedDriverId = driverId;
+      const sel = $('ldDrvSelect');
+      if (sel) { if (![].some.call(sel.options, o => o.value === driverId)) await populateLdDrivers(); else { sel.value = driverId; try { ssSync(sel); } catch (e) {} } }
+      if (m) { m.textContent = 'Saved ✓ — sent to the driver’s app'; m.className = 'umsg-ok'; _ldDrvMsgTimer = setTimeout(function () { if ($('ldDrvMsg')) $('ldDrvMsg').textContent = ''; }, 5000); }
+      if ($('ldDrvRemove')) $('ldDrvRemove').classList.remove('hide');
+      if ($('ldAskCarrier')) $('ldAskCarrier').style.display = 'none';
+      renderLdDrvStatus(); refreshBrokerDrivers(); loadHistory(curLoad.id);
+      return true;
+    } catch (e) {
+      if (m) { m.textContent = e.message; m.className = 'umsg-err'; }
+      return false;
+    }
+  }
+  // A driver just added to the carrier's account: show them in the lists, and put them on this load if it has nobody yet
+  async function ldAfterBrokerDriverAdded(drv, msg) {
+    await populateLdDrivers();
+    if (drv && drv.id && curLoad && !curLoad.driverName && !curLoad.assignedDriverId) {
+      if (await assignLdDriverNow(drv.id) && msg) { msg.textContent = 'Added ✓ and put on this load'; msg.className = 'umsg-ok'; }
+    } else refreshBrokerDrivers();
+  }
   $('ldDrvBtn').onclick = async () => {
     clearTimeout(_ldDrvMsgTimer);
     if (!_ldSelectedDriverId) { $('ldDrvMsg').textContent = 'Choose a driver'; $('ldDrvMsg').className = 'umsg-err'; return; }
-    $('ldDrvMsg').textContent = 'Saving…'; $('ldDrvMsg').className = '';
-    try {
-      const r = await api('/api/loads/' + curLoad.id + '/assign-driver', { method: 'POST', body: JSON.stringify({ driverId: _ldSelectedDriverId }) });
-      curLoad = r.load;
-      $('ldDrvMsg').textContent = 'Saved ✓ — sent to the driver’s app'; $('ldDrvMsg').className = 'umsg-ok'; loadHistory(curLoad.id);
-    } catch (e) { $('ldDrvMsg').textContent = e.message; $('ldDrvMsg').className = 'umsg-err'; }
+    await assignLdDriverNow(_ldSelectedDriverId);
   };
   async function loadHistory(id) {
     const box = $('ldHistory');
