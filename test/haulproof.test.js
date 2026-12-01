@@ -830,6 +830,21 @@ test('field names shown to other companies: "BOL # (PO #)", but a swap (PO # cal
   assert.deepEqual(LF.shared(org), { poNumber: 'Load #', loadNumber: 'PO #' });
 });
 
+test('delivery date: set on create or edit ("12/2", "2026-12-02"), cleared with "", shown with the loads, and logged', async () => {
+  const api = await login('ship@test.example');
+  const a = (await api('POST', '/api/loads', { poNumber: 'DD-1', origin: 'Osceola, AR', destination: 'Terrell, TX', deliveryDate: '2026-12-02', pickup: '12/01' })).body.load;
+  assert.equal(db.prepare('SELECT deliveryDate FROM loads WHERE id = ?').get(a.id).deliveryDate, '2026-12-02');
+  const row = (await api('GET', '/api/loads?q=DD-1')).body.results.find(l => l.id === a.id);
+  assert.equal(row.deliveryDate, '2026-12-02'); assert.equal(row.origin, 'Osceola, AR'); assert.ok(row.pickupAt, 'the list has the pickup time');
+  await api('PUT', '/api/loads/' + a.id, { deliveryDate: '12/3/2026' });
+  assert.equal(db.prepare('SELECT deliveryDate FROM loads WHERE id = ?').get(a.id).deliveryDate, '2026-12-03');
+  assert.ok(db.prepare("SELECT 1 FROM load_events WHERE loadId = ? AND detail LIKE '%Delivery date: 12/03%'").get(a.id), 'the change is in the history');
+  await api('PUT', '/api/loads/' + a.id, { deliveryDate: 'whenever' });
+  assert.equal(db.prepare('SELECT deliveryDate FROM loads WHERE id = ?').get(a.id).deliveryDate, '2026-12-03', 'a date it can’t read changes nothing');
+  await api('PUT', '/api/loads/' + a.id, { deliveryDate: '' });
+  assert.equal(db.prepare('SELECT deliveryDate FROM loads WHERE id = ?').get(a.id).deliveryDate, null);
+});
+
 test('a company whose second number is "PO #": it IS the pickup PO (either one sets both), never a copy of the load #', async () => {
   const api = await login('ship@test.example');
   const org = db.prepare("SELECT orgId FROM users WHERE email = 'ship@test.example'").get().orgId;

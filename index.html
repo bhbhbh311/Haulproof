@@ -1304,6 +1304,10 @@
           <div><label>Delivery city, state</label><input id="ldEditDest" placeholder="e.g. Catoosa, OK"></div>
         </div>
         <div class="row" style="grid-template-columns:1fr 1fr;margin-top:10px;">
+          <div><label>Pickup date <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">set under Pickup appointment</span></label><input id="ldEditPuDate" disabled></div>
+          <div><label>Delivery date</label><input type="date" id="ldEditDelDate"></div>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 1fr;margin-top:10px;">
           <div><label>Pickup PO <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">shipper's #, if any</span></label><input id="ldEditPickupPo"></div>
           <div><label>Delivery PO <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">receiver's #, if any</span></label><input id="ldEditDeliveryPo"></div>
         </div>
@@ -4527,6 +4531,20 @@
     upd();
   }
   let _loadsShown = 10;
+  // "Tue 12/1" from a pickup time (ms) or a YYYY-MM-DD date, in Central time; '' when there isn't one
+  function shortDay(v) {
+    if (!v) return '';
+    const d = typeof v === 'number' ? new Date(v) : /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? new Date(v + 'T12:00:00') : new Date(v);
+    if (isNaN(d)) return '';
+    const o = typeof v === 'number' ? { timeZone: 'America/Chicago' } : {};
+    return d.toLocaleDateString('en-US', { ...o, weekday: 'short' }) + ' ' + d.toLocaleDateString('en-US', { ...o, month: 'numeric', day: 'numeric' });
+  }
+  // A loads-list cell: "OSCEOLA, AR" over "Tue 12/1"
+  function laneCell(place, when) {
+    const p = String(place || '').trim(), w = shortDay(when);
+    if (!p && !w) return '<span style="color:var(--muted)">—</span>';
+    return (p ? `<div style="font-size:13px;line-height:1.25;">${esc(p)}</div>` : '') + (w ? `<div style="font-size:12px;color:var(--muted);font-weight:600;">${esc(w)}</div>` : '');
+  }
   async function loadLoads() {
     _inTrashView = false;
     _lastLoadsRefreshAt = Date.now();   // mark the attempt so the "stale after idle" guard knows when we last pulled
@@ -4584,11 +4602,12 @@
       const canSetDrv = !!user && user.role !== 'superadmin';   // set / remove a load's driver right from the list
       _ldSel = new Set([..._ldSel].filter(id => showing.some(l => l.id === id)));
       const bulkBar = canBulk ? `<div class="ldbulk" id="ldBulk"><span id="ldBulkTxt"></span><button type="button" class="btn-danger btn-sm" id="ldBulkDel" disabled>🗑 Delete selected</button><button type="button" class="ghost btn-sm" id="ldBulkClear" disabled>Clear</button></div>` : '';
-      box.innerHTML = heading + bulkBar + '<table><thead><tr>' + (canBulk ? '<th style="width:34px;"><input type="checkbox" id="ldAll" title="Select all shown"></th>' : '') + '<th class="mono">PO #</th>' + (isCB ? '<th>Customer</th>' : '') + '<th>Carrier</th><th>Driver / Truck</th><th>Status</th><th></th></tr></thead><tbody>' +
+      box.innerHTML = heading + bulkBar + '<table><thead><tr>' + (canBulk ? '<th style="width:34px;"><input type="checkbox" id="ldAll" title="Select all shown"></th>' : '') + '<th class="mono">PO #</th>' + (isCB ? '<th>Customer</th>' : '') + '<th>Pickup</th><th>Delivery</th><th>Carrier</th><th>Driver / Truck</th><th>Status</th><th></th></tr></thead><tbody>' +
         showing.map(l => `<tr class="ldrow ${loadRowTone(l)}">
           ${canBulk ? `<td><input type="checkbox" class="ldChk" data-id="${l.id}" data-po="${esc(l.poNumber || '')}"${_ldSel.has(l.id) ? ' checked' : ''}></td>` : ''}
           <td class="mono"><a href="#" class="poHist" data-load="${l.id}" title="Open load" style="color:var(--primary);font-weight:700;text-decoration:none;">${esc(l.poNumber) || '—'}</a>${l.myDispatcherName ? `<div style="font-family:inherit;font-size:11.5px;color:var(--muted);font-weight:600;margin-top:2px;" title="Your dispatcher on this load">👤 ${esc(l.myDispatcherName)}</div>` : ''}</td>
           ${isCB ? `<td>${esc(l.customer || l.customerName) || '<span style="color:var(--muted)">— none —</span>'}</td>` : ''}
+          <td>${laneCell(l.origin, l.pickupAt)}</td><td>${laneCell(l.destination, l.deliveryDate)}</td>
           <td>${ownTruck(l) ? ownTruckTag(l) : (esc(l.carrierName) || '<span style="color:var(--muted)">— none —</span>')}</td>
           <td class="ldDrvCell" data-id="${l.id}">${l.driverName
             ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
@@ -4812,6 +4831,7 @@
       $('ldStopForm').classList.add('hide');
       $('ldEditPo').value = curLoad.poNumber || ''; $('ldEditLoad').value = curLoad.loadNumber || '';
       $('ldEditOrigin').value = curLoad.origin || ''; $('ldEditDest').value = curLoad.destination || '';
+      $('ldEditPuDate').value = shortDay(curLoad.pickupAt) || 'not set'; $('ldEditDelDate').value = curLoad.deliveryDate || '';
       $('ldEditPickupPo').value = curLoad.pickupPo || ''; $('ldEditDeliveryPo').value = curLoad.deliveryPo || '';
       renderLdFieldInputs();
       $('ldEditMsg').textContent = ''; $('ldUploadMsg').textContent = '';
@@ -5201,8 +5221,9 @@
       + (po ? ' · <span data-nolbl style="color:var(--muted);">PO #</span> <b>' + esc(po) + '</b>' : '');   // the shipper's/receiver's PO, never renamed
     // (the pickup PO isn't repeated here when it's already the load's PO # line above)
     const _puPo = curLoad.pickupPo && curLoad.pickupPo !== otherNum(curLoad) ? curLoad.pickupPo : '';
-    if (curLoad.origin || _puPo) rows.push(['<span data-nolbl>Pickup at</span>', _end(curLoad.origin, _puPo)]);
-    if (curLoad.destination || curLoad.deliveryPo) rows.push(['<span data-nolbl>Deliver to</span>', _end(curLoad.destination, curLoad.deliveryPo)]);
+    const _day = v => { const s = shortDay(v); return s ? ' · <span style="font-weight:600;">' + esc(s) + '</span>' : ''; };
+    if (curLoad.origin || _puPo || curLoad.pickupAt) rows.push(['<span data-nolbl>Pickup at</span>', _end(curLoad.origin, _puPo) + _day(curLoad.pickupAt)]);
+    if (curLoad.destination || curLoad.deliveryPo || curLoad.deliveryDate) rows.push(['<span data-nolbl>Deliver to</span>', _end(curLoad.destination, curLoad.deliveryPo) + _day(curLoad.deliveryDate)]);
     // Consignee lives on each stop now (via the stop's receiver / delivered-to), not on the load.
     const asg = [];
     if (curLoad.brokerName) asg.push('Broker: ' + esc(curLoad.brokerName));
@@ -7278,7 +7299,7 @@
     {
       // 1) Basic fields (+ customer reassignment when a Master Admin picked a different one)
       const body1 = { poNumber: po, loadNumber: $('ldEditLoad').value.trim(),   // consignee is per-stop now (via each stop's receiver)
-        origin: $('ldEditOrigin').value.trim(), destination: $('ldEditDest').value.trim(), pickupPo: $('ldEditPickupPo').value.trim(), deliveryPo: $('ldEditDeliveryPo').value.trim() };
+        origin: $('ldEditOrigin').value.trim(), destination: $('ldEditDest').value.trim(), pickupPo: $('ldEditPickupPo').value.trim(), deliveryPo: $('ldEditDeliveryPo').value.trim(), deliveryDate: $('ldEditDelDate').value || '' };
       const custRowShown = $('ldEditCustomerRow') && !$('ldEditCustomerRow').classList.contains('hide');
       if (user && user.role === 'superadmin' && custRowShown && $('ldEditCustomer') && !$('ldEditCustomer').classList.contains('hide') && $('ldEditCustomer').value) {
         body1.customerOrgId = $('ldEditCustomer').value;

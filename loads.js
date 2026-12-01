@@ -80,6 +80,25 @@ function defaultPodMode(orgId, customerId) {
   } catch (e) { return null; }
 }
 
+// Delivery date (the receiver's date, no time): YYYY-MM-DD. Shown beside the pickup appointment in the loads list.
+try { db.exec('ALTER TABLE loads ADD COLUMN deliveryDate TEXT'); } catch (e) {}
+// "2026-12-02", "12/2", "12/2/2026" or "12/02/26" -> "2026-12-02"; "" / "none" clears; anything else is ignored (undefined)
+function dateIn(v) {
+  if (v === undefined) return undefined;
+  const s = String(v == null ? '' : v).trim();
+  if (!s || /^none$/i.test(s)) return null;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  let y, mo, d;
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) {
+    mo = +m[1]; d = +m[2];
+    if (m[3]) y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    else { const now = new Date(); y = now.getFullYear(); if (mo < now.getMonth() + 1 - 6) y++; }   // no year: this year, or next if that's long past
+  } else return undefined;
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return undefined;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 // A company that calls its second number "PO #" (Callahan: main number = "Load #", the load # itself) uses it for the
 // pickup's PO #, so the two are one number: setting either sets both. Only the one that changed is copied, so an
 // auto-save that re-sends both untouched values changes nothing. `load` is the current load (null when creating).
@@ -121,7 +140,8 @@ router.post('/', requireAuth, (req, res) => {
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?)`)
     .run(id, orgId, loadNumber || null, poNumber || null, customer || null, consignee || null, origin || null, destination || null, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, req.user.email, Date.now());
   { const b = req.body || {}, cut = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
-    if (b.pickupPo || b.deliveryPo) db.prepare(`UPDATE loads SET pickupPo = ?, deliveryPo = ? WHERE id = ?`).run(cut(b.pickupPo), cut(b.deliveryPo), id); }
+    if (b.pickupPo || b.deliveryPo) db.prepare(`UPDATE loads SET pickupPo = ?, deliveryPo = ? WHERE id = ?`).run(cut(b.pickupPo), cut(b.deliveryPo), id);
+    const dd = dateIn(b.deliveryDate); if (dd) db.prepare(`UPDATE loads SET deliveryDate = ? WHERE id = ?`).run(dd, id); }
   let load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(id);
   logEvent({ orgId, loadId: id, poNumber: poNumber || null, type: 'created', detail: 'Load created' + (poNumber ? ' for PO ' + poNumber : '') + (podMode ? ' · ' + POD_MODES[podMode] : ''), actor: actorOf(req) });
   // Pickup appointment: never blocks creating the load. A time it can't read falls back to just the date.
@@ -589,6 +609,8 @@ router.put('/:id', requireAuth, (req, res) => {
     const v = String(b[k] || '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
     if (v !== (load[k] || null)) { db.prepare(`UPDATE loads SET ${k} = ? WHERE id = ?`).run(v, load.id); stopChanges.push(`${label}: ${v || '(blank)'}`); }
   }
+  { const dd = dateIn(b.deliveryDate);
+    if (dd !== undefined && dd !== (load.deliveryDate || null)) { db.prepare(`UPDATE loads SET deliveryDate = ? WHERE id = ?`).run(dd, load.id); stopChanges.push(`Delivery date: ${dd ? dd.slice(5).replace('-', '/') : '(blank)'}`); } }
   if (stopChanges.length) logEvent({ orgId: orgIdNew, loadId: load.id, poNumber, type: 'updated', detail: stopChanges.join('; '), actor: actorOf(req) });
   // Paper BOL vs ePOD: saved on its own too. Chosen by hand it stays put; otherwise it follows the customer's default.
   if (b.podMode !== undefined) {
