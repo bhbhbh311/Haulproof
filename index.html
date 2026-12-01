@@ -1556,6 +1556,9 @@
             <div style="font-size:11px;color:var(--muted);margin-top:5px;">Pick one or more PDFs. When you choose several, pick above whether to merge them into one document or file each one separately.</div></div>
         </div>
         <div style="margin-top:12px;">
+          <label style="display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--ink);cursor:pointer;font-weight:400;text-transform:none;letter-spacing:0;"><input type="checkbox" id="uSigned" style="width:auto;margin-top:2px;"><span><b>Already signed by the receiver</b> — this is the delivered BOL. It's filed as the signed copy, the stop shows completed and it's emailed out. No signature setup.</span></label>
+        </div>
+        <div style="margin-top:8px;">
           <label style="display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:var(--ink);cursor:pointer;font-weight:400;text-transform:none;letter-spacing:0;"><input type="checkbox" id="uNoDoc" style="width:auto;margin-top:2px;"><span><b>No document yet</b> — just create the load now and add the paperwork later (the driver can upload it from their phone, or you can add it here).</span></label>
         </div>
         <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
@@ -8909,6 +8912,7 @@
       'X-Consignee': encodeURIComponent($('uCons').value.trim()),
       'X-DocType': encodeURIComponent($('uType').value),
       'X-Receiver': encodeURIComponent(($('uReceiver')||{}).value||''),
+      ...($('uSigned') && $('uSigned').checked ? { 'X-Signed': '1' } : {}),
       ...(uPodBody().podMode ? { 'X-PodMode': uPodBody().podMode, 'X-DeliveryStops': String(uPodBody().deliveryStops || 1) } : {})
     });
     $('uAfter').classList.add('hide');
@@ -8950,7 +8954,15 @@
         headers: Object.assign(baseHeaders(), { 'X-Stop': encodeURIComponent(stop), 'X-Filename': encodeURIComponent(filename) }), body: buf });
       if (!res.ok) { const e = await res.json().catch(() => ({})); uMsg(e.error || 'Upload failed', 'err'); return; }
       const r = await res.json();
-      uMsg('Uploaded ✓', 'ok');
+      const onTheirs = r.filedOnShared ? ' on load ' + (r.poNumber || po) : '';
+      if (r.signed) {
+        // Signed copy filed: nothing to set up. Open the load so dispatch sees it completed.
+        uMsg('Filed as the signed BOL' + onTheirs + (r.emailed ? ' and emailed' : '') + ' ✓', 'ok');
+        if ($('uSigned')) $('uSigned').checked = false;
+        if (r.loadId) { try { await openLoad(r.loadId); } catch (e) {} }
+        return;
+      }
+      uMsg('Uploaded' + onTheirs + ' ✓', 'ok');
       // Reveal the "set up signatures" step, pointed at this document.
       $('prepBtn').href = '/prepare?id=' + encodeURIComponent(r.id);
       $('uAfter').classList.remove('hide');

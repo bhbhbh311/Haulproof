@@ -273,6 +273,36 @@ test('carrier cancels: unassigning the carrier also takes its driver off, and th
   assert.ok(hist.some(e => /Carrier unassigned \(Test Carrier Inc\); driver Cancel Driver taken off too/.test(e.detail)));
 });
 
+test('a carrier dispatcher\'s upload lands on the load the broker gave them; "already signed" files it as the signed BOL', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const d = await PDFDocument.create(); d.addPage([612, 792]); const pdf = Buffer.from(await d.save());
+  createUser({ email: 'cdisp2@test.example', name: 'Carrier Disp', role: 'admin', password: PW, orgId: carrier });
+  const r = await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'cdisp2@test.example', password: PW }) });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  const up = (po, extra = {}) => fetch(B + '/api/pods/upload', { method: 'POST', body: pdf, headers: { cookie, 'Content-Type': 'application/pdf', 'X-PO': po, 'X-Filename': 'Adobe Scan.pdf', ...extra } }).then(x => x.json());
+  const api = await login('brk@test.example');
+  const mk = po => { return api('POST', '/api/loads', { poNumber: po }).then(x => { db.prepare('UPDATE loads SET carrierId = ?, carrierName = ? WHERE id = ?').run(carrier, 'Test Carrier Inc', x.body.load.id); return x.body.load; }); };
+  // the broker's PO is "SHR-1-0"; the carrier types "SHR-1": it goes on the broker's load, no load of the carrier's own
+  const a = await mk('SHR-1-0');
+  const u1 = await up('SHR-1');
+  assert.deepEqual([u1.filedOnShared, u1.loadId], [true, a.id]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM loads WHERE orgId = ? AND poNumber LIKE 'SHR-1%'").get(carrier).n, 0, 'no second load in the carrier\'s account');
+  assert.equal(db.prepare('SELECT orgId FROM pods WHERE id = ?').get(u1.id).orgId, broker, 'the document is the broker\'s, on the broker\'s load');
+  // "already signed": filed as stop 1's signed paper BOL, the stop shows completed
+  const b = await mk('SHR-2-0');
+  const u2 = await up('SHR-2', { 'X-Signed': '1' });
+  assert.deepEqual([u2.signed, u2.filedOnShared, u2.loadId], [true, true, b.id]);
+  assert.deepEqual(Object.values(db.prepare('SELECT status, paperSigned, stopNumber FROM pods WHERE id = ?').get(u2.id)), ['signed', 1, 1]);
+  const row = (await api('GET', '/api/loads?q=SHR-2')).body; const lr = (row.results || row.loads || []).find(x => x.id === b.id);
+  assert.equal(lr.complete, true, 'Loads list: completed');
+  // the same signed copy again: refused, the stop already has one
+  const again = await fetch(B + '/api/pods/upload', { method: 'POST', body: pdf, headers: { cookie, 'Content-Type': 'application/pdf', 'X-PO': 'SHR-2', 'X-Signed': '1' } });
+  assert.equal(again.status, 409);
+  // a number the carrier wasn't given: its own load, as before
+  const u3 = await up('OWN-9');
+  assert.ok(!u3.filedOnShared); assert.equal(db.prepare('SELECT orgId FROM loads WHERE poNumber = ?').get('OWN-9').orgId, carrier);
+});
+
 test('switching carriers takes the old carrier’s driver off; the new carrier’s own driver stays', async () => {
   const api = await login('brk@test.example');
   const other = org('Switch Carrier LLC', 'carrier');

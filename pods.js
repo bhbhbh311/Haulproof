@@ -201,8 +201,25 @@ function rowOut(r) {
   return { ...r, gps: gpsText, mapUrl: gpsUrl(gpsText), recipients: r.recipients ? safeJson(r.recipients) : [], fields: r.fields ? (safeJson(r.fields) || []) : [], fileUrl: `/api/pods/${r.id}/file` };
 }
 
+// A carrier's or broker's own number for a load matches the customer's load when it's the same number with or without
+// the "-0" suffix (Callahan's 125476-0 is the carrier's 125476).
+const baseNum = s => String(s || '').trim().toUpperCase().replace(/-0+$/, '');
+// The load a customer gave this carrier/broker that the typed PO # / load # names — so their dispatcher's paperwork
+// lands on the customer's load instead of a second, empty load in their own account (J5's 125476, 12/1). One match only.
+function sharedLoadFor(orgId, poNumber, loadNumber) {
+  const want = [...new Set([poNumber, loadNumber].map(baseNum).filter(Boolean))];
+  if (!orgId || !want.length) return null;
+  const forms = want.flatMap(n => [n, n + '-0']), ph = forms.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT * FROM loads WHERE (carrierId = ? OR brokerId = ?) AND orgId IS NOT ?
+      AND (UPPER(TRIM(poNumber)) IN (${ph}) OR UPPER(TRIM(loadNumber)) IN (${ph})) ORDER BY createdAt DESC`)
+    .all(orgId, orgId, orgId, ...forms, ...forms);
+  return rows.length === 1 ? rows[0] : null;
+}
+
 // ---- UPLOAD (dispatcher files a document). Session auth; scoped to caller's customer. ----
-router.post('/upload', requireAuth, raw, (req, res) => {
+// X-Signed: 1 = this is the BOL the receiver already signed (the delivery is done): it's filed as the stop's signed
+// paper BOL, the stop shows completed and the signed copy is emailed, with no signature setup.
+router.post('/upload', requireAuth, raw, async (req, res) => {
   try {
     const dec = decoder(req.headers), h = req.headers;
     // Super-admin files on behalf of a customer/carrier via X-Org; everyone else files under their own org.
@@ -235,8 +252,34 @@ router.post('/upload', requireAuth, raw, (req, res) => {
     if (!poNumber) return res.status(422).json({ error: 'Customer PO # is required for every document' });
     if (!req.body || !req.body.length) return res.status(400).json({ error: 'Empty file' });
     if (req.body.slice(0, 5).toString('latin1') !== '%PDF-') return res.status(415).json({ error: 'That file is not a PDF' });
+    const signedIn = /^(1|true|yes)$/i.test(String(h['x-signed'] || '').trim());
+    const who = req.user.email || req.user.name || 'dispatch';
+    // A carrier's/broker's dispatcher filing paperwork for a load the customer gave them: it goes on that load.
+    const myKind = (db.prepare(`SELECT kind FROM orgs WHERE id = ?`).get(orgId) || {}).kind;
+    const shared = (myKind === 'carrier' || myKind === 'broker') ? sharedLoadFor(orgId, poNumber, loadNumber) : null;
+    if (shared) {
+      if (signedIn) {
+        const out = await fileSignedBol({ load: shared, buf: req.body, stop: stopNumber, filename, actor: who, email: true,
+          note: 'sent by ' + (db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId) || {}).name });
+        return res.json({ ok: true, id: out.podId, poNumber: shared.poNumber, stopNumber: out.stop, loadId: shared.id, filedOnShared: true, signed: true, emailed: out.emailed });
+      }
+      const sid = crypto.randomUUID(), sfp = path.join(DATA_DIR, 'pods', sid + '.pdf');
+      fs.writeFileSync(sfp, req.body);
+      db.prepare(`INSERT INTO pods (id, orgId, loadId, loadNumber, poNumber, consignee, receiverId, receiverName, stopNumber, docType, filename, filepath, sizeBytes, fields, recipients, signedAt, status, uploadedAt)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'[]','[]',?,?,?)`)
+        .run(sid, shared.orgId || null, shared.id, shared.loadNumber || null, shared.poNumber || null, shared.consignee || consignee || null, receiverId, receiverName, stopNumber, docType, filename, sfp, req.body.length, Date.now(), status, Date.now());
+      logEvent({ orgId: shared.orgId, loadId: shared.id, poNumber: shared.poNumber, type: 'document_uploaded',
+        detail: (docType || 'BOL') + ' uploaded by ' + ((db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId) || {}).name || 'the carrier') + ': ' + filename + ' (Stop ' + stopNumber + ')', actor: who });
+      return res.json({ ok: true, id: sid, poNumber: shared.poNumber, stopNumber, loadId: shared.id, filedOnShared: true });
+    }
     // Standalone doc: never create an exact duplicate PO # within this org — auto-suffix (-2, -3, …).
     // A stop on a multi-stop load intentionally reuses the same PO, so skip the suffix then.
+    // Already signed, on the company's own load: file it as that stop's signed BOL (same PO, no -2 suffix).
+    if (signedIn) {
+      const own = findOrCreateLoad({ orgId, loadNumber, poNumber, consignee, createdBy: req.user.email });
+      const out = await fileSignedBol({ load: own, buf: req.body, stop: stopNumber, filename, actor: who, email: true });
+      return res.json({ ok: true, id: out.podId, poNumber: own.poNumber, stopNumber: out.stop, loadId: own.id, signed: true, emailed: out.emailed });
+    }
     if (!stopProvided) poNumber = uniquePoForOrg(orgId, poNumber);
     const id = crypto.randomUUID();
     const filepath = path.join(DATA_DIR, 'pods', id + '.pdf');
@@ -258,7 +301,7 @@ router.post('/upload', requireAuth, raw, (req, res) => {
       .run({ id, orgId, loadId: load.id, loadNumber: loadNumber || null, poNumber, consignee: consignee || null, receiverId, receiverName, stopNumber, salesRepUserId, docType, filename, filepath, sizeBytes: req.body.length, signedAt: Date.now(), status, uploadedAt: Date.now() });
     logEvent({ orgId, loadId: load.id, poNumber, type: 'document_uploaded', detail: (docType || 'BOL') + ' uploaded: ' + (filename || 'document.pdf') + (stopNumber ? ' (Stop ' + stopNumber + ')' : ''), actor: req.user.email });
     res.json({ ok: true, id, poNumber, stopNumber });
-  } catch (e) { console.error(e); res.status(500).json({ error: 'Upload failed' }); }
+  } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(500).json({ error: 'Upload failed' }); }
 });
 
 // ---- LOOKUP a prepared doc by PO# or Load# (driver pull). Device key OR session; scoped to that customer. ----
@@ -1447,7 +1490,8 @@ router.post('/office-signed', requireAuth, raw, async (req, res) => {
     const dec = decoder(req.headers), h = req.headers;
     const load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get((dec(h['x-load']) || '').trim());
     const my = req.user.orgId || null;
-    if (!load || (!isSuperReq(req) && [load.orgId, load.brokerId].indexOf(my) < 0)) return res.status(404).json({ error: 'Load not found' });
+    // The carrier on the load may file its signed BOL too (their dispatcher has the delivered paperwork)
+    if (!load || (!isSuperReq(req) && [load.orgId, load.brokerId, load.carrierId].indexOf(my) < 0)) return res.status(404).json({ error: 'Load not found' });
     const d = (dec(h['x-signed-date']) || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     const out = await fileSignedBol({ load, buf: req.body, stop: dec(h['x-stop']), filename: dec(h['x-filename']), signedAt: d ? Date.UTC(+d[1], +d[2] - 1, +d[3], 18) : null,
       actor: req.user.email || req.user.name, email: !/^(1|true|yes)$/i.test(String(h['x-no-email'] || '')) });
