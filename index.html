@@ -1420,7 +1420,7 @@
           <h1 style="font-size:16px;margin:0;">Stops &amp; documents</h1>
           <button class="ghost hide" id="ldAddStopToggle" type="button" style="display:none !important;">＋ Add stop / documents</button>
           <span><button class="ghost btn-sm" id="ldSignedBolBtn" type="button" title="File a BOL that was already signed (the paper copy the carrier sent in) as this stop's signed BOL">✔ Add signed BOL</button>
-            <input type="file" id="ldSignedBolFile" accept="application/pdf" style="display:none"><span id="ldSignedBolMsg" style="font-size:13px;font-weight:600;margin-left:6px;"></span></span>
+            <input type="file" id="ldSignedBolFile" accept="application/pdf,image/jpeg,image/png" style="display:none"><span id="ldSignedBolMsg" style="font-size:13px;font-weight:600;margin-left:6px;"></span></span>
         </div>
         <div id="ldDocs" style="margin-top:12px;"><div class="empty">No documents on this load yet.</div></div>
         <div id="ldStopForm" class="hide" style="margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:8px;">
@@ -3182,14 +3182,24 @@
   if ($('ldSignedBolFile')) $('ldSignedBolFile').onchange = async () => {
     const f = $('ldSignedBolFile').files[0], m = $('ldSignedBolMsg'); $('ldSignedBolFile').value = '';
     if (!f || !curLoad) return;
+    if (f.type !== 'application/pdf' && !/^image\/(jpeg|png)$/.test(f.type)) { m.style.color = 'var(--bad)'; m.textContent = 'Pick a PDF or a photo (JPG / PNG)'; return; }
     const stop = (prompt('File "' + f.name + '" as the SIGNED BOL for which stop?', '1') || '').trim();
     if (!stop) return;
     const date = (prompt('Date it was signed / delivered (YYYY-MM-DD):', new Date().toISOString().slice(0, 10)) || '').trim();
     const email = confirm('Also email the signed copy to this load\'s contacts?\n\nOK = email it   ·   Cancel = just file it (AP already has it)');
     m.style.color = ''; m.textContent = 'Filing…';
     try {
-      const r = await fetch('/api/pods/office-signed', { method: 'POST', credentials: 'include', body: await f.arrayBuffer(),
-        headers: { 'Content-Type': 'application/pdf', 'X-Load': encodeURIComponent(curLoad.id), 'X-Stop': encodeURIComponent(stop), 'X-Filename': encodeURIComponent(f.name),
+      // A photo (JPG / PNG) goes in as a one-page PDF; the server then crops, squares up and sharpens it
+      let body = await f.arrayBuffer(), fname = f.name;
+      if (/^image\/(jpeg|png)$/.test(f.type)) {
+        if (!window.PDFLib) throw new Error('Could not turn the photo into a PDF — try again');
+        const doc = await PDFLib.PDFDocument.create();
+        const img = f.type === 'image/png' ? await doc.embedPng(body) : await doc.embedJpg(body);
+        const pg = doc.addPage([img.width, img.height]); pg.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+        body = await doc.save(); fname = fname.replace(/\.(jpe?g|png)$/i, '') + '.pdf';
+      }
+      const r = await fetch('/api/pods/office-signed', { method: 'POST', credentials: 'include', body,
+        headers: { 'Content-Type': 'application/pdf', 'X-Load': encodeURIComponent(curLoad.id), 'X-Stop': encodeURIComponent(stop), 'X-Filename': encodeURIComponent(fname),
           'X-Signed-Date': encodeURIComponent(date), 'X-No-Email': email ? '0' : '1' } });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'Could not file it');
@@ -5893,6 +5903,7 @@
           ${p.redoOf && (p.status === 'prepared' || p.status === 'awaiting_build') ? `&nbsp;<button class="ghost ldRedoCancel btn-sm" data-id="${p.id}" type="button" title="Take the redo back off the driver's phone; the first signed copy stays">Cancel redo</button>` : ''}
           ${(p.status !== 'needs_reupload' && p.status !== 'signed' && p.status !== 'emailed' && !(p.redoOf && p.status === 'prepared')) ? `<a class="dl ldSign" href="/prepare?id=${encodeURIComponent(p.id)}" style="color:var(--primary);font-weight:600;" title="Set up the signature boxes — saving releases this document to the driver">✍ Setup signatures</a>` : ''}
           ${editing ? `&nbsp;<button class="ghost ldDocRm btn-danger btn-sm" data-id="${p.id}" data-name="${esc(p.filename||'this document')}">Remove</button>` : ''}
+          ${p.hasPhotoOrig && p.status !== 'prepared' ? `<div style="margin-top:5px;font-size:12px;color:var(--muted);">${p.photoUsingOrig ? 'Showing the photo as it came in' : '✨ Photo cleaned up (cropped &amp; sharpened)'} · <button class="ldPhotoOrig" data-id="${p.id}" data-cleaned="${p.photoUsingOrig ? '1' : ''}" type="button" style="background:none;border:none;padding:0;font:inherit;color:var(--primary);cursor:pointer;text-decoration:underline;" title="${p.photoUsingOrig ? 'Use the cropped, squared-up and sharpened version again' : 'The cleanup cut something off or looks wrong: use the photo exactly as it was sent'}">${p.photoUsingOrig ? 'Use the cleaned-up one' : 'Use the original'}</button></div>` : ''}
         </td></tr>`).join('') +
       paperStopsWaitingRows(pods, showRecv, showRep) +
       '</tbody></table>';
@@ -5910,6 +5921,12 @@
       onOk: async () => { try { await api('/api/pods/' + b.dataset.id, { method: 'DELETE' }); openLoad(curLoad.id); if (typeof refreshAwaitingBadge === 'function') refreshAwaitingBadge(); } catch (e) { alert(e.message); } }
     }));
     box.querySelectorAll('.ldOpenDoc').forEach(b => b.onclick = () => openDocViewer(byId[b.dataset.id]));
+    // A photo cleaned up on the way in: switch to the photo as it came, or back
+    box.querySelectorAll('.ldPhotoOrig').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await api('/api/pods/' + b.dataset.id + '/photo-original', { method: 'POST', body: JSON.stringify({ cleaned: !!b.dataset.cleaned }) }); openLoad(curLoad.id); }
+      catch (e) { b.disabled = false; alert(e.message); }
+    });
     box.querySelectorAll('.ldResend').forEach(b => b.onclick = () => openRetryEmail(curLoad.id, b.dataset.id));
     // One "Review" button opens the review popup (view the doc, crop a page, split into stops, or send a page
     // back to re-shoot). Replaces the old separate Split and Crop buttons.

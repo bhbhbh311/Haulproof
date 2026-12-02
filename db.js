@@ -536,6 +536,9 @@ addColumn('pods', 'redoOf', 'TEXT');              // on a redo: the signed copy 
 addColumn('pods', 'pickPending', 'INTEGER');      // 1 while two signed copies of a stop wait for dispatch to pick one
 addColumn('pods', 'notUsedAt', 'INTEGER');        // when this signed copy was archived as not used (a mistake)
 addColumn('pods', 'notUsedBy', 'TEXT');           // who archived it
+addColumn('pods', 'photoOrigFile', 'TEXT');       // a phone photo cleaned up on the way in (scanclean.js): the file as it came
+addColumn('pods', 'photoCleaned', 'INTEGER');     // how many photo pages were cleaned up
+addColumn('pods', 'photoUsingOrig', 'INTEGER NOT NULL DEFAULT 0');   // 1 = staff switched back to the photo as it came
 // One-time data changes: each key runs once per database, then is recorded so it never runs again.
 db.exec(`CREATE TABLE IF NOT EXISTS app_once (key TEXT PRIMARY KEY, doneAt INTEGER)`);
 function runOnce(key, fn) {

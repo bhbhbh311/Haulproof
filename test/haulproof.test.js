@@ -1380,6 +1380,34 @@ test('add signed BOL: an already-signed paper BOL is filed on the stop as signed
   assert.ok(brk);
 });
 
+test('a phone photo of a signed BOL filed by the office is cropped and sharpened; the original is kept and staff can switch back and forth', async () => {
+  const { photo, photoPdf } = require('./photo-fixture');
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, status, podMode, createdAt) VALUES (?,?,?,?,'assigned','paper',?)`).run(lid, broker, '125362', '125362', Date.now());
+  const cookie = (await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'brk@test.example', password: PW }) })).headers.get('set-cookie')).split(';')[0];
+  const pdf = await photoPdf(photo());
+  const r = await fetch(B + '/api/pods/office-signed', { method: 'POST', headers: { cookie, 'Content-Type': 'application/pdf', 'X-Load': lid, 'X-No-Email': '1', 'X-Filename': 'IMG_2231.pdf' }, body: pdf });
+  assert.equal(r.status, 200);
+  const pod = db.prepare('SELECT * FROM pods WHERE loadId = ?').get(lid);
+  assert.ok(pod.photoOrigFile && fs.existsSync(pod.photoOrigFile)); assert.equal(pod.photoCleaned, 1);
+  assert.ok(fs.readFileSync(pod.photoOrigFile).equals(pdf), 'the original is kept as it came');
+  assert.ok(!fs.readFileSync(pod.filepath).equals(pdf), 'the filed copy is the cleaned one');
+  assert.match(db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(lid).map(e => e.detail).join('\n'), /photo cleaned up \(cropped to the page and sharpened; the original is kept\)/);
+  const d = (await (await fetch(B + '/api/loads/' + lid, { headers: { cookie } })).json()).pods[0];
+  assert.deepEqual([!!d.hasPhotoOrig, d.photoUsingOrig], [true, 0]);
+  const sw = (body) => fetch(B + '/api/pods/' + pod.id + '/photo-original', { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async x => ({ status: x.status, body: await x.json() }));
+  assert.deepEqual((await sw({})).body, { ok: true, usingOriginal: true });
+  assert.ok(fs.readFileSync(pod.filepath).equals(pdf), 'now the document is the photo as it came');
+  assert.deepEqual((await sw({ cleaned: true })).body, { ok: true, usingOriginal: false });
+  assert.ok(!fs.readFileSync(pod.filepath).equals(pdf));
+  // a typed PDF isn't touched and has nothing to switch to
+  const plain = Buffer.from('%PDF-1.4\n% signed BOL\n%%EOF\n');
+  assert.equal((await fetch(B + '/api/pods/office-signed', { method: 'POST', headers: { cookie, 'Content-Type': 'application/pdf', 'X-Load': lid, 'X-No-Email': '1', 'X-Stop': '2' }, body: plain })).status, 200);
+  const p2 = db.prepare('SELECT * FROM pods WHERE loadId = ? AND stopNumber = 2').get(lid);
+  assert.equal(p2.photoOrigFile, null); assert.ok(fs.readFileSync(p2.filepath).equals(plain));
+  assert.equal((await fetch(B + '/api/pods/' + p2.id + '/photo-original', { method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
+});
+
 test('call notes: a note on a load shows as its latest note (connector and check-on list) and stays in the history; empty clears it', async () => {
   const lid = id();
   db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, status, pickupAt, createdAt) VALUES (?,?,?,?,'assigned',?,?)`).run(lid, broker, '125999N', '125999N-0', Date.now() - 2 * 3600e3, Date.now());

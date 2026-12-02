@@ -68,6 +68,25 @@ async function combinedPodBytes(pod) {
   } catch (e) { console.error('combinedPodBytes', e && e.message); return null; }
 }
 
+// A PDF that came in without the driver app's scanner (office upload, a carrier's dispatcher, the FMS): any page that's
+// just a phone photo of the paper is cropped to the page, squared up and sharpened (scanclean.js). Returns the bytes to
+// file and, when something was cleaned, the original bytes to keep beside it so staff can switch back. Never throws.
+async function cleanIncoming(buf) {
+  try {
+    if (process.env.HP_PHOTO_CLEANUP === 'off') return { buf, cleaned: 0 };
+    const r = await require('./scanclean').cleanPdfInWorker(buf);
+    return r.cleaned ? { buf: r.bytes, cleaned: r.cleaned, original: buf } : { buf, cleaned: 0 };
+  } catch (e) { console.error('photo cleanup', e.message); return { buf, cleaned: 0 }; }
+}
+// Keep the original beside the cleaned file (<id>.orig.pdf) and note it on the document
+function keepPhotoOriginal(podId, filepath, c) {
+  if (!c || !c.cleaned || !c.original) return '';
+  const orig = filepath.replace(/\.pdf$/i, '') + '.orig.pdf';
+  try { fs.writeFileSync(orig, c.original); db.prepare(`UPDATE pods SET photoOrigFile = ?, photoCleaned = ? WHERE id = ?`).run(orig, c.cleaned, podId); }
+  catch (e) { console.error('keep photo original', e.message); return ''; }
+  return ' · photo cleaned up (cropped to the page and sharpened; the original is kept)';
+}
+
 function uriDec(v) { if (v == null) return v; try { return decodeURIComponent(v); } catch { return v; } }
 function decoder(h) { return h['x-enc'] === 'uri' || h['x-pod-enc'] === 'uri' ? uriDec : (v) => v; }
 function safeJson(s) { try { return JSON.parse(s); } catch { return null; } }
@@ -257,9 +276,11 @@ router.post('/upload', requireAuth, raw, async (req, res) => {
     // A carrier's/broker's dispatcher filing paperwork for a load the customer gave them: it goes on that load.
     const myKind = (db.prepare(`SELECT kind FROM orgs WHERE id = ?`).get(orgId) || {}).kind;
     const shared = (myKind === 'carrier' || myKind === 'broker') ? sharedLoadFor(orgId, poNumber, loadNumber) : null;
+    // phone photos of paper: cropped, squared up and sharpened before filing (the original is kept)
+    const cln = await cleanIncoming(req.body); req.body = cln.buf;
     if (shared) {
       if (signedIn) {
-        const out = await fileSignedBol({ load: shared, buf: req.body, stop: stopNumber, filename, actor: who, email: true,
+        const out = await fileSignedBol({ load: shared, buf: req.body, stop: stopNumber, filename, actor: who, email: true, cleaned: cln,
           note: 'sent by ' + (db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId) || {}).name });
         return res.json({ ok: true, id: out.podId, poNumber: shared.poNumber, stopNumber: out.stop, loadId: shared.id, filedOnShared: true, signed: true, emailed: out.emailed });
       }
@@ -268,8 +289,9 @@ router.post('/upload', requireAuth, raw, async (req, res) => {
       db.prepare(`INSERT INTO pods (id, orgId, loadId, loadNumber, poNumber, consignee, receiverId, receiverName, stopNumber, docType, filename, filepath, sizeBytes, fields, recipients, signedAt, status, uploadedAt)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'[]','[]',?,?,?)`)
         .run(sid, shared.orgId || null, shared.id, shared.loadNumber || null, shared.poNumber || null, shared.consignee || consignee || null, receiverId, receiverName, stopNumber, docType, filename, sfp, req.body.length, Date.now(), status, Date.now());
+      const sNote = keepPhotoOriginal(sid, sfp, cln);
       logEvent({ orgId: shared.orgId, loadId: shared.id, poNumber: shared.poNumber, type: 'document_uploaded',
-        detail: (docType || 'BOL') + ' uploaded by ' + ((db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId) || {}).name || 'the carrier') + ': ' + filename + ' (Stop ' + stopNumber + ')', actor: who });
+        detail: (docType || 'BOL') + ' uploaded by ' + ((db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId) || {}).name || 'the carrier') + ': ' + filename + ' (Stop ' + stopNumber + ')' + sNote, actor: who });
       return res.json({ ok: true, id: sid, poNumber: shared.poNumber, stopNumber, loadId: shared.id, filedOnShared: true });
     }
     // Standalone doc: never create an exact duplicate PO # within this org — auto-suffix (-2, -3, …).
@@ -277,7 +299,7 @@ router.post('/upload', requireAuth, raw, async (req, res) => {
     // Already signed, on the company's own load: file it as that stop's signed BOL (same PO, no -2 suffix).
     if (signedIn) {
       const own = findOrCreateLoad({ orgId, loadNumber, poNumber, consignee, createdBy: req.user.email });
-      const out = await fileSignedBol({ load: own, buf: req.body, stop: stopNumber, filename, actor: who, email: true });
+      const out = await fileSignedBol({ load: own, buf: req.body, stop: stopNumber, filename, actor: who, email: true, cleaned: cln });
       return res.json({ ok: true, id: out.podId, poNumber: own.poNumber, stopNumber: out.stop, loadId: own.id, signed: true, emailed: out.emailed });
     }
     if (!stopProvided) poNumber = uniquePoForOrg(orgId, poNumber);
@@ -299,7 +321,8 @@ router.post('/upload', requireAuth, raw, async (req, res) => {
     db.prepare(`INSERT INTO pods (id, orgId, loadId, loadNumber, poNumber, consignee, receiverId, receiverName, stopNumber, salesRepUserId, docType, filename, filepath, sizeBytes, fields, recipients, signedAt, status, uploadedAt)
        VALUES (@id,@orgId,@loadId,@loadNumber,@poNumber,@consignee,@receiverId,@receiverName,@stopNumber,@salesRepUserId,@docType,@filename,@filepath,@sizeBytes,'[]','[]',@signedAt,@status,@uploadedAt)`)
       .run({ id, orgId, loadId: load.id, loadNumber: loadNumber || null, poNumber, consignee: consignee || null, receiverId, receiverName, stopNumber, salesRepUserId, docType, filename, filepath, sizeBytes: req.body.length, signedAt: Date.now(), status, uploadedAt: Date.now() });
-    logEvent({ orgId, loadId: load.id, poNumber, type: 'document_uploaded', detail: (docType || 'BOL') + ' uploaded: ' + (filename || 'document.pdf') + (stopNumber ? ' (Stop ' + stopNumber + ')' : ''), actor: req.user.email });
+    const upNote = keepPhotoOriginal(id, filepath, cln);
+    logEvent({ orgId, loadId: load.id, poNumber, type: 'document_uploaded', detail: (docType || 'BOL') + ' uploaded: ' + (filename || 'document.pdf') + (stopNumber ? ' (Stop ' + stopNumber + ')' : '') + upNote, actor: req.user.email });
     res.json({ ok: true, id, poNumber, stopNumber });
   } catch (e) { if (e.status) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(500).json({ error: 'Upload failed' }); }
 });
@@ -1359,6 +1382,24 @@ router.post('/:id/replace-file', requireAuth, raw, (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- A phone photo cleaned up on the way in: switch to the photo as it came (or back to the cleaned-up one) ----
+router.post('/:id/photo-original', requireAuth, express.json(), (req, res) => {
+  const row = db.prepare(`SELECT * FROM pods WHERE id = ?`).get(req.params.id);
+  if (!canAccess(req, row)) return res.status(404).json({ error: 'Not found' });
+  if (!row.photoOrigFile || !fs.existsSync(row.photoOrigFile)) return res.status(404).json({ error: 'There’s no other version of this document.' });
+  if (row.status === 'prepared') return res.status(409).json({ error: 'Its signatures are already set up on this version. Take it back to setup first.' });
+  const useOrig = !(req.body && req.body.cleaned);   // {cleaned:true} = back to the cleaned-up one
+  if (!!row.photoUsingOrig === useOrig) return res.json({ ok: true, usingOriginal: useOrig });
+  // the two files trade places, so whatever reads the document's file gets the chosen one
+  const tmp = row.filepath + '.swap';
+  try { fs.renameSync(row.filepath, tmp); fs.renameSync(row.photoOrigFile, row.filepath); fs.renameSync(tmp, row.photoOrigFile); }
+  catch (e) { console.error('photo-original', e.message); return res.status(500).json({ error: 'Could not switch the file' }); }
+  db.prepare(`UPDATE pods SET photoUsingOrig = ?, sizeBytes = ? WHERE id = ?`).run(useOrig ? 1 : 0, fs.statSync(row.filepath).size, row.id);
+  logEvent({ orgId: row.orgId, loadId: row.loadId, poNumber: row.poNumber, type: 'note',
+    detail: (row.docType || 'Document') + (useOrig ? ': switched back to the photo as it came in (not cleaned up)' : ': switched to the cleaned-up photo'), actor: req.user.email || req.user.name });
+  res.json({ ok: true, usingOriginal: useOrig });
+});
+
 // ---- RESTORE a "set aside" (parked) document back into play. Dispatcher-only, explicit action. ----
 // Parked docs are never sent to a driver; restoring makes it an active awaiting_build document the dispatcher can
 // then crop / split / set up signatures on as normal. Nothing reaches the driver until they do that.
@@ -1452,7 +1493,7 @@ router.post('/:id/reshoot-page', requireAuth, raw, (req, res) => {
 // Puts the PDF on the load's stop as its signed paper BOL. An unsigned document still on that stop (the ePOD BOL the
 // driver never signed, one waiting for setup) is set aside as "not used" so it leaves the driver's phone; a stop that
 // already has a signed copy is refused. email=false skips the signed-copy email (AP already has it).
-async function fileSignedBol({ load, buf, stop, filename, signedAt, note, actor, email = true }) {
+async function fileSignedBol({ load, buf, stop, filename, signedAt, note, actor, email = true, cleaned = null }) {
   const bad = (status, msg) => Object.assign(new Error(msg), { status });
   if (!load) throw bad(404, 'Load not found');
   if (!buf || !buf.length) throw bad(400, 'Empty file');
@@ -1460,6 +1501,8 @@ async function fileSignedBol({ load, buf, stop, filename, signedAt, note, actor,
   stop = Math.max(1, parseInt(stop, 10) || 1);
   const onStop = db.prepare(`SELECT id, status FROM pods WHERE loadId = ? AND COALESCE(stopNumber, 1) = ? AND status NOT IN ('parked','not_used')`).all(load.id, stop);
   if (onStop.some(p => p.status === 'signed' || p.status === 'emailed')) throw bad(409, 'Stop ' + stop + ' on load ' + (load.loadNumber || load.poNumber) + ' already has a signed copy.');
+  // a phone photo of the signed paper: cropped, squared up and sharpened before it's filed and emailed
+  if (!cleaned) { cleaned = await cleanIncoming(buf); buf = cleaned.buf; }
   const who = actor || 'dispatch', now = Date.now(), at = Number(signedAt) || now;
   const id = crypto.randomUUID(), filepath = path.join(DATA_DIR, 'pods', id + '.pdf');
   fs.writeFileSync(filepath, buf);
@@ -1471,8 +1514,9 @@ async function fileSignedBol({ load, buf, stop, filename, signedAt, note, actor,
        VALUES (?,?,?,?,?,?,?, 'BOL', ?,?,?, '[]','[]', ?, 'signed', 1, ?)`)
       .run(id, load.orgId || null, load.id, load.loadNumber || null, load.poNumber || null, load.consignee || null, stop, name, filepath, buf.length, at, now);
   })();
+  const cleanNote = keepPhotoOriginal(id, filepath, cleaned);
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'signed',
-    detail: 'Signed BOL filed by the office' + (stop > 1 ? ' (Stop ' + stop + ')' : '') + ': ' + name + (note ? ' · ' + note : '') +
+    detail: 'Signed BOL filed by the office' + (stop > 1 ? ' (Stop ' + stop + ')' : '') + ': ' + name + (note ? ' · ' + note : '') + cleanNote +
       (setAside ? ' · the unsigned BOL on this stop was set aside as not used' : '') + (email ? '' : ' · not emailed'), actor: who });
   const fresh = db.prepare(`SELECT * FROM pods WHERE id = ?`).get(id);
   let recipients = [];
