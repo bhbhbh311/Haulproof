@@ -11,6 +11,7 @@ const { brokerApproved } = require('./brokers');
 const { customerIdsForRep } = require('./customers');
 const { stashDoc, stashLoad } = require('./trash');
 const notify = require('./notify');
+const notes = require('./notes');
 
 const router = express.Router();
 function myOrg(req) { return req.user.role === 'superadmin' ? ((req.query.orgId || (req.body && req.body.orgId) || '').trim() || null) : (req.user.orgId || null); }
@@ -53,12 +54,15 @@ function hideCarrierFrom(req, l) {
   return isOwner && !isBroker && !isCarrier;
 }
 // Serialize a load for a given viewer (drops the carrier for a customer who handed the load to a broker).
+// Call notes are the writing company's own (notes.js): a viewer sees only their company's newest note.
 function loadOut(l, req) {
   if (!l) return l;
+  let o = l;
   if ((l.carrierId || l.carrierName) && hideCarrierFrom(req, l)) {
-    return Object.assign({}, l, { carrierId: null, carrierName: null });
+    o = Object.assign({}, l, { carrierId: null, carrierName: null });
   }
-  return l;
+  const nv = l.lastNote ? notes.visibleNote(l, notes.viewerOrg(req)) : { lastNote: null, lastNoteAt: null, lastNoteBy: null, noteCount: 0 };
+  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined });
 }
 
 // How the driver delivers a load: 'paper' = status taps + a photo of the signed paper BOL (the customer hasn't approved
@@ -227,7 +231,8 @@ router.get('/', requireAuth, (req, res) => {
      LIMIT 200`).all(...args);
   // Attach ONLY the latest history event to each load (the list shows the current step;
   // the full timeline lives in the load's detail view).
-  const lastEv = db.prepare(`SELECT type, detail, actor, createdAt FROM load_events WHERE loadId = ? AND type != 'dispatcher' ORDER BY createdAt DESC LIMIT 1`);
+  const lastEv = db.prepare(`SELECT type, detail, actor, createdAt, actorOrg FROM load_events WHERE loadId = ? AND type != 'dispatcher' ORDER BY createdAt DESC LIMIT 1`);
+  const vOrg = notes.viewerOrg(req);
   // Carrier/broker viewers also see which CUSTOMER each load came from (customers never see this — they
   // only ever see their own loads).
   const viewerIsCB = isCarrier(req) || isBroker(req);
@@ -245,7 +250,6 @@ router.get('/', requireAuth, (req, res) => {
   const redoStat = db.prepare(`SELECT SUM(CASE WHEN pickPending = 1 AND redoOf IS NOT NULL THEN 1 ELSE 0 END) AS pickpend,
      SUM(CASE WHEN redoOf IS NOT NULL AND status IN ('prepared','awaiting_build') THEN 1 ELSE 0 END) AS redoout
      FROM pods WHERE loadId = ?`);
-  const noteCount = db.prepare(`SELECT COUNT(*) AS n FROM load_events WHERE loadId = ? AND type = 'note' AND detail LIKE '📝 %'`);
   // Where the driver is right now: the latest check-in at a stop that hasn't been checked out of yet (the driver's
   // "Arrived" tap). Drives "At pickup" / "At delivery" in the list instead of a flat "Assigned".
   let atStopQ = null;
@@ -256,6 +260,8 @@ router.get('/', requireAuth, (req, res) => {
     // Scrub the carrier out of the list row's last-event too, so a "Carrier assigned (X)" event doesn't leak
     // the broker's carrier to the customer.
     let le = lastEv.get(l.id) || null;
+    if (le && !notes.eventVisible(le, l, vOrg)) le = null;   // another company's call note
+    if (le) delete le.actorOrg;
     if (le && hideCarrierFrom(req, l)) {
       const cn = (l.carrierName || '').toLowerCase();
       if (le.type === 'carrier_assigned' || (cn && (le.detail || '').toLowerCase().includes(cn))) le = null;
@@ -284,7 +290,6 @@ router.get('/', requireAuth, (req, res) => {
     try { const b = lastOutQ && lastOutQ.get(l.id); o.lastOut = b ? { kind: b.kind, stop: b.stopNumber || null, outAt: b.outAt } : null; } catch (e) { o.lastOut = null; }
     if (viewerIsCB && (l.orgId || null) !== (req.user.orgId || null)) o.customerName = (orgName.get(l.orgId) || {}).name || null;
     o.archived = archSet.has(l.id);   // this user has hidden this load from their own list
-    o.noteCount = l.lastNote ? noteCount.get(l.id).n : 0;   // call notes kept on the load (Dashboard: "2 earlier")
     const d = dispOf.get(l.id); o.myDispatcherId = d ? d.userId : null; o.myDispatcherName = d ? d.name : null;
     return o;
   });
@@ -827,7 +832,10 @@ router.post('/:id/assign-driver', requireAuth, (req, res) => {
 router.get('/:id/history', requireAuth, (req, res) => {
   const load = accessibleLoad(req, req.params.id);
   if (!load) return res.status(404).json({ error: 'Load not found' });
-  let events = db.prepare(`SELECT type, detail, actor, createdAt FROM load_events WHERE loadId = ? ORDER BY createdAt ASC`).all(load.id);
+  // Another company's call notes on this load are theirs: left out of this viewer's history (notes.js)
+  const vOrg = notes.viewerOrg(req);
+  let events = db.prepare(`SELECT type, detail, actor, createdAt, actorOrg FROM load_events WHERE loadId = ? ORDER BY createdAt ASC`).all(load.id)
+    .filter(e => notes.eventVisible(e, load, vOrg)).map(({ actorOrg, ...e }) => e);
   // Customer who handed off to a broker shouldn't see the carrier the broker picked — drop carrier-assignment
   // events (and anything naming the carrier) from their history view.
   if (hideCarrierFrom(req, load)) {

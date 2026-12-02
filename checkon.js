@@ -7,6 +7,7 @@ const express = require('express');
 const { db } = require('./db');
 const { requireAuth } = require('./auth');
 const { logEvent } = require('./events');
+const notes = require('./notes');
 
 for (const [t, c] of [['loads', 'pickupAt INTEGER'], ['loads', 'pickupNote TEXT'], ['loads', 'checkOnStage TEXT'], ['orgs', 'checkOnEmails TEXT'],
   ['loads', 'lastNote TEXT'], ['loads', 'lastNoteAt INTEGER'], ['loads', 'lastNoteBy TEXT'],   // the latest call note ("Called Kenny, driver is Mike")
@@ -120,7 +121,7 @@ function dueList(orgId, now = Date.now()) {
       minutesUntilPickup: Math.round(until / MIN), stage, reason: REASON[stage],
       carrier: l.carrierName || null, carrierPhone: fmtPhone(l.carrierPhone), driver: l.driverName || null, driverPhone: fmtPhone(l.driverPhone),
       enRouteAt: l.enRouteAt || null, alerted: l.checkOnStage === stage, alertKey: stage,
-      lastNote: l.lastNote || null, lastNoteAt: l.lastNoteAt || null, lastNoteBy: l.lastNoteBy || null, noteCount: noteCount(l.id) });
+      ...notes.visibleNote(l, orgId) });
   }
   const rank = { late_pickup: 0, on_site: 1, not_en_route: 2, no_driver: 3 };
   return out.sort((a, b) => rank[a.stage] - rank[b.stage] || (a.pickupAt || 0) - (b.pickupAt || 0));
@@ -153,7 +154,7 @@ function onSiteList(orgId, now = Date.now()) {
       atStop: { kind: r.kind, stopNumber: r.stopNumber, inAt: r.inAt, minutes: Math.round((now - r.inAt) / MIN), limitMinutes: limit },
       carrier: r.carrierName || null, carrierPhone: fmtPhone(r.carrierPhone), driver: r.driverName || null, driverPhone: fmtPhone(r.driverPhone),
       enRouteAt: r.enRouteAt || null, alertKey: 'on_site:' + r.kind + ':' + r.stopNumber, alerted: r.checkOnStage === 'on_site:' + r.kind + ':' + r.stopNumber,
-      lastNote: r.lastNote || null, lastNoteAt: r.lastNoteAt || null, lastNoteBy: r.lastNoteBy || null, noteCount: noteCount(r.id) });
+      ...notes.visibleNote(r, orgId) });
   }
   return out;
 }
@@ -231,23 +232,20 @@ router.post('/:id/note', requireAuth, express.json(), (req, res) => {
   const text = String((req.body && req.body.note) || '').trim().slice(0, 500);
   const who = (req.user.name || req.user.email || 'dispatch').split(/\s+/)[0];
   const now = Date.now();
-  db.prepare(`UPDATE loads SET lastNote = ?, lastNoteAt = ?, lastNoteBy = ? WHERE id = ?`).run(text || null, text ? now : null, text ? who : null, load.id);
-  if (text) logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'note', detail: '📝 ' + text, actor: req.user.email || who });
+  // The load keeps the newest note and which company wrote it; a company clears only its own newest note.
+  const org = notes.viewerOrg(req) || null;
+  if (text) db.prepare(`UPDATE loads SET lastNote = ?, lastNoteAt = ?, lastNoteBy = ?, lastNoteOrg = ? WHERE id = ?`).run(text, now, who, org, load.id);
+  else if (notes.visibleNote(load, notes.viewerOrg(req)).lastNote === load.lastNote) db.prepare(`UPDATE loads SET lastNote = NULL, lastNoteAt = NULL, lastNoteBy = NULL, lastNoteOrg = NULL WHERE id = ?`).run(load.id);
+  if (text) logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'note', detail: '📝 ' + text, actor: req.user.email || who, actorOrg: org });
   res.json({ ok: true, lastNote: text || null, lastNoteAt: text ? now : null, lastNoteBy: text ? who : null });
 });
-// Every note on a load, newest first (the history keeps each one; the Dashboard shows only the newest)
-const NOTE_SQL = `FROM load_events WHERE loadId = ? AND type = 'note' AND detail LIKE '📝 %'`;
-function noteCount(loadId) { try { return db.prepare(`SELECT COUNT(*) AS n ${NOTE_SQL}`).get(loadId).n; } catch (e) { return 0; } }
+// Every note this company wrote on a load, newest first (the history keeps each one; lists show only the newest).
+// Another company's notes on the same load are never listed.
 router.get('/:id/notes', requireAuth, (req, res) => {
   const load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(req.params.id);
   const my = req.user.orgId || null;
   if (!load || (req.user.role !== 'superadmin' && [load.orgId, load.brokerId, load.carrierId].indexOf(my) < 0)) return res.status(404).json({ error: 'Load not found' });
-  const nameOf = db.prepare(`SELECT name FROM users WHERE email = ? COLLATE NOCASE`);
-  const notes = db.prepare(`SELECT detail, actor, createdAt ${NOTE_SQL} ORDER BY createdAt DESC LIMIT 200`).all(load.id).map(e => {
-    const u = e.actor && e.actor.includes('@') ? nameOf.get(e.actor) : null;
-    return { text: e.detail.replace(/^📝 /, ''), by: u && u.name ? u.name : (e.actor || ''), at: e.createdAt };
-  });
-  res.json({ notes });
+  res.json({ notes: notes.listFor(load, notes.viewerOrg(req)) });
 });
 router.put('/check-on/settings', requireAuth, express.json(), (req, res) => {
   if (!['admin', 'dispatcher', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Not allowed' });

@@ -1430,6 +1430,34 @@ test('call notes: a note on a load shows as its latest note (connector and check
   assert.equal((await (await login('ship@test.example'))('POST', '/api/loads/' + lid + '/note', { note: 'x' })).status, 404, 'another company can’t');
 });
 
+test('call notes are the writing company’s own: the carrier on the load never sees the broker’s notes, and the other way round', async () => {
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, carrierId, carrierName, loadNumber, poNumber, status, createdAt) VALUES (?,?,?,?,?,?,'assigned',?)`)
+    .run(lid, broker, carrier, 'Test Carrier Inc', '125998P', '125998P-0', Date.now());
+  const brk = await login('brk@test.example'), car = await login('cdisp2@test.example');
+  await brk('POST', '/api/loads/' + lid + '/note', { note: 'Carrier slow to answer, asked again for a driver' });
+  // the broker sees it on the load, in the list, in the notes and in the history
+  assert.equal((await brk('GET', '/api/loads/' + lid)).body.load.lastNote, 'Carrier slow to answer, asked again for a driver');
+  assert.equal((await brk('GET', '/api/loads?q=125998P')).body.results.find(l => l.id === lid).noteCount, 1);
+  // the carrier sees none of it
+  const cl = (await car('GET', '/api/loads/' + lid)).body.load;
+  assert.equal(cl.lastNote, null); assert.equal(cl.lastNoteBy, null); assert.equal(cl.lastNoteOrg, undefined);
+  const row = (await car('GET', '/api/loads?q=125998P')).body.results.find(l => l.id === lid);
+  assert.equal(row.lastNote, null); assert.equal(row.noteCount, 0);
+  assert.ok(!row.lastEvent || !/slow to answer/.test(row.lastEvent.detail || ''), 'not as the list’s latest event either');
+  assert.deepEqual((await car('GET', '/api/loads/' + lid + '/notes')).body.notes, []);
+  assert.ok(!(await car('GET', '/api/loads/' + lid + '/history')).body.events.some(e => /slow to answer/.test(e.detail || '')), 'not in the carrier’s history');
+  // the carrier writes its own: the broker still sees its own newest note, the carrier only its own
+  await car('POST', '/api/loads/' + lid + '/note', { note: 'Driver Jo picks up at 3' });
+  assert.equal((await brk('GET', '/api/loads/' + lid)).body.load.lastNote, 'Carrier slow to answer, asked again for a driver');
+  assert.deepEqual((await brk('GET', '/api/loads/' + lid + '/notes')).body.notes.map(n => n.text), ['Carrier slow to answer, asked again for a driver']);
+  assert.equal((await car('GET', '/api/loads/' + lid)).body.load.lastNote, 'Driver Jo picks up at 3');
+  assert.deepEqual((await car('GET', '/api/loads/' + lid + '/notes')).body.notes.map(n => n.text), ['Driver Jo picks up at 3']);
+  // the broker clearing its note doesn't wipe the carrier's newest one
+  await brk('POST', '/api/loads/' + lid + '/note', { note: '' });
+  assert.equal((await car('GET', '/api/loads/' + lid)).body.load.lastNote, 'Driver Jo picks up at 3');
+});
+
 test('HaulProof Driver Text Alerts: public opt-in page with terms, consent required and recorded', async () => {
   for (const p of ['/sms', '/sms-terms']) {
     const r = await fetch(B + p); assert.equal(r.status, 200);

@@ -117,6 +117,8 @@
   .ld-drv-status.on{border-color:rgba(34,197,94,.55);background:rgba(34,197,94,.12);}
   .ld-drv-status.off{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.14);}
   .ld-drv-status .sub{display:block;font-weight:400;font-size:12.5px;margin-top:2px;}
+  .ldNote{max-width:320px;font-size:12.5px;line-height:1.35;white-space:normal;}
+  .ldNote .noteLine{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
   .ldNoDrv{display:block;width:max-content;margin-bottom:4px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;color:var(--warn);background:var(--warn-soft);border:1px solid rgba(245,158,11,.55);white-space:nowrap;}
   .bdOnLoad{font-size:12px;font-weight:700;color:#16a34a;padding:5px 9px;border:1px solid rgba(34,197,94,.55);border-radius:8px;white-space:nowrap;}
   /* Darker, clearer separators between the sections of a load. */
@@ -1279,7 +1281,7 @@
     <!-- LOAD DETAIL (customer roles) -->
     <div class="card hide" id="loadDetailCard" style="border:2px solid var(--primary);box-shadow:0 6px 22px rgba(22,85,209,.13);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <div><h1 style="margin-bottom:0;" id="ldTitle">Load</h1><p class="sub" id="ldSummary" style="margin-bottom:0;"></p></div>
+        <div><h1 style="margin-bottom:0;" id="ldTitle">Load</h1><p class="sub" id="ldSummary" style="margin-bottom:0;"></p><div id="ldNoteLine" class="hide" style="margin-top:6px;font-size:13.5px;"></div></div>
         <div style="display:flex;gap:8px;">
           <button class="ld-viewonly btn-sm" id="ldEditBtn" type="button">✎ Edit load / stops</button>
           <button class="ld-viewonly btn-sm ghost hide" id="ldCopyBtn" type="button" title="Start a new load with the same carrier, driver and customer — just give it a new PO">⧉ Copy load</button>
@@ -1927,7 +1929,13 @@
 <div id="noteModal" class="hide" style="position:fixed;inset:0;background:rgba(10,16,26,.45);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;">
   <div class="card" style="max-width:520px;width:100%;margin:0;max-height:90vh;overflow:auto;">
     <h1 style="font-size:18px;margin-bottom:2px;" id="noteTitle">Notes</h1>
-    <p class="sub" style="margin-bottom:10px;">What you found out when you called. The newest note shows on the Dashboard; every note is kept below and in the load's history.</p>
+    <p class="sub" style="margin-bottom:10px;">Who you called and what they said. The newest note shows on the Loads list, the Dashboard and the load; every note is kept below and in the load's history. <b>Only your company sees these notes</b>: not the carrier, the driver or the customer.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+      <button type="button" class="ghost noteQuick" style="padding:4px 9px;font-size:12px;" data-text="Called the carrier for the driver's name and number">📞 Asked carrier for a driver</button>
+      <button type="button" class="ghost noteQuick" style="padding:4px 9px;font-size:12px;" data-text="Asked the driver to open the HaulProof link we texted">🔗 Asked driver to open the link</button>
+      <button type="button" class="ghost noteQuick" style="padding:4px 9px;font-size:12px;" data-text="No answer, left a voicemail">📵 No answer / voicemail</button>
+      <button type="button" class="ghost noteQuick" style="padding:4px 9px;font-size:12px;" data-text="Will call back at ">⏰ Call back at…</button>
+    </div>
     <textarea id="noteText" rows="3" maxlength="500" placeholder="Add a new note…" style="width:100%;resize:vertical;"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:8px;">
       <span id="noteMsg" class="sub" style="margin-right:auto;font-size:12.5px;"></span>
@@ -2355,6 +2363,7 @@
       _ldDetailSig = sig;
       curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null;
       var sm = $('ldSummary'); if (sm) sm.textContent = 'Status: ' + (curLoad.status || 'open');
+      try { renderLdNote(); } catch (e) {}
       try { renderDispBar(curLoad); } catch (e) {}
       renderLdView();
       updateLdArchiveBtn();
@@ -3214,8 +3223,31 @@
     const when = l.lastNoteAt ? new Date(l.lastNoteAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     return `<div class="s noteLine" data-id="${esc(l.id)}" data-po="${esc(l.poNumber || l.loadNumber || '')}" title="See all notes on this load" style="margin-top:2px;color:var(--ink);cursor:pointer">📝 ${esc(l.lastNote)} <span style="color:var(--muted)">· ${esc(l.lastNoteBy || '')}${when ? ', ' + esc(when) : ''}${l.noteCount > 1 ? ' · <u>' + (l.noteCount - 1) + ' earlier</u>' : ''}</span></div>`;
   }
-  // A click on a note line anywhere on the page opens that load's notes
-  document.addEventListener('click', e => { const n = e.target.closest && e.target.closest('.noteLine'); if (n && n.dataset.id) { e.preventDefault(); saveLoadNote(n.dataset.id, n.dataset.po); } });
+  // Who can write call notes (the server allows the same roles). Notes are the company's own: nobody else on the load sees them.
+  function canNote() { return !!user && ['admin', 'dispatcher', 'superadmin', 'sales'].includes(user.role); }
+  // A 📝 Note button for a load (Loads list rows, Dashboard, the load's own page)
+  function noteBtn(l, extraStyle) {
+    if (!canNote() || !l) return '';
+    return `<button type="button" class="ghost noteBtn" data-id="${esc(l.id)}" data-po="${esc(l.poNumber || l.loadNumber || '')}" title="Write a note: who you called, what they said (only your company sees it)" style="padding:6px 9px;font-size:12px;${extraStyle || ''}">📝 Note</button>`;
+  }
+  // The open load's newest note under its title, with a button to add one
+  function renderLdNote() {
+    const box = $('ldNoteLine'); if (!box) return;
+    if (!curLoad || !canNote()) { box.classList.add('hide'); box.innerHTML = ''; return; }
+    box.classList.remove('hide');
+    box.innerHTML = (curLoad.lastNote ? noteLine(curLoad) : '<span style="color:var(--muted)">No notes yet.</span>') + ' ' + noteBtn(curLoad, 'margin-top:4px;');
+  }
+  // A click on a note line or a 📝 Note button anywhere on the page opens that load's notes
+  document.addEventListener('click', e => {
+    const n = e.target.closest && e.target.closest('.noteLine, .noteBtn');
+    if (n && n.dataset.id) { e.preventDefault(); e.stopPropagation(); saveLoadNote(n.dataset.id, n.dataset.po); }
+  });
+  // Quick notes: one tap fills the box with what dispatch writes most, then they can add to it
+  document.addEventListener('click', e => {
+    const q = e.target.closest && e.target.closest('.noteQuick'); if (!q) return;
+    const t = $('noteText'); const add = q.dataset.text;
+    t.value = t.value.trim() ? t.value.trim().replace(/[.\s]*$/, '. ') + add : add; t.focus();
+  });
   let _noteLoad = null;
   async function saveLoadNote(id, label) {
     _noteLoad = id;
@@ -3236,7 +3268,10 @@
     $('noteSave').disabled = true; $('noteMsg').textContent = 'Saving…';
     try { await api('/api/loads/' + encodeURIComponent(_noteLoad) + '/note', { method: 'POST', body: JSON.stringify({ note: text }) }); }
     catch (e) { $('noteMsg').textContent = e.message || 'Could not save the note'; $('noteSave').disabled = false; return; }
+    const savedFor = _noteLoad;
     $('noteSave').disabled = false; closeNote();
+    // The open load's page shows the new note right away (its own refresh also picks it up)
+    if (curLoad && curLoad.id === savedFor) { curLoad.lastNote = text; curLoad.lastNoteAt = Date.now(); curLoad.lastNoteBy = ((user && (user.name || user.email)) || '').split(/\s+/)[0]; curLoad.noteCount = (curLoad.noteCount || 0) + 1; renderLdNote(); }
     try { await loadLoads(); } catch (e) {}
     loadCheckOn();
   };
@@ -4680,8 +4715,9 @@
             ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
             : (noDriver(l) ? `<span class="ldNoDrv" title="Nobody is on this load yet, so it isn't on a driver's phone">⚠ No driver</span>` : '')
               + (canSetDrv && !l.complete ? `<button type="button" class="${noDriver(l) ? '' : 'ghost '}ldDrvAdd" data-id="${l.id}" data-carrier="${esc(l.carrierId || '')}" style="padding:3px 9px;font-size:12px;">＋ Driver</button>` : (noDriver(l) ? '' : '—'))}</td>
-          <td>${loadStatusChip(l)}${pickupBadge(l)}</td>
+          <td>${loadStatusChip(l)}${pickupBadge(l)}${l.lastNote ? `<div class="ldNote">${noteLine(l)}</div>` : ''}</td>
           <td style="text-align:right;white-space:nowrap;">
+            ${noteBtn(l, 'margin-right:6px;')}
             <button class="ghost ldArch" data-id="${l.id}" data-on="${l.archived ? '0' : '1'}" title="${l.archived ? 'Bring this load back into your list' : 'Hide this load from your list (does not delete it)'}" style="padding:6px 9px;font-size:12px;margin-right:6px;">${l.archived ? '↩ Unarchive' : '🗄 Archive'}</button>
             <button class="${l.needsSetup ? 'ldOpen btn-sm' : 'ghost ldOpen'}" data-id="${l.id}" data-needsetup="${l.needsSetup ? '1' : ''}" style="padding:6px 10px;font-size:12px;">${l.needsSetup ? '⚙ Set up ›' : 'Open ›'}</button>
           </td>
@@ -4872,6 +4908,7 @@
       setFindVisForDetail(true);   // a single load is open — hide Find a document + the recent-docs list
       $('ldTitle').textContent = 'PO ' + (curLoad.poNumber || '—');
       $('ldSummary').textContent = 'Status: ' + (curLoad.status || 'open');
+      renderLdNote();
       renderDispBar(curLoad);
       // Carriers just view + set the driver — hide the assign section entirely.
       const carrierUser = isCarrierUser(), brokerUser = isBrokerUser();
