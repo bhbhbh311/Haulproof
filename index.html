@@ -7576,8 +7576,10 @@
     const parts = [];
     // When a customer hands a load to a broker, only that customer (the owner) can remove the broker OR the
     // carrier. The broker's job here is to ADD a carrier/driver, not to tear down what the customer set up — so
-    // a broker (and a carrier) never see the unassign controls. Owner/super still do.
-    const canUnassign = !isBrokerUser() && !isCarrierUser();
+    // a broker (and a carrier) never see the unassign controls. Owner/super still do — including a broker on its OWN
+    // load (one it built itself, e.g. Callahan's dispatchers), so a carrier that falls off can be taken off.
+    const ownsLoad = !!(user && curLoad && (user.role === 'superadmin' || (curLoad.orgId || null) === (user.orgId || null)));
+    const canUnassign = !isCarrierUser() && (!isBrokerUser() || ownsLoad);
     const warn = (w, id) => w ? ' <span style="color:var(--warn);font-weight:600;font-size:12.5px;" title="Added by an admin override — HaulProof re-checks FMCSA weekly">⚠ ' + esc(w)
       + (id ? ' <button type="button" class="ghost authRecheck" data-id="' + id + '" style="padding:2px 8px;font-size:11px;margin-left:4px;">Check FMCSA now</button><span class="authRecheckMsg" style="font-weight:500;margin-left:6px;"></span>' : '') + '</span>' : '';
     if (curLoad.brokerName) parts.push('Broker: <b>' + esc(curLoad.brokerName) + '</b>' + warn(curLoad.brokerAuthWarning, curLoad.brokerId) + (canUnassign ? unassignBtn('broker') : ''));
@@ -7638,9 +7640,22 @@
         + '<button class="ghost bdCopy" data-link="' + esc(d.link) + '" data-name="' + esc(d.name || 'Driver') + '" style="padding:5px 9px;font-size:12px;">Copy link</button>'
         + drvTextHtml(d, '/api/drivers/for-carrier/' + encodeURIComponent(curLoad.carrierId) + '/' + encodeURIComponent(d.id) + '/text-link', '5px 9px')
         + (d.email ? ('<button class="ghost bdEmail" data-id="' + esc(d.id) + '" style="padding:5px 9px;font-size:12px;">Email link</button>') : '')
+        + '<button class="ghost bdEdit" data-id="' + esc(d.id) + '" data-name="' + esc(d.name || '') + '" data-phone="' + esc(d.phone || '') + '" style="padding:5px 9px;font-size:12px;" title="Fix this driver’s name or cell #">Edit</button>'
         + '</div>';
     }).join('');
     const cid = curLoad.carrierId;
+    // Edit a carrier's driver (name / cell #) right here — a dispatcher can't reach the carrier's own Drivers tab.
+    host.querySelectorAll('.bdEdit').forEach(function (b) { b.onclick = async function () {
+      const name = prompt('Driver name', b.dataset.name || ''); if (name === null) return;
+      if (!name.trim()) { alert("Enter the driver's name"); return; }
+      const phone = prompt('Driver cell #', b.dataset.phone || ''); if (phone === null) return;
+      b.disabled = true; b.textContent = 'Saving…';
+      try {
+        await api('/api/drivers/for-carrier/' + encodeURIComponent(cid) + '/' + encodeURIComponent(b.dataset.id), { method: 'PUT', body: JSON.stringify({ name: name.trim(), phone: phone.trim() }) });
+        await refreshBrokerDrivers();
+        try { populateLdDrivers(); } catch (e) {}
+      } catch (e) { alert(e.message || 'Could not save the driver'); b.disabled = false; b.textContent = 'Edit'; }
+    }; });
     host.querySelectorAll('.bdPut').forEach(function (b) { b.onclick = async function () {
       b.disabled = true; b.textContent = 'Putting on…';
       if (!(await assignLdDriverNow(b.dataset.id))) { b.disabled = false; b.textContent = 'Put on this load'; }
