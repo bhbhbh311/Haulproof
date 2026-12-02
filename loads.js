@@ -100,6 +100,22 @@ function defaultPodMode(orgId, customerId) {
 
 // Delivery date (the receiver's date, no time): YYYY-MM-DD. Shown beside the pickup appointment in the loads list.
 try { db.exec('ALTER TABLE loads ADD COLUMN deliveryDate TEXT'); } catch (e) {}
+// Truck tracking link (e.g. a Samsara Live Share link) pasted in by dispatch or the carrier. Shown on the load to
+// everyone on it and put in the signed-POD email. Only https links; "" clears.
+try { db.exec('ALTER TABLE loads ADD COLUMN trackingUrl TEXT'); } catch (e) {}
+class TrackingError extends Error {}
+function trackingIn(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return null;
+  let u; try { u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s); } catch (e) { throw new TrackingError('That isn’t a web link. Paste the whole tracking link (it starts with https://).'); }
+  if (u.protocol !== 'https:') throw new TrackingError('The tracking link has to start with https://');
+  if (!/\./.test(u.hostname)) throw new TrackingError('That isn’t a web link. Paste the whole tracking link (it starts with https://).');
+  const out = u.toString();
+  if (out.length > 1000) throw new TrackingError('That link is too long');
+  return out;
+}
+const trackingSite = url => { try { const h = new URL(url).hostname.replace(/^www\./, ''); return /samsara\.com$/i.test(h) ? 'Samsara' : h; } catch (e) { return ''; } };
+
 // "2026-12-02", "12/2", "12/2/2026" or "12/02/26" -> "2026-12-02"; "" / "none" clears; anything else is ignored (undefined)
 function dateIn(v) {
   if (v === undefined) return undefined;
@@ -558,6 +574,20 @@ router.put('/:id/fields', requireAuth, (req, res) => {
   try { const fields = LF.setValues(load, (req.body && req.body.values) || {}, req.user.name || req.user.email || 'dispatch', req.get('x-hp-via') || 'screen'); res.json({ fields, missing: fields.filter(f => f.required && !f.value).map(f => f.name) }); }
   catch (e) { if (e instanceof LF.FieldError) return res.status(e.status).json({ error: e.message }); throw e; }
 });
+// Truck tracking link: the load's company, its broker or its carrier can set it (the carrier often has the truck's link)
+router.put('/:id/tracking', requireAuth, (req, res) => {
+  const load = accessibleLoad(req, req.params.id);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  let url;
+  try { url = trackingIn((req.body || {}).trackingUrl); }
+  catch (e) { if (e instanceof TrackingError) return res.status(400).json({ error: e.message }); throw e; }
+  if (url !== (load.trackingUrl || null)) {
+    db.prepare(`UPDATE loads SET trackingUrl = ? WHERE id = ?`).run(url, load.id);
+    const via = req.get('x-hp-via') === 'connector' ? ' (AI connector)' : '';
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'updated', detail: (url ? (load.trackingUrl ? 'Truck tracking link changed' : 'Truck tracking link added') + (trackingSite(url) ? ' (' + trackingSite(url) + ')' : '') : 'Truck tracking link removed') + via, actor: actorOf(req) });
+  }
+  res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
+});
 router.put('/:id', requireAuth, (req, res) => {
   const load = accessibleLoad(req, req.params.id);
   if (!load) return res.status(404).json({ error: 'Load not found' });
@@ -863,3 +893,5 @@ module.exports = router;
 
 module.exports.defaultPodMode = defaultPodMode;
 module.exports.paperAllowed = paperAllowed;
+module.exports.trackingIn = trackingIn;
+module.exports.trackingSite = trackingSite;

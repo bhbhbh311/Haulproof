@@ -1464,6 +1464,15 @@
         <textarea id="ldIns" rows="3" maxlength="4000" placeholder="e.g. NO UNLOAD APPT NEEDED · Receiving M-F 8A-3P · Forklift side unload · Max lift 6000#" style="width:100%;box-sizing:border-box;"></textarea>
         <div style="display:flex;gap:10px;align-items:center;margin-top:6px;"><button type="button" id="ldInsSave">Save instructions</button><span id="ldInsMsg" style="font-size:13px;font-weight:600;"></span></div>
       </div>
+      <div style="margin-top:18px;" id="ldTrackSection">
+        <h1 style="font-size:16px;margin:0 0 6px;">Truck tracking link</h1>
+        <p class="sub" style="margin:0 0 8px;" id="ldTrackHelp">Paste the truck's live tracking link (for example a Samsara Live Share link). Everyone on the load can open it, and it goes in the signed-POD email.</p>
+        <div id="ldTrackOpen" class="hide" style="margin:0 0 8px;"><a id="ldTrackLink" href="#" target="_blank" rel="noopener noreferrer" style="font-weight:700;">📍 Open the tracking map</a> <span id="ldTrackSite" class="sub"></span></div>
+        <div id="ldTrackEdit" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <input id="ldTrack" type="url" maxlength="1000" placeholder="https://cloud.samsara.com/…" style="flex:1;min-width:220px;">
+          <button type="button" id="ldTrackSave">Save link</button><span id="ldTrackMsg" style="font-size:13px;font-weight:600;"></span>
+        </div>
+      </div>
       <div class="ld-editonly hide" style="margin-top:22px;padding-top:16px;border-top:1px solid var(--line);">
         <div id="ldSubsToggle" style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;">
           <span id="ldSubsCaret" style="font-size:14px;color:var(--muted);width:14px;">▸</span>
@@ -3336,6 +3345,25 @@
     $('ldInsSection').classList.toggle('hide', !mine && !curLoad.instructions);
     $('ldInsMsg').textContent = '';
   }
+  // Truck tracking link (Samsara Live Share etc.): the load's company, its broker or its carrier can set it; everyone on the load can open it
+  function renderLdTracking(){
+    const inp = $('ldTrack'); if (!inp || !curLoad) return;
+    const my = user && (user.orgId || null);
+    const canEdit = user && (user.role === 'superadmin' || [curLoad.orgId, curLoad.carrierId, curLoad.brokerId].some(x => x && x === my));
+    const url = curLoad.trackingUrl || '';
+    if (document.activeElement !== inp) inp.value = url;
+    $('ldTrackEdit').classList.toggle('hide', !canEdit); $('ldTrackHelp').classList.toggle('hide', !canEdit);
+    $('ldTrackOpen').classList.toggle('hide', !url);
+    if (url) { $('ldTrackLink').href = url; let h = ''; try { h = new URL(url).hostname.replace(/^www\./, ''); } catch (e) {} $('ldTrackSite').textContent = /samsara\.com$/i.test(h) ? '(Samsara)' : (h ? '(' + h + ')' : ''); }
+    $('ldTrackSection').classList.toggle('hide', !canEdit && !url);
+    $('ldTrackMsg').textContent = '';
+  }
+  if ($('ldTrackSave')) $('ldTrackSave').onclick = async () => {
+    if (!curLoad) return; const msg = $('ldTrackMsg'); msg.style.color = ''; msg.textContent = 'Saving…';
+    try { const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/tracking', { method: 'PUT', body: JSON.stringify({ trackingUrl: $('ldTrack').value }) });
+      if (r && r.load) curLoad.trackingUrl = r.load.trackingUrl; $('ldTrack').blur(); renderLdTracking(); msg.style.color = 'var(--ok)'; msg.textContent = curLoad.trackingUrl ? '✓ Saved' : '✓ Removed'; }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not save'; }
+  };
   if ($('ldInsSave')) $('ldInsSave').onclick = async () => {
     if (!curLoad) return; const msg = $('ldInsMsg'); msg.style.color = ''; msg.textContent = 'Saving…';
     try { const r = await api('/api/loads/' + encodeURIComponent(curLoad.id), { method: 'PUT', body: JSON.stringify({ instructions: $('ldIns').value }) });
@@ -7653,6 +7681,7 @@
     if (curLoad.brokerName) parts.push('Broker: <b>' + esc(curLoad.brokerName) + '</b>' + warn(curLoad.brokerAuthWarning, curLoad.brokerId) + (canUnassign ? unassignBtn('broker') : ''));
     if (curLoad.carrierName) parts.push('Carrier: <b>' + esc(curLoad.carrierName) + '</b>' + warn(curLoad.carrierAuthWarning, curLoad.carrierId) + (canUnassign ? unassignBtn('carrier') : ''));
     renderLdInstructions();
+    renderLdTracking();
     renderLdPickup();
     if (!parts.length && ownTruck(curLoad)) parts.push(ownTruckTag(curLoad) + ' ' + esc(curLoad.driverName) + ' <span style="color:var(--muted);font-size:12.5px;">· their own driver, no carrier needed</span>');
     $('ldCarrierNow').innerHTML = parts.length ? parts.join(' &nbsp;·&nbsp; ') : '<span class="ld-missing">Not assigned yet.</span>';

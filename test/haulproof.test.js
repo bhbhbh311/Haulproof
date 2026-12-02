@@ -73,6 +73,22 @@ test('special instructions: the owner saves them on the load', async () => {
   assert.equal(u.instructions, 'NO UNLOAD APPT NEEDED');
 });
 
+test('truck tracking link: https only, saved on the load, logged, and "" removes it', async () => {
+  const api = await login('ship@test.example');
+  const l = (await api('POST', '/api/loads', { poNumber: 'TRK-1' })).body.load;
+  const bad = await api('PUT', '/api/loads/' + l.id + '/tracking', { trackingUrl: 'http://example.com/x' });
+  assert.equal(bad.status, 400);
+  const bad2 = await api('PUT', '/api/loads/' + l.id + '/tracking', { trackingUrl: 'javascript:alert(1)' });
+  assert.equal(bad2.status, 400);
+  const ok = await api('PUT', '/api/loads/' + l.id + '/tracking', { trackingUrl: ' cloud.samsara.com/o/123/fleet/viz/live_share/abc ' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.load.trackingUrl, 'https://cloud.samsara.com/o/123/fleet/viz/live_share/abc');
+  const ev = db.prepare(`SELECT detail FROM load_events WHERE loadId = ? AND detail LIKE 'Truck tracking%'`).all(l.id).map(e => e.detail);
+  assert.deepEqual(ev, ['Truck tracking link added (Samsara)']);
+  const off = await api('PUT', '/api/loads/' + l.id + '/tracking', { trackingUrl: '' });
+  assert.equal(off.body.load.trackingUrl, null);
+});
+
 test('signed BOLs go to every admin and dispatcher by default; each can opt out (sales only via Always notify)', async () => {
   const co = org('Copies Co', 'broker');
   createUser({ email: 'cadm@test.example', name: 'C Admin', role: 'admin', password: PW, orgId: co });
