@@ -171,7 +171,7 @@ publicRouter.post('/:token', express.json(), async (req, res) => {
   if (consent) C.record({ phone, name: drv.name, source: 'carrier-form:' + r.email, consentText: C.CARRIER_CONSENT_TEXT, ip: req.ip });
   let texted = false;
   const T = require('./twilio');
-  if (T.configured() && (consent || C.has(phone))) {
+  if (T.configured() && (consent || C.has(phone)) && !drv.noText) {   // never auto-text a driver who asked not to be texted
     try {
       await T.sendText({ to: phone, orgId: carrier.id, driverId: drv.id, sentBy: r.email,
         loadId: load.id, notifyEmail: r.notifyEmail || null, link, driverName: drv.name, callbackBase: originOf(req),

@@ -350,7 +350,7 @@ function loadDriverInfo(req, load) {
     else if (d.orgId && d.orgId === load.carrierId && require('./drivers').brokerMayManageCarrier(req, load.carrierId).ok)
       textUrl = '/api/drivers/for-carrier/' + encodeURIComponent(load.carrierId) + '/' + encodeURIComponent(d.id) + '/text-link';
     if (!textUrl) return out;
-    return Object.assign(out, { phone: d.phone || '', link: require('./driverlink').driverLink(req, d), textUrl });
+    return Object.assign(out, { phone: d.phone || '', link: require('./driverlink').driverLink(req, d), textUrl, noText: !!d.noText, noTextNote: d.noTextNote || null });
   } catch (e) { return null; }
 }
 

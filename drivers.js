@@ -62,8 +62,24 @@ function scopeOrgId(req) {
   return req.user.orgId || null;
 }
 function sameOrg(req, orgId) { return req.user.role === 'superadmin' ? true : (orgId || null) === (req.user.orgId || null); }
+// "Don't text this driver": they asked not to be texted their link again (Summertime's Keith and AJ). Every Text
+// link (portal, load screen, connector) stops and asks first; the server sends only with force. noTextNote says why.
+for (const c of ['noText INTEGER', 'noTextNote TEXT', 'noTextAt INTEGER']) { try { db.exec(`ALTER TABLE drivers ADD COLUMN ${c}`); } catch (e) {} }
+// From a PUT body: { noText, noTextNote } → the columns to write (or null when the body doesn't change them).
+function noTextFrom(b, d) {
+  if (!b || (b.noText === undefined && b.noTextNote === undefined)) return null;
+  const on = b.noText !== undefined ? !!b.noText : !!d.noText;
+  const note = on ? (b.noTextNote !== undefined ? (String(b.noTextNote || '').trim().slice(0, 200) || null) : (d.noTextNote || null)) : null;
+  return { noText: on ? 1 : 0, noTextNote: note, noTextAt: on ? (d.noText ? (d.noTextAt || Date.now()) : Date.now()) : null };
+}
+function saveNoText(b, d) {
+  const n = noTextFrom(b, d);
+  if (n) db.prepare(`UPDATE drivers SET noText = ?, noTextNote = ?, noTextAt = ? WHERE id = ?`).run(n.noText, n.noTextNote, n.noTextAt, d.id);
+}
+const noTextMsg = d => 'NO_TEXT: ' + (d.name || 'This driver') + ' asked not to be texted the link' + (d.noTextNote ? ' (' + d.noTextNote + ')' : '') + '.';
 function driverOut(req, d) {
   return { id: d.id, name: d.name, phone: d.phone, email: d.email || '', hasPin: !!d.pinHash, active: !!d.active, createdAt: d.createdAt,
+    noText: !!d.noText, noTextNote: d.noTextNote || null, noTextAt: d.noTextAt || null,
     linkOpenedAt: d.linkOpenedAt || null, linkLastOpenedAt: d.linkLastOpenedAt || null,   // when they tapped their link
     link: require('./driverlink').driverLink(req, d) };
 }
@@ -714,6 +730,7 @@ router.put('/for-carrier/:carrierId/:driverId', requireAuth, requireDriverManage
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   const active = b.active !== undefined ? (b.active ? 1 : 0) : d.active;
   db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, active = ? WHERE id = ?`).run(name, phone, email, active, d.id);
+  saveNoText(b, d);
   res.json({ driver: brokerDriverOut(req, db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id)) });
 });
 function brokerDriverOut(req, d) {
@@ -865,6 +882,7 @@ router.put('/:id', requireAuth, requireDriverManager, (req, res) => {
     resetPin = 1;   // an admin-set PIN — prompt the driver to set their own on next use
   }
   db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, pinHash = ?${resetPin ? ', mustChangePin = 1' : ''} WHERE id = ?`).run(name, phone || null, email || null, pinHash, d.id);
+  saveNoText(b, d);
   res.json({ driver: driverOut(req, db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id)) });
 });
 
@@ -919,6 +937,7 @@ async function textDriverLink(req, res, d, orgName) {
   if (!T.configured()) return res.status(400).json({ code: 'sms_off', error: 'Texting isn’t set up yet. Use Copy link, or Text link on your phone.' });
   if (!d.phone) return res.status(400).json({ error: 'This driver has no phone number on file. Add one first.' });
   if (d.active === 0) return res.status(400).json({ error: 'This driver is turned off' });
+  if (d.noText && !(req.body && req.body.force === true)) return res.status(409).json({ code: 'no_text', noTextNote: d.noTextNote || null, error: noTextMsg(d) });
   const link = require('./driverlink').driverLink(req, d);
   const first = (d.name || '').split(/\s+/)[0] || '';
   try {

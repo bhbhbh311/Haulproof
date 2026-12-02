@@ -353,6 +353,7 @@ function pickOne(list, ref, label, nameOf) {
 async function customers(user) { return (await api(user, 'GET', '/api/customers')).customers || []; }
 async function drivers(user) { return ((await api(user, 'GET', '/api/drivers')).drivers || []).filter(d => d.active !== false && d.active !== 0); }
 // When a driver tapped their link (Central), for list_drivers
+const noTxt = d => d.noText ? { do_not_text: true, do_not_text_note: d.noTextNote || null } : {};   // asked not to be texted their link
 const tapped = (d) => { const f = ms => ms ? require('./checkon').fmtCT(ms) + ' CT' : null;
   return { link_first_tapped: f(d.linkOpenedAt), link_last_tapped: f(d.linkLastOpenedAt) }; };
 const driverLabel = (d) =>d.name + (d.phone ? ' (' + d.phone + ')' : (d.email ? ' (' + d.email + ')' : ''));
@@ -810,17 +811,20 @@ const TOOLS = [
       const match = d => !n || norm(d.name).indexOf(n) >= 0 || (dg.length >= 3 && String(d.phone || '').replace(/\D/g, '').indexOf(dg) >= 0);
       if (a.carrier) { needCompany(user); const car = await resolveCarrier(user, a.carrier);
         return { carrier: car.name, drivers: (await carrierDrivers(user, car)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, active: !!d.active, link: d.link || null, added_by: d.addedByName || null,
-          opened_link: !!d.hasPin, ...tapped(d) })),   // opened_link: they opened their link and made their PIN
-          note: 'Each link is that driver’s own. Share it only with that driver.' }; }
-      return { drivers: (await drivers(user)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, opened_link: !!d.hasPin, ...tapped(d) })) }; } },
+          opened_link: !!d.hasPin, ...tapped(d), ...noTxt(d) })),   // opened_link: they opened their link and made their PIN
+          note: 'Each link is that driver’s own. Share it only with that driver. do_not_text = the driver asked not to be texted their link: don’t text it or make tap-to-text links unless the user says to anyway.' }; }
+      return { drivers: (await drivers(user)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, opened_link: !!d.hasPin, ...tapped(d), ...noTxt(d) })) }; } },
 
   { name: 'update_driver', title: 'Change a driver',
     description: 'Changes one of this account’s drivers (or, with carrier, an approved carrier’s driver): name, phone, email, turn them off/on (carrier only), or reset their PIN (own drivers only) so they pick a new one next time they open their link. Their link and loads stay the same. Confirm the change with the user first.',
     inputSchema: { type: 'object', properties: { driver: str('Current driver name, phone, or id from list_drivers'), name: str('New full name'), phone: str('New phone ("" clears it)'),
       email: str('New email ("" clears it)'), reset_pin: { type: 'boolean', description: 'true = the driver picks a new PIN next time' },
-      active: { type: 'boolean', description: 'Carrier drivers only: false turns the driver off, true back on' }, carrier: str(CARRIER_OPT) }, required: ['driver'] },
+      active: { type: 'boolean', description: 'Carrier drivers only: false turns the driver off, true back on' },
+      do_not_text: { type: 'boolean', description: 'true = the driver asked not to be texted their link; every Text link then stops and asks first. false clears it.' },
+      do_not_text_note: str('Why / who asked (e.g. "Michelle at Summertime asked 12/2")'), carrier: str(CARRIER_OPT) }, required: ['driver'] },
     run: async (user, a) => {
       needCompany(user);
+      const noText = body => { if (a.do_not_text != null) body.noText = !!a.do_not_text; if (a.do_not_text_note != null) body.noTextNote = String(a.do_not_text_note); };
       if (a.carrier) {
         const car = await resolveCarrier(user, a.carrier), drv = pickDriver(await carrierDrivers(user, car), a.driver), body = {};
         if (a.reset_pin) throw new ToolError('A carrier driver’s PIN can only be reset by the carrier.');
@@ -828,34 +832,43 @@ const TOOLS = [
         if (a.phone != null) body.phone = String(a.phone).trim();
         if (a.email != null) body.email = String(a.email).trim();
         if (a.active != null) body.active = !!a.active;
-        if (!Object.keys(body).length) throw new ToolError('Nothing to change — pass name, phone, email or active.');
+        noText(body);
+        if (!Object.keys(body).length) throw new ToolError('Nothing to change — pass name, phone, email, active or do_not_text.');
         const d = (await api(user, 'PUT', '/api/drivers/for-carrier/' + encodeURIComponent(car.id) + '/' + encodeURIComponent(drv.id), { json: body })).driver || {};
-        return { updated: true, carrier: car.name, was: driverLabel(drv), now: { name: d.name, phone: d.phone || null, email: d.email || null, active: !!d.active, link: d.link || null } };
+        return { updated: true, carrier: car.name, was: driverLabel(drv), now: { name: d.name, phone: d.phone || null, email: d.email || null, active: !!d.active, do_not_text: !!d.noText, do_not_text_note: d.noTextNote || null, link: d.link || null } };
       }
       const drv = await resolveDriver(user, a.driver), body = {};
       if (a.name != null) { if (!String(a.name).trim()) throw new ToolError('The new name can’t be empty.'); body.name = String(a.name).trim(); }
       if (a.phone != null) body.phone = String(a.phone).trim();
       if (a.email != null) body.email = String(a.email).trim();
       if (a.reset_pin) body.resetPin = true;
-      if (!Object.keys(body).length) throw new ToolError('Nothing to change — pass name, phone, email or reset_pin.');
+      noText(body);
+      if (!Object.keys(body).length) throw new ToolError('Nothing to change — pass name, phone, email, reset_pin or do_not_text.');
       const r = await api(user, 'PUT', '/api/drivers/' + drv.id, { json: body });
       const d = r.driver || {};
-      return { updated: true, was: driverLabel(drv), now: { name: d.name, phone: d.phone || null, email: d.email || null, has_pin: !!d.hasPin, link: d.link } };
+      return { updated: true, was: driverLabel(drv), now: { name: d.name, phone: d.phone || null, email: d.email || null, has_pin: !!d.hasPin, do_not_text: !!d.noText, do_not_text_note: d.noTextNote || null, link: d.link } };
     } },
 
   { name: 'text_driver_link', title: 'Text a driver their link',
-    description: 'Texts one of this account’s drivers (or, with carrier, an approved carrier’s driver) their personal HaulProof link through Twilio (same as Text link in HaulProof). Needs the driver’s phone # and Twilio set up. If texting fails, give the user the link from list_drivers (with carrier) to send from their own phone. Confirm with the user first.',
-    inputSchema: { type: 'object', properties: { driver: str('Driver name, phone, or id from list_drivers'), carrier: str(CARRIER_OPT) }, required: ['driver'] },
+    description: 'Texts one of this account’s drivers (or, with carrier, an approved carrier’s driver) their personal HaulProof link through Twilio (same as Text link in HaulProof). Needs the driver’s phone # and Twilio set up. If texting fails, give the user the link from list_drivers (with carrier) to send from their own phone. Confirm with the user first. ' +
+      'A driver marked do_not_text ASKED NOT TO BE TEXTED: the text is refused with that message. Tell the user, and also don’t give them tap-to-text links for that driver; send it only if the user then says to text anyway (force: true).',
+    inputSchema: { type: 'object', properties: { driver: str('Driver name, phone, or id from list_drivers'), carrier: str(CARRIER_OPT),
+      force: { type: 'boolean', description: 'Only after the user was told the driver asked not to be texted and still said to send it' } }, required: ['driver'] },
     annotations: { readOnlyHint: false, destructiveHint: false },
     run: async (user, a) => {
       needCompany(user);
+      const body = a.force === true ? { force: true } : {};
+      const send = async (path) => {
+        try { return await api(user, 'POST', path, { json: body }); }
+        catch (e) { if (/^NO_TEXT:/.test(e.message || '')) throw new ToolError(e.message.replace(/^NO_TEXT:\s*/, '') + ' Don’t text them (or give tap-to-text links) unless the user says to anyway; then call again with force: true.'); throw e; }
+      };
       if (a.carrier) {
         const car = await resolveCarrier(user, a.carrier), drv = pickDriver(await carrierDrivers(user, car), a.driver);
-        const r = await api(user, 'POST', '/api/drivers/for-carrier/' + encodeURIComponent(car.id) + '/' + encodeURIComponent(drv.id) + '/text-link', { json: {} });
+        const r = await send('/api/drivers/for-carrier/' + encodeURIComponent(car.id) + '/' + encodeURIComponent(drv.id) + '/text-link');
         return { texted: driverLabel(drv), carrier: car.name, to: r.sentTo, status: r.status };
       }
       const drv = await resolveDriver(user, a.driver);
-      const r = await api(user, 'POST', '/api/drivers/' + drv.id + '/text-link', { json: {} });
+      const r = await send('/api/drivers/' + drv.id + '/text-link');
       return { texted: driverLabel(drv), to: r.sentTo, status: r.status };
     } },
 

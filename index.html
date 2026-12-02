@@ -2017,6 +2017,8 @@
       <button class="ghost" id="edPinReset" type="button" style="font-size:13px;padding:6px 10px;">Reset PIN</button>
     </div>
     <div id="edPinNote" style="margin-top:6px;font-size:12.5px;color:var(--muted);"></div>
+    <label style="margin-top:12px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" id="edNoText" style="width:auto;margin:0;"> Asked not to be texted the link (Text link asks first)</label>
+    <input id="edNoTextNote" placeholder="Why / who asked (optional)" style="margin-top:6px;">
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
       <button id="edSave" type="button">Save changes</button>
       <button class="ghost" id="edCancel" type="button">Cancel</button>
@@ -3509,7 +3511,7 @@
       '<div style="padding:8px 4px;">'
       + '<div style="font-weight:700;margin-bottom:4px;">Drivers at ' + esc(cname) + '</div>'
       + (drivers.length ? drivers.map(d => '<div class="chDrv" data-id="' + esc(d.id) + '" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line);">'
-          + '<div class="chDrvView" style="flex:1;min-width:160px;"><b style="font-size:13.5px;">' + esc(d.name || 'Driver') + '</b>' + (d.active ? '' : ' <span class="sub" style="color:var(--danger);">(off)</span>')
+          + '<div class="chDrvView" style="flex:1;min-width:160px;"><b style="font-size:13.5px;">' + esc(d.name || 'Driver') + '</b>' + noTextChip(d) + (d.active ? '' : ' <span class="sub" style="color:var(--danger);">(off)</span>')
           + (d.phone ? ' <span class="sub" style="font-size:12px;">· ' + esc(d.phone) + '</span>' : '') + (d.email ? ' <span class="sub" style="font-size:12px;">· ' + esc(d.email) + '</span>' : '')
           + (d.linkLastOpenedAt ? ' <span class="sub" style="font-size:12px;">· opened link ' + esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</span>' : '') + '</div>'
           + '<button class="ghost chCopy" data-link="' + esc(d.link || '') + '" data-name="' + esc(d.name || 'Driver') + '" type="button" style="padding:5px 9px;font-size:12px;">Copy link</button>'
@@ -3532,10 +3534,12 @@
       eb.onclick = () => {
         row.innerHTML = '<input class="eN" value="' + esc(d.name || '') + '" placeholder="Name" ' + inp + '><input class="eP" value="' + esc(d.phone || '') + '" placeholder="Cell #" ' + inp + '><input class="eE" value="' + esc(d.email || '') + '" placeholder="Email" ' + inp + '>'
           + '<label style="display:inline;font-size:12.5px;font-weight:400;"><input type="checkbox" class="eA"' + (d.active ? ' checked' : '') + ' style="width:auto;"> Active</label>'
+          + '<label style="display:inline;font-size:12.5px;font-weight:400;" title="They asked not to be texted the link. Text link then asks first."><input type="checkbox" class="eNT"' + (d.noText ? ' checked' : '') + ' style="width:auto;"> Don’t text</label>'
+          + '<input class="eNTN" value="' + esc(d.noTextNote || '') + '" placeholder="Why / who asked" ' + inp + '>'
           + '<button class="eS" type="button" style="padding:5px 10px;font-size:12px;">Save</button><button class="ghost eC" type="button" style="padding:5px 10px;font-size:12px;">Cancel</button><span class="eM" style="font-size:12px;"></span>';
         row.querySelector('.eC').onclick = () => renderCarrierHelp(cid, cname, host);
         row.querySelector('.eS').onclick = async () => {
-          try { await api('/api/drivers/for-carrier/' + enc + '/' + encodeURIComponent(d.id), { method: 'PUT', body: JSON.stringify({ name: row.querySelector('.eN').value, phone: row.querySelector('.eP').value, email: row.querySelector('.eE').value, active: row.querySelector('.eA').checked }) }); renderCarrierHelp(cid, cname, host); }
+          try { await api('/api/drivers/for-carrier/' + enc + '/' + encodeURIComponent(d.id), { method: 'PUT', body: JSON.stringify({ name: row.querySelector('.eN').value, phone: row.querySelector('.eP').value, email: row.querySelector('.eE').value, active: row.querySelector('.eA').checked, noText: row.querySelector('.eNT').checked, noTextNote: row.querySelector('.eNTN').value }) }); renderCarrierHelp(cid, cname, host); }
           catch (e) { const m = row.querySelector('.eM'); m.textContent = e.message; m.className = 'eM umsg-err'; }
         };
       };
@@ -3647,11 +3651,22 @@
   }
   // The "Text link" control: with Twilio on and a phone # saved, a button that texts from the server (works on a PC);
   // otherwise the old link that opens Messages on this device. url = where to POST (own driver or a carrier's driver).
+  // A driver who asked not to be texted their link: the Text link control carries data-notext, and clicking it asks first.
+  const noTextAsk = d => (d.name || 'This driver') + ' asked not to be texted the link' + (d.noTextNote ? ' (' + d.noTextNote + ')' : '') + '.\n\nText them anyway?';
+  function noTextChip(d) {
+    return d && d.noText ? ' <span class="chip received" style="font-size:10px;background:#fde8e8;color:#9b1c1c;" title="' + esc((d.noTextNote ? d.noTextNote + '. ' : '') + 'Asked not to be texted the link') + '">🚫 No texts</span>' : '';
+  }
   function drvTextHtml(d, url, pad) {
     if (!d.link) return '';
-    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '" title="Texts ' + esc(d.phone) + ' their link from HaulProof" style="padding:' + pad + ';font-size:12px;">Text link</button>';
-    return '<a class="ghost btnlink" href="' + esc(drvSmsHref(d)) + '" title="' + (d.phone ? 'Opens Messages on your phone with their number and link filled in; you press send' : 'No phone # saved: Messages opens with the link filled in and you pick who to send it to') + '" style="padding:' + pad + ';font-size:12px;">Text link</a>';
+    const nt = d.noText ? ' data-notext="' + esc(noTextAsk(d)) + '"' : '';
+    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : 'Texts ' + esc(d.phone) + ' their link from HaulProof') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</button>';
+    return '<a class="ghost btnlink drvSmsA" href="' + esc(drvSmsHref(d)) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : d.phone ? 'Opens Messages on your phone with their number and link filled in; you press send' : 'No phone # saved: Messages opens with the link filled in and you pick who to send it to') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</a>';
   }
+  // The Messages-on-this-phone link: ask first for a driver who asked not to be texted.
+  document.addEventListener('click', function (e) {
+    const a = e.target.closest && e.target.closest('a.drvSmsA[data-notext]'); if (!a) return;
+    if (!confirm(a.dataset.notext)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
   // Load screen, next to the driver's name: a Text link button, and whether they've tapped their HaulProof link
   // (logged each time they open it from the link; opening a saved home-screen icon isn't counted).
   function ldDriverLinkHtml() {
@@ -3668,16 +3683,29 @@
   document.addEventListener('click', async function (e) {
     const b = e.target.closest && e.target.closest('.drvText'); if (!b) return;
     e.preventDefault(); if (b.disabled) return;
+    let force = false;
+    if (b.dataset.notext) { if (!confirm(b.dataset.notext)) return; force = true; }
+    const label = b.textContent;
     b.disabled = true; b.textContent = 'Texting…';
-    try { const r = await api(b.dataset.url, { method: 'POST', body: '{}' }); b.textContent = 'Texted ✓'; b.title = 'Sent to ' + (r.sentTo || ''); }
+    const send = f => api(b.dataset.url, { method: 'POST', body: JSON.stringify(f ? { force: true } : {}) });
+    try {
+      let r;
+      try { r = await send(force); }
+      catch (err) {   // marked "don't text" since this page loaded
+        if (!/^NO_TEXT:/.test(err.message || '')) throw err;
+        if (!confirm(err.message.replace(/^NO_TEXT:\s*/, '') + '\n\nText them anyway?')) { b.textContent = label; b.disabled = false; return; }
+        r = await send(true);
+      }
+      b.textContent = 'Texted ✓'; b.title = 'Sent to ' + (r.sentTo || '');
+    }
     catch (err) { b.textContent = 'Failed'; alert(err.message); }
-    setTimeout(function () { b.textContent = 'Text link'; b.disabled = false; }, 2200);
+    setTimeout(function () { b.textContent = label; b.disabled = false; }, 2200);
   });
   // --- Drivers (shared: customer admin uses own org; super passes an orgId) ---
   function driverRowsHtml(drivers) {
     if (!drivers || !drivers.length) return '<tr><td colspan="5" class="empty">No drivers yet.</td></tr>';
     return drivers.map(d => `<tr>
-      <td><b>${esc(d.name)}</b>${d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
+      <td><b>${esc(d.name)}</b>${noTextChip(d)}${d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
       <td>${esc(d.phone) || '—'}</td>
       <td><span class="chip ${d.active ? 'signed' : 'received'}">${d.active ? 'Active' : 'Off'}</span></td>
       <td><div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -3687,7 +3715,7 @@
       </div></td>
       <td style="text-align:right;white-space:nowrap;">
         <button class="ghost drvLoads" data-id="${d.id}" data-name="${esc(d.name || 'Driver')}" title="Every load assigned to this driver" style="padding:6px 10px;font-size:12px;">📋 Loads</button>
-        <button class="ghost drvEdit" data-id="${d.id}" data-name="${esc(d.name)}" data-phone="${esc(d.phone || '')}" data-email="${esc(d.email || '')}" data-haspin="${d.hasPin ? 1 : 0}" style="padding:6px 10px;font-size:12px;">Edit</button>
+        <button class="ghost drvEdit" data-id="${d.id}" data-name="${esc(d.name)}" data-phone="${esc(d.phone || '')}" data-email="${esc(d.email || '')}" data-haspin="${d.hasPin ? 1 : 0}" data-notext="${d.noText ? 1 : 0}" data-notextnote="${esc(d.noTextNote || '')}" style="padding:6px 10px;font-size:12px;">Edit</button>
         <button class="ghost drvToggle" data-id="${d.id}" data-active="${d.active ? 1 : 0}" style="padding:6px 10px;font-size:12px;">${d.active ? 'Turn off' : 'Turn on'}</button>
         <button class="ghost drvDel" data-id="${d.id}" style="padding:6px 10px;font-size:12px;color:var(--bad);">Remove</button>
       </td></tr>`).join('');
@@ -3793,7 +3821,7 @@
     tbody.onclick = async (e) => {
       const c = e.target.closest('.drvCopy'), t = e.target.closest('.drvToggle'), d = e.target.closest('.drvDel'), ed = e.target.closest('.drvEdit'), em = e.target.closest('.drvEmail');
       const dl = e.target.closest('.drvLoads'); if (dl) { showDriverLoads(dl.dataset.id, dl.dataset.name); return; }
-      if (ed) { openEditDriver({ id: ed.dataset.id, name: ed.dataset.name, phone: ed.dataset.phone, email: ed.dataset.email, hasPin: ed.dataset.haspin === '1' }, orgId, () => loadDrivers(orgId, tbody)); return; }
+      if (ed) { openEditDriver({ id: ed.dataset.id, name: ed.dataset.name, phone: ed.dataset.phone, email: ed.dataset.email, hasPin: ed.dataset.haspin === '1', noText: ed.dataset.notext === '1', noTextNote: ed.dataset.notextnote || '' }, orgId, () => loadDrivers(orgId, tbody)); return; }
       if (em) {
         em.disabled = true; const o0 = em.textContent; em.textContent = 'Sending…';
         try { await api('/api/drivers/' + em.dataset.id + '/email-link', { method: 'POST' }); em.textContent = 'Sent ✓'; }
@@ -3811,6 +3839,7 @@
   function openEditDriver(d, orgId, reload) {
     edState = { id: d.id, orgId: orgId || '', reload: reload, hasPin: !!d.hasPin, resetPin: false };
     $('edName').value = d.name || ''; $('edPhone').value = formatUSPhone(d.phone || ''); $('edEmail').value = d.email || '';
+    $('edNoText').checked = !!d.noText; $('edNoTextNote').value = d.noTextNote || '';
     edShowPin();
     $('edMsg').textContent = ''; $('edMsg').className = ''; $('edModal').classList.remove('hide');
     setTimeout(() => { try { $('edName').focus(); } catch (e) {} }, 30);
@@ -3830,7 +3859,7 @@
     if (!edState) return;
     const name = $('edName').value.trim();
     if (!name) { $('edMsg').textContent = "Enter the driver's name"; $('edMsg').className = 'umsg-err'; return; }
-    const body = { name, phone: $('edPhone').value.trim(), email: $('edEmail').value.trim() };
+    const body = { name, phone: $('edPhone').value.trim(), email: $('edEmail').value.trim(), noText: $('edNoText').checked, noTextNote: $('edNoTextNote').value.trim() };
     if (edState.resetPin) body.resetPin = true;
     if (edState.orgId) body.orgId = edState.orgId;
     $('edMsg').textContent = 'Saving…'; $('edMsg').className = '';

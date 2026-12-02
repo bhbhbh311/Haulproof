@@ -1458,6 +1458,30 @@ test('call notes are the writing company’s own: the carrier on the load never 
   assert.equal((await car('GET', '/api/loads/' + lid)).body.load.lastNote, 'Driver Jo picks up at 3');
 });
 
+test('a driver who asked not to be texted: Text link refuses and says so, until sent anyway (force)', async () => {
+  const did = id();
+  db.prepare(`INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)`)
+    .run(did, broker, 'Keith Notext', '417-555-0198', 'tok' + crypto.randomBytes(8).toString('hex'), Date.now());
+  const brk = await login('brk@test.example');
+  const up = await brk('PUT', '/api/drivers/' + did, { noText: true, noTextNote: 'Asked 12/2 via Michelle' });
+  assert.equal(up.body.driver.noText, true); assert.equal(up.body.driver.noTextNote, 'Asked 12/2 via Michelle');
+  const before = smsSent.length;
+  const no = await brk('POST', '/api/drivers/' + did + '/text-link', {});
+  assert.equal(no.status, 409); assert.equal(no.body.code, 'no_text');
+  assert.match(no.body.error, /^NO_TEXT: Keith Notext asked not to be texted the link \(Asked 12\/2 via Michelle\)/);
+  assert.equal(smsSent.length, before, 'nothing went out');
+  const c = await mcpToken('brk@test.example')('text_driver_link', { driver: 'Keith Notext' });
+  assert.equal(c.err, true); assert.match(JSON.stringify(c.out), /asked not to be texted/);
+  assert.equal(smsSent.length, before);
+  const yes = await brk('POST', '/api/drivers/' + did + '/text-link', { force: true });
+  assert.equal(yes.status, 200); assert.equal(smsSent.length, before + 1);
+  // editing other fields keeps the flag; unticking clears it and its note
+  await brk('PUT', '/api/drivers/' + did, { email: 'keith@x.example' });
+  assert.equal(db.prepare('SELECT noText FROM drivers WHERE id = ?').get(did).noText, 1);
+  const off = await brk('PUT', '/api/drivers/' + did, { noText: false });
+  assert.equal(off.body.driver.noText, false); assert.equal(off.body.driver.noTextNote, null);
+});
+
 test('the carrier on a load sees the company that dispatched it as the customer; the dispatcher sees the real one', async () => {
   const lid = id();
   db.prepare(`INSERT INTO loads (id, orgId, carrierId, carrierName, loadNumber, poNumber, customer, origin, status, createdAt) VALUES (?,?,?,?,?,?,?,?,'assigned',?)`)
