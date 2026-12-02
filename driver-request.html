@@ -89,7 +89,7 @@
       if (j.texted) { txt($('doneSub'), 'We texted ' + j.driver + ' (' + fmt(j.phone) + ') their HaulProof link.'); }
       else {
         txt($('doneSub'), 'Tap below to text ' + j.driver + ' their HaulProof link from your phone.');
-        const body = j.broker + ': here\'s your HaulProof driver app for ' + j.loadLabel + '. Tap the link, pick your own PIN, and the load is there. After delivery, send the signed BOL from it.\n' + j.link;
+        const body = j.broker + ': here\'s your HaulProof driver app for ' + j.loadLabel + '. Tap the link and the load is there. After delivery, send the signed BOL from it.\n' + j.link;
         if (!j.consent) txt($('doneSub'), 'We didn\'t text ' + j.driver + ' because the box saying they agreed to texts wasn\'t checked. Tap below to text them their HaulProof link from your phone.');
         const btn = $('textBtn'); btn.href = 'sms:+1' + j.phone + '?&body=' + encodeURIComponent(body); btn.style.display = '';
         txt($('doneNote'), 'Or send them this link: ' + j.link);

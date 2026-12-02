@@ -30,7 +30,9 @@ class SmsError extends Error {}
 // iPhones and many Androids don't make links tappable in a text from an unknown number. Every driver text says so:
 // save the HaulProof number and the link turns blue.
 const fromDisplay = () => { const n = String(process.env.TWILIO_FROM || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return n.length === 10 ? n.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') : ''; };
-const saveNumberLine = () => 'Save this number' + (fromDisplay() ? ' (' + fromDisplay() + ')' : '') + ' in your contacts as HaulProof and the link will turn blue so you can tap it.';
+// Replying is the quickest fix (one word, no contacts screen): once you've texted a number back, the phone treats it
+// as known and the link turns tappable. Saving the number still works too.
+const saveNumberLine = () => 'Link not blue? Reply OK to this text (or save this number' + (fromDisplay() ? ', ' + fromDisplay() : '') + ', as HaulProof) and it turns blue so you can tap it.';
 
 // callbackBase: the site's own address (https://haulproofepod.com); Twilio posts the delivery result there.
 // logBody: what goes in the text log instead of body (e.g. a temporary PIN blanked out)

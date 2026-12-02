@@ -169,6 +169,9 @@
   .ldbody .btn.sm{width:100%;}
   .ldsec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:8px 0 4px;}
   /* Multi-stop loads: one box per stop, spaced apart. */
+  .nextTag{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ok);margin:2px 0 4px;}
+  button.nextStep{display:block;width:100%;padding:18px 16px !important;font-size:18px !important;font-weight:800;border-radius:14px;box-shadow:0 6px 18px rgba(15,111,63,.28);}
+  button.laterStep{opacity:.55;}
   .ldstopbox{border:1px solid var(--line-strong);border-left:4px solid var(--primary);border-radius:10px;padding:10px 10px 10px 12px;margin:4px 0 14px;background:var(--surface-2);}
   .ldstophead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;}
   .ldstopnum{font-weight:800;font-size:15px;}
@@ -964,11 +967,15 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-11-30b";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-02a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
-  function loadUnlock(){ var u=lsGet("hp_unlock",null); return (u && u.key===currentKey()) ? (u.unlock||"") : ""; }
-  function saveUnlock(v){ lsSet("hp_unlock",{key:currentKey(), unlock:v}); }
-  function clearUnlock(){ try{ localStorage.removeItem("hp_unlock"); }catch(e){} }
+  // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
+  // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
+  function unlockCookie(){ try{ var m=document.cookie.match(/(?:^|; )hp_unlock=([^;]*)/); var v=m?decodeURIComponent(m[1]):""; var i=v.indexOf("|"); return (i>0 && v.slice(0,i)===String(currentKey()||"").slice(-16)) ? v.slice(i+1) : ""; }catch(e){ return ""; } }
+  function loadUnlock(){ var u=lsGet("hp_unlock",null); if(u && u.key===currentKey() && u.unlock) return u.unlock; var c=unlockCookie(); if(c){ lsSet("hp_unlock",{key:currentKey(), unlock:c}); } return c; }
+  function saveUnlock(v){ lsSet("hp_unlock",{key:currentKey(), unlock:v});
+    try{ document.cookie="hp_unlock="+encodeURIComponent(v ? String(currentKey()||"").slice(-16)+"|"+v : "")+";expires="+new Date(Date.now()+(v?31536000000:0)).toUTCString()+";path=/;samesite=lax"+(location.protocol==="https:"?";secure":""); }catch(e){} }
+  function clearUnlock(){ try{ localStorage.removeItem("hp_unlock"); }catch(e){} try{ document.cookie="hp_unlock=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/"; }catch(e){} }
   function serverOrigin(){ var ep=(loadCfg().endpoint||"").trim(); return ep ? ep.replace(/\/api\/pods\/ingest\/?$/,"") : ""; }
   function driverApi(path){ var o=serverOrigin(); return o ? (o+"/api/drivers"+path) : ""; }
   function genId(){ return Date.now().toString(36)+Math.floor(Math.random()*1e5).toString(36); }
@@ -1280,7 +1287,37 @@ window.__startApp=function(){
   $("drvBadge").addEventListener("click", function(){ showView("route"); showWelcome(); });
 
   /* ============ start-up: identity + optional PIN ============ */
-  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); showWelcomeDaily(); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadNotices(); } }
+  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); showWelcomeDaily(); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadNotices(); } maybeOfferHomeScreen(); }
+  // "Add HaulProof to your home screen" — offered once, from the second day the driver opens the app (not on the very
+  // first open, which is busy enough). Android: the browser's own install prompt. iPhone: a one-line how-to.
+  var _a2hsEvt=null;
+  window.addEventListener("beforeinstallprompt", function(e){ e.preventDefault(); _a2hsEvt=e; });
+  function maybeOfferHomeScreen(){
+    try{
+      var standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone===true;
+      if(standalone || localStorage.getItem("hp_a2hs_done")) return;
+      var days=lsGet("hp_open_days",[])||[], today=new Date().toDateString();
+      if(days.indexOf(today)<0){ days.push(today); lsSet("hp_open_days", days.slice(-5)); }
+      if(days.length<2) return;
+      setTimeout(showHomeScreenTip, 2500);
+    }catch(e){}
+  }
+  function showHomeScreenTip(){
+    var rv=$("viewRoute"); if($("a2hsTip") || !rv || rv.classList.contains("hide")) return;   // only on the home (loads) screen
+    try{ localStorage.setItem("hp_a2hs_done","1"); }catch(e){}
+    var ios=/iPhone|iPad|iPod/i.test(navigator.userAgent||"");
+    var el=document.createElement("div"); el.id="a2hsTip";
+    el.style.cssText="position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:10060;background:var(--surface);border:1px solid var(--line-strong);border-radius:14px;padding:14px;box-shadow:0 12px 30px rgba(0,0,0,.25);font-size:14px;line-height:1.4;";
+    el.innerHTML='<div style="font-weight:800;margin-bottom:4px;">📲 Put HaulProof on your home screen</div><div style="color:var(--muted);">'+
+      (ios ? 'Tap the Share button <b>⬆</b> at the bottom of Safari, then <b>Add to Home Screen</b>. Next time just tap the HaulProof icon.'
+           : (_a2hsEvt ? 'One tap and HaulProof opens like an app, no link to find.' : 'Open your browser menu <b>⋮</b> and tap <b>Add to Home screen</b>. Next time just tap the HaulProof icon.'))+
+      '</div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">'+
+      '<button type="button" class="btn ghost sm" id="a2hsNo">Not now</button>'+(!ios && _a2hsEvt ? '<button type="button" class="btn primary sm" id="a2hsYes">Add it</button>' : '')+'</div>';
+    document.body.appendChild(el);
+    function close(){ if(el.parentNode) el.parentNode.removeChild(el); }
+    $("a2hsNo").addEventListener("click", close);
+    if($("a2hsYes")) $("a2hsYes").addEventListener("click", function(){ try{ _a2hsEvt.prompt(); }catch(e){} _a2hsEvt=null; close(); });
+  }
   // Notices from dispatch (e.g. a doc the driver was waiting on got removed) — shown at the top of the route.
   async function loadNotices(){
     var key=currentKey(), o=serverOrigin();
@@ -1341,7 +1378,12 @@ window.__startApp=function(){
     if(n){ el.textContent = n + (c?(" · "+c):""); el.style.display=""; }
     else { el.textContent=""; el.style.display="none"; }
   }
-  function showPinGate(){ $("pinInput").value=""; $("pinErr").textContent=""; fillWhoEl("pinWho"); showView("pin"); resumePinLock(); setTimeout(function(){ try{ $("pinInput").focus(); }catch(e){} },40); }
+  // otherPhone: the link was set up on another phone without a PIN (autoPin) — say so, and point at Forgot PIN.
+  function showPinGate(otherPhone){ $("pinInput").value=""; $("pinErr").textContent=""; fillWhoEl("pinWho");
+    if($("pinSub")) $("pinSub").textContent = otherPhone===true
+      ? "This link is already set up on another phone. To use it on this one, tap Forgot PIN? below and we'll send you a code, or ask your dispatcher to reset it."
+      : "This driver link is protected. Enter your PIN to unlock it on this phone — you'll only need to do this once.";
+    showView("pin"); resumePinLock(); setTimeout(function(){ try{ $("pinInput").focus(); }catch(e){} },40); }
   async function verifyPin(){
     var pin=$("pinInput").value.trim();
     if(!/^\d{4,6}$/.test(pin)){ $("pinErr").textContent="Enter your 4–6 digit PIN"; return; }
@@ -1520,9 +1562,17 @@ window.__startApp=function(){
     if(info && info.name){ setDriver(info.name); }          // remember the driver's real name for offline opens
     if(info){ setCompany(info.company, info.companyKind); }  // and which company / kind their link belongs to
     if(info && $("officePill")) $("officePill").classList.toggle("hide", !info.office);   // owner-operator: a way to the office site
-    // Brand-new driver with no PIN yet → have them create their own right away (no admin-set PIN to enter first).
-    if(info && info.needsPinCreate && !loadUnlock()){ _lastPin=""; showSetPinGate(true); return; }
-    if(info && info.requiresPin && !loadUnlock()){ showPinGate(); return; }
+    // Brand-new driver: no PIN to make. This phone claims the link and goes straight to the loads (the link then works
+    // only on this phone; another phone gets the PIN screen). If the claim can't be made, fall back to making a PIN.
+    if(info && info.canClaim && !loadUnlock()){
+      try{
+        var cr=await fetch(driverApi("/claim-device"),{method:"POST",headers:{"Content-Type":"application/json","X-Api-Key":key},body:"{}"});
+        if(cr.ok){ var cd=await cr.json(); saveUnlock(cd.unlock||""); finishStart(); return; }
+        if(cr.status===409){ info.autoPin=true; showPinGate(true); return; }
+      }catch(e){}
+      _lastPin=""; showSetPinGate(true); return;
+    }
+    if(info && info.requiresPin && !loadUnlock()){ showPinGate(!!info.autoPin); return; }
     finishStart();
     if(linkBad) showLinkExpired();                           // online + key present but rejected → tell them plainly
   }
@@ -1896,6 +1946,7 @@ window.__startApp=function(){
           sc.innerHTML='<button class="btn primary sm" type="button">📷 Scan the shipper\'s BOL</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">At pickup: photograph every page. Dispatch sets it up and it comes back here to sign at delivery.</div>';
           sc.querySelector("button").addEventListener("click", function(){ scanBolFor(g); });
         }
+        markNextStep(body);
       });
     }catch(e){ card.classList.add("hide"); }
     _renderReq=null;
@@ -1937,6 +1988,20 @@ window.__startApp=function(){
     }catch(e){ toast("Couldn't save — check your signal"); }
   }
   // A required step not done yet: say what's missing in place of the button it holds back
+  // One obvious next step: the first action button on an open load (On my way → Check in → Pickup complete → Check in
+  // → Photo / sign) becomes a big full-width "NEXT" button and the rest go quiet, so the driver never has to work out
+  // which button is theirs to tap now. Done steps already show as a status line, so the first button left is the next.
+  function markNextStep(body){
+    try{
+      var btns=Array.prototype.slice.call(body.querySelectorAll("button")).filter(function(b){
+        return /\b(myLoadEnRoute|stIn|myLoadPickup|primary)\b/.test(b.className) || /b42318/.test(b.getAttribute("style")||"");
+      });
+      if(!btns.length) return;
+      var nb=btns[0]; nb.classList.add("nextStep"); nb.classList.remove("sm");
+      var tag=document.createElement("div"); tag.className="nextTag"; tag.textContent="Next step"; nb.parentNode.insertBefore(tag, nb);
+      btns.slice(1).forEach(function(b){ b.classList.add("laterStep"); });
+    }catch(e){}
+  }
   function blockedNote(container, text){ container.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700;">⏳ '+esc(text)+'</div>'; }
   async function startDocTemplate(bytes, tpl){
     if(!ready){ toast("Engine not loaded"); return; }
@@ -2463,6 +2528,9 @@ window.__startApp=function(){
     _dispatchUpload=false; _paperUpload={ loadId:g.docs[0]&&g.docs[0].loadId, stop:stopNum||null, po:g.poNumber||"" }; pulledMeta=null; enterSign(null);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
+    // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
+    // If they back out of the camera, the screen's own camera button is still there.
+    if(g.poNumber) startPhotoCapture();
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
@@ -2683,6 +2751,8 @@ window.__startApp=function(){
       var bytes=await imagesToPdf(order);
       capturedPages=[]; capturedMeta=[]; capturedStops=[]; capStopCount=1; hideCapTray();
       await startDoc(bytes, usedStops>1 ? pageStops : null);
+      // Paper BOL: this one tap is also "Send POD" — no second screen to confirm what they just photographed.
+      if(_paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
     }
     catch(err){ console.error(err); toast("Couldn't build the document"); }
   });
@@ -2693,9 +2763,11 @@ window.__startApp=function(){
     var n = capturedPages.length;
     $("capCount").textContent = n + (n===1?" page added":" pages added") + (multi ? (" · " + capStopCount + " stops") : "");
     // Guide the driver to add more or finish after each capture.
+    var doneLbl = _paperUpload ? "Send POD" : "All documents added";
+    $("capDone").textContent = "✓ " + doneLbl;
     if($("capSub")) $("capSub").textContent = n
-      ? "More documents to load? Tap “Add another page.” Otherwise tap “All documents added” when you’re done."
-      : "Snap each page, then tap “All documents added” when you’re done.";
+      ? "More pages? Tap “Add another page.” Otherwise tap “" + doneLbl + "”" + (_paperUpload ? " and it’s sent." : " when you’re done.")
+      : "Snap each page, then tap “" + doneLbl + "” when you’re done.";
     box.innerHTML="";
     if(multi){
       var hint=document.createElement("div"); hint.className="caphint";
@@ -2779,6 +2851,8 @@ window.__startApp=function(){
             if(corners) corners=_hpPickBetter(corners, classical, workData, wW, wH);   // keep whichever outline fits the page's edges better
             if(corners && scan.stage===1 && !scan._userMoved) scan.corners=corners;
             hideScanSpinner(); buildHandles(); updateQuad();
+            // The AI found the page: skip "drag the dots" and go straight to the finished scan. ‹ Back still adjusts it.
+            if(corners && scan.stage===1 && !scan._userMoved && scan.editIndex===-1){ scan._autoCropped=true; goStage2(); }
           }
           var warm = !!_aiSession;
           var t=setTimeout(function(){ reveal(null); }, warm?3500:6500);   // allow longer on a cold first-load download
@@ -2840,7 +2914,7 @@ window.__startApp=function(){
     scan.flat = buildFlat(scan.workData, scan.wW, scan.wH, scan.corners);   // crop if square, warp only if skewed
     $("scTitle").textContent="Clean it up";
     $("scStep").textContent="Step 2 of 2";
-    $("scHint").textContent="Review the scan, then use it.";
+    $("scHint").textContent = scan._autoCropped ? "Cropped for you. Looks right? Use it — or tap ‹ Back to move the corners." : "Review the scan, then use it.";
     $("scFilters").classList.add("hide");
     $("scNext").textContent="✓ Use this scan";
     var multi = !!(scan.reopen && scan.editIndex===-1);

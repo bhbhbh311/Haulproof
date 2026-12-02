@@ -583,6 +583,32 @@ test('new driver: no PIN from dispatch; they make their own on first open; Reset
   assert.equal((await drv('GET', '/api/drivers/link-info')).body.requiresPin, true);
 });
 
+test('no PIN to make: the first phone that opens a new link claims it; another phone is told and can’t get in', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Claim Driver' })).body.driver;
+  const token = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const drv = asDriver(token);
+  assert.equal((await drv('GET', '/api/drivers/link-info')).body.canClaim, true);
+  const c = await drv('POST', '/api/drivers/claim-device', {});
+  assert.equal(c.status, 200); assert.ok(c.body.unlock, 'this phone gets the unlock');
+  const withUnlock = (method, url, body, unlock) => fetch(B + url, { method, headers: { 'X-Api-Key': token, 'X-Driver-Unlock': unlock, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  assert.equal((await withUnlock('GET', '/api/drivers/notices', null, c.body.unlock)).status, 200, 'the claiming phone is in');
+  // a second phone: no unlock → locked, can't claim again, and the app says it's set up on another phone
+  assert.equal((await drv('GET', '/api/drivers/notices')).status, 401);
+  assert.equal((await drv('POST', '/api/drivers/claim-device', {})).status, 409);
+  const li = (await drv('GET', '/api/drivers/link-info')).body;
+  assert.equal(li.canClaim, false); assert.equal(li.autoPin, true); assert.equal(li.requiresPin, true);
+  assert.equal((await api('GET', '/api/drivers')).body.drivers.find(x => x.id === d.id).hasPin, true, 'dispatch sees the link is in use');
+  // the claiming phone can pick a PIN of its own without knowing the random one
+  assert.equal((await drv('POST', '/api/drivers/change-pin', { newPin: '5512' })).status, 401, 'not from another phone');
+  const own = await withUnlock('POST', '/api/drivers/change-pin', { newPin: '5512' }, c.body.unlock);
+  assert.equal(own.status, 200);
+  assert.equal((await drv('POST', '/api/drivers/verify-pin', { pin: '5512' })).status, 200, 'now the second phone can use that PIN');
+  // dispatch Reset PIN frees the link for the next phone that opens it
+  await api('PUT', '/api/drivers/' + d.id, { resetPin: true });
+  assert.equal((await drv('GET', '/api/drivers/link-info')).body.canClaim, true);
+});
+
 const linkToken = link => new URL(link).searchParams.get('t');
 async function setPassword(t, password) {
   const r = await fetch(B + '/api/auth/set-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t, password }) });
@@ -1250,7 +1276,7 @@ test('text delivery tracking: Twilio reports back (signed); a text that did not 
   assert.equal((hist().match(/NOT delivered/g) || []).length, 1);
   assert.equal(await report({ MessageSid: 'SMnotours', MessageStatus: 'delivered' }), 200);
   // every driver text says to save the HaulProof number so the link turns blue
-  assert.match(sent.body, /Save this number \(888-401-7286\) in your contacts as HaulProof and the link will turn blue/);
+  assert.match(sent.body, /Link not blue\? Reply OK to this text \(or save this number, 888-401-7286, as HaulProof\) and it turns blue/);
   // the driver texts back: signed by Twilio, kept, put on the load, emailed to who sent the text, no auto-reply
   const inbound = async (fields, sig) => {
     const url = B + '/api/twilio/inbound';

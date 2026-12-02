@@ -175,7 +175,7 @@ publicRouter.post('/:token', express.json(), async (req, res) => {
     try {
       await T.sendText({ to: phone, orgId: carrier.id, driverId: drv.id, sentBy: r.email,
         loadId: load.id, notifyEmail: r.notifyEmail || null, link, driverName: drv.name, callbackBase: originOf(req),
-        body: `${askerOf(load)}: here's your HaulProof driver app for ${loadLabel(load)}, ${drv.name.split(/\s+/)[0]}. Tap the link, pick your own PIN, and the load is there. After delivery, send the signed BOL from it. ${T.saveNumberLine()} Reply STOP to opt out.\n${link}` });
+        body: `${askerOf(load)}: here's your HaulProof driver app for ${loadLabel(load)}, ${drv.name.split(/\s+/)[0]}. Tap the link and the load is there. After delivery, send the signed BOL from it. ${T.saveNumberLine()} Reply STOP to opt out.\n${link}` });
       texted = true;
     } catch (e) { console.error('driver request text', e.message); }
   }

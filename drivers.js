@@ -87,7 +87,12 @@ function driverOut(req, d) {
 // A driver link with a PIN works only with the "unlock" value the phone earned by entering that PIN (sent as
 // X-Driver-Unlock) — so a forwarded or copied link is useless without the PIN. The PIN screens themselves, help and
 // "report a problem" stay open; portal logins (a session) aren't affected.
-const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem']);
+const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem', '/claim-device']);
+// No PIN to make: the first phone that opens a brand-new link claims it. The server sets a random PIN nobody knows
+// (autoPin = 1) and hands that phone the unlock, so the driver goes straight to their loads. The link then works only
+// on that phone, like a PIN-locked one: another phone gets the PIN screen ("Forgot PIN?" texts a temporary one), and
+// dispatch's Reset PIN frees the link for the next phone that opens it. The driver can still pick a PIN of their own.
+try { db.exec('ALTER TABLE drivers ADD COLUMN autoPin INTEGER'); } catch (e) {}
 router.use((req, res, next) => {
   if (PIN_FREE.has(req.path)) return next();
   if ((req.headers.authorization || '').startsWith('Bearer ') || (req.cookies && req.cookies.hp_session)) return next();
@@ -103,7 +108,9 @@ router.get('/link-info', (req, res) => {
   const r = resolveKey(req);
   if (!r) return res.status(401).json({ error: 'This link is not valid' });
   res.json({ requiresPin: !!(r.driver && r.driver.pinHash),
-    needsPinCreate: !!(r.driver && !r.driver.pinHash),   // brand-new driver with no PIN yet → prompt them to create one
+    needsPinCreate: !!(r.driver && !r.driver.pinHash),   // brand-new driver with no PIN yet → this phone claims the link (/claim-device)
+    canClaim: !!(r.driver && !r.driver.pinHash),
+    autoPin: !!(r.driver && r.driver.pinHash && r.driver.autoPin),   // locked to another phone; the driver never picked a PIN
     name: r.driver ? r.driver.name : '',
     company: r.org ? r.org.name : '', companyKind: r.org ? (r.org.kind || 'customer') : '',
     office: !!(r.driver && officeLoginFor(r.driver)) });   // an owner-operator: this driver also has an office login
@@ -129,19 +136,33 @@ router.post('/verify-pin', (req, res) => {
   res.json({ ok: true, unlock: driverUnlockValue(d), name: d.name || '', company: r.org ? r.org.name : '', companyKind: r.org ? (r.org.kind || 'customer') : '', mustChangePin: !!d.mustChangePin });
 });
 
+// The first phone to open a link with no PIN claims it (see autoPin above). A second claim finds the PIN set and is refused.
+router.post('/claim-device', (req, res) => {
+  const r = resolveKey(req);
+  if (!r || !r.driver) return res.status(401).json({ error: 'This link is not valid' });
+  const d = r.driver;
+  if (d.pinHash) return res.status(409).json({ error: 'This link is already set up on another phone', pin: true });
+  const secret = crypto.randomBytes(24).toString('hex');
+  const ok = db.prepare(`UPDATE drivers SET pinHash = ?, autoPin = 1, mustChangePin = 0 WHERE id = ? AND pinHash IS NULL`).run(bcrypt.hashSync(secret, 8), d.id);
+  if (!ok.changes) return res.status(409).json({ error: 'This link is already set up on another phone', pin: true });
+  const updated = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id);
+  res.json({ ok: true, unlock: driverUnlockValue(updated), name: d.name || '', company: r.org ? r.org.name : '', companyKind: r.org ? (r.org.kind || 'customer') : '' });
+});
+
 // The driver sets their OWN PIN (clears a forced first-use reset). Requires the current PIN so only the
-// person who just unlocked can change it.
+// person who just unlocked can change it — or, on a link this phone claimed (autoPin), this phone's unlock.
 router.post('/change-pin', (req, res) => {
   const r = resolveKey(req);
   if (!r || !r.driver) return res.status(401).json({ error: 'This link is not valid' });
   const d = r.driver;
   const currentPin = String((req.body && req.body.currentPin) || '');
-  if (d.pinHash && pinLocked(d.id)) return res.status(429).json({ error: PIN_LOCK_MSG });
-  if (d.pinHash && !bcrypt.compareSync(currentPin, d.pinHash)) { pinMiss(d.id); return res.status(401).json({ error: 'Current PIN is not correct' }); }
+  const claimedHere = !!(d.pinHash && d.autoPin && (req.headers['x-driver-unlock'] || '').trim() === driverUnlockValue(d));
+  if (d.pinHash && !claimedHere && pinLocked(d.id)) return res.status(429).json({ error: PIN_LOCK_MSG });
+  if (d.pinHash && !claimedHere && !bcrypt.compareSync(currentPin, d.pinHash)) { pinMiss(d.id); return res.status(401).json({ error: 'Current PIN is not correct' }); }
   const newPin = String((req.body && req.body.newPin) || '').trim();
   if (!PIN_RE.test(newPin)) return res.status(400).json({ error: 'New PIN must be 4 to 6 digits' });
   const newHash = bcrypt.hashSync(newPin, 10);
-  db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 0 WHERE id = ?`).run(newHash, d.id);
+  db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 0, autoPin = 0 WHERE id = ?`).run(newHash, d.id);
   const updated = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id);
   res.json({ ok: true, unlock: driverUnlockValue(updated) });
 });
@@ -175,14 +196,14 @@ router.post('/forgot-pin', async (req, res) => {
     const msg = t => `${orgName || 'HaulProof'}: your temporary HaulProof PIN is ${t}. Enter it on your driver link, then pick your own PIN. If you didn't ask for this, call your dispatcher.`;
     try {
       await T.sendText({ to: d.phone, body: msg(temp), logBody: msg('****'), orgId: d.orgId || null, driverId: d.id, sentBy: 'driver: forgot PIN', driverName: d.name });
-      db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
+      db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1, autoPin = 0 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
       _lastPinText.set(d.id, Date.now());
       return res.json({ ok: true, texted: true, to: maskPhone(d.phone) });
     } catch (e) { textErr = e.message; }   // fall through to email / support
   }
   if (d.email) {
     const temp = String(1000 + Math.floor(Math.random() * 9000));   // fresh 4-digit temporary PIN
-    db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
+    db.prepare(`UPDATE drivers SET pinHash = ?, mustChangePin = 1, autoPin = 0 WHERE id = ?`).run(bcrypt.hashSync(temp, 10), d.id);
     sendMail({
       to: d.email,
       subject: 'Your HaulProof driver PIN was reset',
@@ -881,7 +902,7 @@ router.put('/:id', requireAuth, requireDriverManager, (req, res) => {
     pinHash = bcrypt.hashSync(pin, 10);
     resetPin = 1;   // an admin-set PIN — prompt the driver to set their own on next use
   }
-  db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, pinHash = ?${resetPin ? ', mustChangePin = 1' : ''} WHERE id = ?`).run(name, phone || null, email || null, pinHash, d.id);
+  db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, pinHash = ?${resetPin ? ', mustChangePin = 1, autoPin = 0' : ''} WHERE id = ?`).run(name, phone || null, email || null, pinHash, d.id);
   saveNoText(b, d);
   res.json({ driver: driverOut(req, db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id)) });
 });
@@ -930,7 +951,7 @@ router.post('/:id/text-link', requireAuth, requireDriverManager, async (req, res
 });
 // The text itself: short, with the link on its own last line so phones show a preview card.
 function driverLinkSms(first, orgName, link) {
-  return (orgName || 'Dispatch') + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link, pick your own PIN, and your loads show up there. ' + require('./twilio').saveNumberLine() + ' Reply STOP to opt out.\n' + link;
+  return (orgName || 'Dispatch') + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link and your loads show up there. ' + require('./twilio').saveNumberLine() + ' Reply STOP to opt out.\n' + link;
 }
 async function textDriverLink(req, res, d, orgName) {
   const T = require('./twilio');
