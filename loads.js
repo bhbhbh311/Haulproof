@@ -53,6 +53,18 @@ function hideCarrierFrom(req, l) {
   const isBroker = (l.brokerId || null) === my, isCarrier = (l.carrierId || null) === my, isOwner = (l.orgId || null) === my;
   return isOwner && !isBroker && !isCarrier;
 }
+// The CARRIER hauling someone else's load sees the company that dispatched it (the broker, else the load's owner,
+// e.g. Callahan) as the customer, not the shipper's customer: the carrier's dispatchers work for that company, and
+// the pickup and delivery names on the load are all a driver needs. The owner, the broker and master admin still
+// see the real customer. Returns the name to show, or null when this viewer sees the real customer.
+const orgNameQ = db.prepare(`SELECT name FROM orgs WHERE id = ?`);
+function carrierSeesAsCustomer(req, l) {
+  if (!l || !req || !req.user || req.user.role === 'superadmin') return null;
+  const my = req.user.orgId || null;
+  if (!my || (l.carrierId || null) !== my || (l.orgId || null) === my || (l.brokerId || null) === my) return null;
+  const by = l.brokerId || l.orgId;
+  return (by && (orgNameQ.get(by) || {}).name) || l.brokerName || null;
+}
 // Serialize a load for a given viewer (drops the carrier for a customer who handed the load to a broker).
 // Call notes are the writing company's own (notes.js): a viewer sees only their company's newest note.
 function loadOut(l, req) {
@@ -61,6 +73,8 @@ function loadOut(l, req) {
   if ((l.carrierId || l.carrierName) && hideCarrierFrom(req, l)) {
     o = Object.assign({}, l, { carrierId: null, carrierName: null });
   }
+  const asCust = carrierSeesAsCustomer(req, l);
+  if (asCust) o = Object.assign(o === l ? { ...l } : o, { customer: asCust, customerName: asCust, customerId: null });
   const nv = l.lastNote ? notes.visibleNote(l, notes.viewerOrg(req)) : { lastNote: null, lastNoteAt: null, lastNoteBy: null, noteCount: 0 };
   return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined });
 }
@@ -288,7 +302,7 @@ router.get('/', requireAuth, (req, res) => {
     if (o.pickPending) o.complete = false;
     try { const a = atStopQ && atStopQ.get(l.id); o.atStop = a ? { kind: a.kind, stop: a.stopNumber || null, inAt: a.inAt } : null; } catch (e) { o.atStop = null; }
     try { const b = lastOutQ && lastOutQ.get(l.id); o.lastOut = b ? { kind: b.kind, stop: b.stopNumber || null, outAt: b.outAt } : null; } catch (e) { o.lastOut = null; }
-    if (viewerIsCB && (l.orgId || null) !== (req.user.orgId || null)) o.customerName = (orgName.get(l.orgId) || {}).name || null;
+    if (viewerIsCB && (l.orgId || null) !== (req.user.orgId || null) && !carrierSeesAsCustomer(req, l)) o.customerName = (orgName.get(l.orgId) || {}).name || null;
     o.archived = archSet.has(l.id);   // this user has hidden this load from their own list
     const d = dispOf.get(l.id); o.myDispatcherId = d ? d.userId : null; o.myDispatcherName = d ? d.name : null;
     return o;

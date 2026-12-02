@@ -4960,15 +4960,17 @@
       let _resumeSign = false;
       try { if (curLoad && localStorage.getItem('hp_resume_sign') === curLoad.id) { _resumeSign = true; localStorage.removeItem('hp_resume_sign'); } } catch(e){}
       const _pendingSign = (r.pods || []).some(p => p && p.fileUrl && p.status === 'awaiting_build');
+      // The guide only reopens on its own to carry on a guide someone started (back from its split / crop screen)
+      const _guideInProgress = !!_wizardResumeKey;
       if (_resumeSign && _pendingSign) _wizardResumeKey = 'finish';
       setLoadEditMode(_enterSetup || (_resumeSign && _pendingSign) || !!_wizardResumeKey);
       _ldDirty = false;   // fresh load view: nothing changed yet
       window.scrollTo(0, 0);
-      // Dropping into setup opens the step-by-step wizard every time (not just the first), so it always guides the
-      // correct order. "Exit guide" dismisses it for anyone who'd rather edit by hand.
-      // Someone who clicked "Exit guide" before doesn't get it popping up on its own again (this browser); "Guide me" still opens it.
+      // The guide no longer opens on its own when a load needs setup (off for everyone, Brian 12/2): the load opens on
+      // the edit screen and "🧭 Guide me" starts the guide. It only carries on by itself when someone is partway
+      // through it (coming back from the guide's split / crop screen).
       let _guideAutoOff = false; try { _guideAutoOff = localStorage.getItem('hp_guide_auto') === 'off'; } catch (e) {}
-      if (!_guideAutoOff && (_enterSetup || (_resumeSign && _pendingSign) || _wizardResumeKey)) { clearTimeout(_swAutoTimer); _swAutoTimer = setTimeout(() => { if ($('loadDetailCard') && !$('loadDetailCard').classList.contains('hide') && $('setupWizard') && $('setupWizard').classList.contains('hide')) openSetupWizard(); }, 450); }
+      if (!_guideAutoOff && _guideInProgress && _wizardResumeKey) { clearTimeout(_swAutoTimer); _swAutoTimer = setTimeout(() => { if ($('loadDetailCard') && !$('loadDetailCard').classList.contains('hide') && $('setupWizard') && $('setupWizard').classList.contains('hide')) openSetupWizard(); }, 450); }
     } catch (e) { alert(e.message); }
   }
   // Customer control in the load edit. Three modes:
@@ -7335,10 +7337,10 @@
       if (curLoad && $('loadDetailCard') && !$('loadDetailCard').classList.contains('hide')) { try { populateLdCustomer(); } catch (e) {} try { renderLoadDocs(_lastPods); } catch (e) {} if ($('loadDetailCard').classList.contains('editing') && $('ldEditLoad')) { const cell = $('ldEditLoad').closest('div'); if (cell) cell.classList.toggle('hide', !fieldOn('loadNumber')); } }
     } catch (e) { $('ftMsg').textContent = e.message; $('ftMsg').className = 'umsg-err'; }
   };
-  // View → Edit toggle. Edit unlocks every field; one Save writes them all; Cancel discards.
-  // Editing a load launches the guided wizard, walking the correct order (PO → load → driver → split → crop →
-  // signatures). "Exit guide" drops them onto the normal edit screen to fix just what they need.
-  if ($('ldEditBtn')) $('ldEditBtn').onclick = () => { openSetupWizard(); };
+  // View → Edit toggle. Edit unlocks every field; changes save as they go.
+  // The step-by-step guide is off for everyone for now (Brian, 12/2: it kept popping up for Teresa every time she
+  // edited a load). Edit goes straight to the normal edit screen; "🧭 Guide me" there still opens the guide.
+  if ($('ldEditBtn')) $('ldEditBtn').onclick = () => { setLoadEditMode(true); };
   // Copy load: start a NEW load carrying this one's carrier, driver and customer — "same as last time" in one
   // click. Only the new PO differs; documents are not copied (each load gets its own).
   if ($('ldCopyBtn')) $('ldCopyBtn').onclick = async () => {

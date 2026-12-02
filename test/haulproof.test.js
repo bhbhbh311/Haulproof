@@ -1458,6 +1458,21 @@ test('call notes are the writing company’s own: the carrier on the load never 
   assert.equal((await car('GET', '/api/loads/' + lid)).body.load.lastNote, 'Driver Jo picks up at 3');
 });
 
+test('the carrier on a load sees the company that dispatched it as the customer; the dispatcher sees the real one', async () => {
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, carrierId, carrierName, loadNumber, poNumber, customer, origin, status, createdAt) VALUES (?,?,?,?,?,?,?,?,'assigned',?)`)
+    .run(lid, broker, carrier, 'Test Carrier Inc', '125997P', '125997P-0', 'BIG RIVER STEEL', 'Osceola AR', Date.now());
+  const brk = await login('brk@test.example'), car = await login('cdisp2@test.example');
+  assert.equal((await brk('GET', '/api/loads/' + lid)).body.load.customer, 'BIG RIVER STEEL');
+  assert.equal((await brk('GET', '/api/loads?q=125997P')).body.results.find(l => l.id === lid).customer, 'BIG RIVER STEEL');
+  const cl = (await car('GET', '/api/loads/' + lid)).body.load;
+  assert.equal(cl.customer, 'Test Broker LLC'); assert.equal(cl.customerId, null);
+  assert.equal(cl.origin, 'Osceola AR', 'the pickup stays');
+  const row = (await car('GET', '/api/loads?q=125997P')).body.results.find(l => l.id === lid);
+  assert.equal(row.customer, 'Test Broker LLC'); assert.equal(row.customerName, 'Test Broker LLC');
+  assert.ok(!JSON.stringify(row).includes('BIG RIVER'), 'the real customer is nowhere in the carrier’s row');
+});
+
 test('HaulProof Driver Text Alerts: public opt-in page with terms, consent required and recorded', async () => {
   for (const p of ['/sms', '/sms-terms']) {
     const r = await fetch(B + p); assert.equal(r.status, 200);
