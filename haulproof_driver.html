@@ -967,7 +967,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-02a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-03a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1833,6 +1833,7 @@ window.__startApp=function(){
         // One-line status shown on the closed card, so the driver can tell the loads apart at a glance.
         var stat, statColor;
         var atDel = null; ready.forEach(function(d){ var t=d.stopTimes; if(!atDel && t && t.inAt && !t.outAt) atDel={sn:d.stopNumber||1, at:t.inAt}; });
+        if(!atDel && podMode==="paper"){ var pdt=null; g.docs.forEach(function(d){ (d.deliveryTimes||[]).forEach(function(t){ if(!pdt && t.inAt && !t.outAt) pdt=t; }); }); if(pdt) atDel={sn:pdt.stopNumber||1, at:pdt.inAt}; }
         if(reup.length){ stat="📷 Dispatch asked you to re-shoot page "+(reup[0].rejectedPage||""); statColor="var(--bad)"; }
         else if(!canOpen){ stat=""; sub="Sent to dispatch — they'll set it up"; }
         else if(timesOn && atDel){ stat="🕘 At "+((total>1||ready.length>1)?("stop "+atDel.sn):"delivery")+" since "+timeStr(new Date(atDel.at)); statColor="var(--primary)"; }
@@ -1936,9 +1937,16 @@ window.__startApp=function(){
           // Paper BOL: the receiver signs the paper BOL; the driver's photo of it is the POD and completes that stop
           sec("Paperwork");
           var nextStop = Math.min(signed+1, paperStops||1), many = (paperStops||1) > 1;
+          // Check in on arrival at the receiver (Rolling Coal 12/3: the arrival time shows when a receiver turns a
+          // truck away), same as at the pickup. Sending the POD photo checks the driver out.
+          var ndT = paperTimes(g, nextStop);
+          if(timesOn && (puAt || drvFieldOn("requireStopTimes"))) renderStopTimes(slot("2px 0 4px"), loadId, "delivery", nextStop, many?("Stop "+nextStop):"delivery", ndT);
           var pc=slot("2px 0 8px");
+          if(timesOn && drvFieldOn("requireStopTimes") && !(ndT && ndT.inAt)){ blockedNote(pc, "Check in at "+(many?("Stop "+nextStop):"delivery")+" first — then you can send the POD"); }
+          else {
           pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">After the receiver signs the paper BOL, photograph every page. That photo is the POD; it completes '+(many?'this stop':'the delivery')+'.</div>';
           pc.querySelector("button").addEventListener("click", function(){ scanPaperBol(g, many?nextStop:null); });
+          }
         }
         else if(noDoc && !ready.length && !waiting.length){
           sec("Paperwork");
@@ -1952,6 +1960,8 @@ window.__startApp=function(){
     _renderReq=null;
   }
   // ---- The company's own steps ("Seal #", "Straps checked"…) and what's still required before the driver can go on ----
+  // A paper-BOL load's in/out times at one delivery stop (the server sends them all on the load's row).
+  function paperTimes(g, stop){ var f=null; g.docs.forEach(function(d){ (d.deliveryTimes||[]).forEach(function(t){ if(!f && (t.stopNumber||1)===stop) f=t; }); }); return f; }
   function stepsFor(req, when){ return ((req&&req.customSteps)||[]).filter(function(s){ return s.when===when && s.level!=="off"; }); }
   function answerOf(answers, stepId, stop){ var a=(answers||[]).find(function(x){ return x.stepId===stepId && x.stopNumber===stop; }); return a?a.value:""; }
   function missingSteps(req, answers, when, stop){ return stepsFor(req, when).filter(function(s){ return s.level==="required" && !answerOf(answers, s.id, stop); }).map(function(s){ return s.name; }); }
@@ -2221,7 +2231,7 @@ window.__startApp=function(){
         (open?' <a href="#" class="stUndo" style="color:var(--bad);margin-left:6px;text-decoration:underline;">Undo</a>':'')+'</div>'+
         // No separate Check out buttons: "Pickup complete" checks the driver out of pickup, and sending the signed
         // documents checks them out of the delivery stop (the server stamps both).
-        ((open && kind==="delivery")?'<div style="color:var(--muted);font-size:12px;margin-top:2px;">Sign the paperwork below to check out.</div>':'');
+        ((open && kind==="delivery")?'<div style="color:var(--muted);font-size:12px;margin-top:2px;">Sending the signed paperwork below checks you out.</div>':'');
     }
     var bi=container.querySelector(".stIn"), un=container.querySelector(".stUndo");
     if(bi) bi.addEventListener("click", function(){ markStopTime(loadId, kind, stop, "in", false, bi); });

@@ -767,6 +767,14 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   assert.equal(db.prepare('SELECT COUNT(*) n FROM pods WHERE loadId = ?').get(l.id).n, 1, 'no second copy');
   mine = await card();
   assert.equal(mine.length, 1, 'still on the list: stop 2 needs its photo'); assert.equal(mine[0].loadSigned, 1);
+  // in/out times on: the driver checks in on arrival at stop 2 (no document there) and the card carries that time
+  const orgRow = db.prepare('SELECT o.id, o.uiFlags FROM orgs o JOIN loads l ON l.orgId = o.id WHERE l.id = ?').get(l.id);
+  db.prepare('UPDATE orgs SET uiFlags = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(orgRow.uiFlags || '{}'), stopTimes: true }), orgRow.id);
+  const ci = await drv('POST', `/api/drivers/my-loads/${l.id}/stop-time`, { kind: 'delivery', stopNumber: 2, action: 'in' });
+  assert.equal(ci.status, 200, JSON.stringify(ci.body));
+  mine = await card();
+  assert.ok((mine[0].deliveryTimes || []).some(t => t.stopNumber === 2 && t.inAt && !t.outAt), 'stop 2 check-in on the paper card');
+  db.prepare('UPDATE orgs SET uiFlags = ? WHERE id = ?').run(orgRow.uiFlags, orgRow.id);
   const listed = () => api('GET', '/api/loads?q=PAPER-1').then(r => (r.body.results || r.body.loads || []).find(x => x.id === l.id));
   let row = await listed();
   assert.deepEqual([row.stopsDone, row.stopsTotal, row.complete], [1, 2, false], 'Loads list: 1 of 2 stops, not Completed');
