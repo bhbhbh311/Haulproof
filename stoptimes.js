@@ -78,7 +78,7 @@ function driverMark({ load, kind, stopNumber, action, gps, driverName }) {
   if (action === 'in') db.prepare(`UPDATE stop_times SET inAt = ?, inGps = ?, inBy = ?, updatedAt = ? WHERE loadId = ? AND kind = ? AND stopNumber = ?`).run(at, gj, by, at, load.id, k.kind, k.stop);
   else db.prepare(`UPDATE stop_times SET outAt = ?, outGps = ?, outBy = ?, outSource = 'driver', updatedAt = ? WHERE loadId = ? AND kind = ? AND stopNumber = ?`).run(at, gj, by, at, load.id, k.kind, k.stop);
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: action === 'in' ? 'checked_in' : 'checked_out',
-    detail: (action === 'in' ? 'Checked in at ' : 'Checked out of ') + stopLabel(k) + ' by ' + by + near(gj), actor: by });
+    detail: (action === 'in' ? 'Checked in at ' : k.kind === 'delivery' ? 'Delivered at ' : 'Checked out of ') + stopLabel(k) + ' by ' + by + near(gj), actor: by });
   return out(row(load.id, k));
 }
 // Driver undoes their own last tap (e.g. checked in at the wrong stop).

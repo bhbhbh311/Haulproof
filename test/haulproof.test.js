@@ -797,6 +797,11 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   assert.equal(ci.status, 200, JSON.stringify(ci.body));
   mine = await card();
   assert.ok((mine[0].deliveryTimes || []).some(t => t.stopNumber === 2 && t.inAt && !t.outAt), 'stop 2 check-in on the paper card');
+  // each drop gets its own Delivered tap before any photo is sent (Rolling Coal 12/3); the later photo keeps that time
+  const dv = await drv('POST', `/api/drivers/my-loads/${l.id}/stop-time`, { kind: 'delivery', stopNumber: 2, action: 'out' });
+  assert.equal(dv.status, 200, JSON.stringify(dv.body));
+  const outAt2 = (await card())[0].deliveryTimes.find(t => t.stopNumber === 2).outAt;
+  assert.ok(outAt2, 'stop 2 Delivered time on the card');
   db.prepare('UPDATE orgs SET uiFlags = ? WHERE id = ?').run(orgRow.uiFlags, orgRow.id);
   const listed = () => api('GET', '/api/loads?q=PAPER-1').then(r => (r.body.results || r.body.loads || []).find(x => x.id === l.id));
   let row = await listed();
@@ -808,6 +813,8 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   // the load page shows the photo as signed on paper; the history says so
   const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(l.id).map(e => e.detail).join('\n');
   assert.match(hist, /Photo of the paper BOL signed by the receiver \(Stop 2\)/);
+  assert.match(hist, /Delivered at Stop 2 by /);
+  assert.equal(db.prepare("SELECT outAt FROM stop_times WHERE loadId = ? AND kind = 'delivery' AND stopNumber = 2").get(l.id).outAt, outAt2, "the photo didn't overwrite the driver's Delivered time");
   // a blurry photo: dispatch asks for a new one → the stop is back on the driver's phone; the new photo files as signed
   const s2 = db.prepare('SELECT id FROM pods WHERE loadId = ? AND stopNumber = 2').get(l.id).id;
   assert.equal((await api('POST', `/api/pods/${s2}/retake-photo`, { reason: 'blurry' })).status, 200);

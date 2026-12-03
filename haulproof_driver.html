@@ -967,7 +967,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-03b";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-03c";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1942,7 +1942,12 @@ window.__startApp=function(){
           // Check in on arrival at the receiver (Rolling Coal 12/3: the arrival time shows when a receiver turns a
           // truck away), same as at the pickup. Sending the POD photo checks the driver out.
           var ndT = paperTimes(g, nextStop);
-          if(timesOn && (puAt || drvFieldOn("requireStopTimes"))) renderStopTimes(slot("2px 0 4px"), loadId, "delivery", nextStop, many?("Stop "+nextStop):"delivery", ndT);
+          // Two or more drops (Lowe's / Home Depot runs): Arrived and Delivered for each drop as it happens, so every
+          // stop has its own times; the BOL photos can still all go at the end (Rolling Coal / Donald 12/3).
+          if(timesOn && (puAt || drvFieldOn("requireStopTimes"))){
+            if(many) renderDrops(slot("2px 0 4px"), loadId, g, paperStops);
+            else renderStopTimes(slot("2px 0 4px"), loadId, "delivery", nextStop, "delivery", ndT);
+          }
           var pc=slot("2px 0 8px");
           if(timesOn && drvFieldOn("requireStopTimes") && !(ndT && ndT.inAt)){ blockedNote(pc, "Check in at "+(many?("Stop "+nextStop):"delivery")+" first — then you can send the POD"); }
           else {
@@ -2289,6 +2294,36 @@ window.__startApp=function(){
     if(bi) bi.addEventListener("click", function(){ markStopTime(loadId, kind, stop, "in", false, bi); });
     if(un) un.addEventListener("click", function(e){ e.preventDefault(); markStopTime(loadId, kind, stop, "in", true, un); });
   }
+  // Paper load with 2+ drops: one row per drop. The drop in progress gets "Arrived at Stop N", then "Delivered at
+  // Stop N"; finished drops show their times; later drops wait. Sending a stop's BOL photo also stamps Delivered if
+  // the driver didn't tap it (server autoOut keeps a time the driver already set).
+  function renderDrops(container, loadId, g, n){
+    var ts=[], cur=0, i;
+    for(i=1;i<=n;i++){ ts[i]=paperTimes(g, i)||{}; if(!cur && !ts[i].outAt) cur=i; }
+    var lastDone = cur ? cur-1 : n;
+    var h='';
+    for(i=1;i<=n;i++){
+      var t=ts[i];
+      if(i<cur || !cur){
+        h+='<div style="color:var(--ok);font-size:12px;font-weight:700;margin:2px 0;">✓ Stop '+i+': '+(t.inAt?('Arrived '+timeStr(new Date(t.inAt))+' · '):'')+'Delivered '+timeStr(new Date(t.outAt))+
+          (t.inAt?' ('+durStr(t.outAt-t.inAt)+')':'')+
+          ((i===lastDone && t.outSource==='driver' && !(cur && ts[cur].inAt))?' <a href="#" class="drUndoOut" data-s="'+i+'" style="color:var(--bad);margin-left:6px;text-decoration:underline;">Undo</a>':'')+'</div>';
+      } else if(i===cur){
+        if(!t.inAt) h+='<div style="margin:4px 0;"><button class="btn sm drIn" data-s="'+i+'" type="button" style="background:#1f3b63;color:#fff;border-color:var(--primary);">🕘 Arrived at Stop '+i+' of '+n+'</button></div>';
+        else h+='<div style="color:var(--primary);font-size:12px;font-weight:700;margin:2px 0;">🕘 Stop '+i+': Arrived '+timeStr(new Date(t.inAt))+
+          ' <a href="#" class="drUndoIn" data-s="'+i+'" style="color:var(--bad);margin-left:6px;text-decoration:underline;">Undo</a></div>'+
+          '<div style="margin:4px 0;"><button class="btn sm drOut" data-s="'+i+'" type="button" style="background:#1e6b3a;color:#fff;border-color:#2e8b57;">✅ Delivered at Stop '+i+' of '+n+'</button></div>';
+      } else {
+        h+='<div style="color:var(--muted);font-size:12px;margin:2px 0;">Stop '+i+': after Stop '+cur+'</div>';
+      }
+    }
+    if(cur) h+='<div style="color:var(--muted);font-size:12px;margin-top:2px;">Tap Delivered when you leave each drop. The BOL photos can go stop by stop or all at the end.</div>';
+    container.innerHTML=h;
+    Array.prototype.forEach.call(container.querySelectorAll(".drIn"),function(b){ b.addEventListener("click",function(){ markStopTime(loadId,"delivery",+b.dataset.s,"in",false,b); }); });
+    Array.prototype.forEach.call(container.querySelectorAll(".drOut"),function(b){ b.addEventListener("click",function(){ markStopTime(loadId,"delivery",+b.dataset.s,"out",false,b); }); });
+    Array.prototype.forEach.call(container.querySelectorAll(".drUndoIn"),function(a){ a.addEventListener("click",function(e){ e.preventDefault(); markStopTime(loadId,"delivery",+a.dataset.s,"in",true,a); }); });
+    Array.prototype.forEach.call(container.querySelectorAll(".drUndoOut"),function(a){ a.addEventListener("click",function(e){ e.preventDefault(); markStopTime(loadId,"delivery",+a.dataset.s,"out",true,a); }); });
+  }
   async function markStopTime(loadId, kind, stop, action, undo, el){
     var key=currentKey(); if(!key||!online()){ toast("You're offline — try again with a connection"); return; }
     var _t=el.textContent; if(el.tagName==="BUTTON") el.disabled=true; el.textContent=undo?"Undoing…":"📍 Getting location…";
@@ -2298,7 +2333,8 @@ window.__startApp=function(){
       var r=await fetch(driverApi("/my-loads/"+encodeURIComponent(loadId)+"/stop-time"),{method:"POST",headers:hdr,body:JSON.stringify({kind:kind, stopNumber:stop, action:action, gps:gps, undo:!!undo})});
       var j=await r.json().catch(function(){return {};});
       if(!r.ok||j.error){ el.disabled=false; el.textContent=_t; toast(j.error||"Couldn't save the time"); return; }
-      toast(undo?"Check-in undone":(action==="in"?"Checked in "+timeStr():"Checked out "+timeStr()));
+      var dl=(kind==="delivery");
+      toast(undo?(action==="in"?"Check-in undone":(dl?"Delivered undone":"Check-out undone")):(action==="in"?(dl?"Arrived ":"Checked in ")+timeStr():(dl?"Delivered ":"Checked out ")+timeStr()));
       loadMyLoads();
     }catch(e){ el.disabled=false; el.textContent=_t; toast("Couldn't save the time — try again"); }
   }
