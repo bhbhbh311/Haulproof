@@ -377,10 +377,11 @@ router.get('/my-loads', (req, res) => {
   // awaiting_build docs are ones the driver handed to dispatch — shown as "waiting", not yet signable.
   const instr = {}, mode = {};
   const lane = {};   // pickup and delivery city/state, shown next to the load # so drivers can tell loads apart
-  if (loadIds.length) db.prepare(`SELECT id, instructions, podMode, paperStops, origin, destination FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
-    .forEach(l => { instr[l.id] = l.instructions || null; mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
+  const info = {};   // Load info from the rate con (stops, phones, hours) — no money, see loadinfo.js
+  if (loadIds.length) db.prepare(`SELECT id, instructions, podMode, paperStops, origin, destination, stopInfo FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
+    .forEach(l => { instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
   const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
-    origin: (lane[p.loadId] || {}).origin || null, destination: (lane[p.loadId] || {}).destination || null,
+    loadInfo: info[p.loadId] ? { stops: info[p.loadId].stops, equipment: info[p.loadId].equipment, commodity: info[p.loadId].commodity, weight: info[p.loadId].weight, miles: info[p.loadId].miles, notes: info[p.loadId].notes } : null,    origin: (lane[p.loadId] || {}).origin || null, destination: (lane[p.loadId] || {}).destination || null,
     // 'paper' = send a photo of the signed paper BOL; 'epod' = sign on the phone; null = not set
     podMode: (mode[p.loadId] || {}).podMode || null, paperStops: (mode[p.loadId] || {}).paperStops || null,
     pickedUpAt: (pickup[p.loadId] || {}).at || null, pickedUpGps: (pickup[p.loadId] || {}).gps || null, enRouteAt: (pickup[p.loadId] || {}).enRouteAt || null,

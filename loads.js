@@ -12,6 +12,7 @@ const { customerIdsForRep } = require('./customers');
 const { stashDoc, stashLoad } = require('./trash');
 const notify = require('./notify');
 const notes = require('./notes');
+const loadinfo = require('./loadinfo');
 
 const router = express.Router();
 function myOrg(req) { return req.user.role === 'superadmin' ? ((req.query.orgId || (req.body && req.body.orgId) || '').trim() || null) : (req.user.orgId || null); }
@@ -76,7 +77,7 @@ function loadOut(l, req) {
   const asCust = carrierSeesAsCustomer(req, l);
   if (asCust) o = Object.assign(o === l ? { ...l } : o, { customer: asCust, customerName: asCust, customerId: null });
   const nv = l.lastNote ? notes.visibleNote(l, notes.viewerOrg(req)) : { lastNote: null, lastNoteAt: null, lastNoteBy: null, noteCount: 0 };
-  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined });
+  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined, stopInfo: undefined, loadInfo: loadinfo.parse(l.stopInfo) });
 }
 
 // How the driver delivers a load: 'paper' = status taps + a photo of the signed paper BOL (the customer hasn't approved
@@ -163,6 +164,7 @@ router.post('/', requireAuth, (req, res) => {
     if (existing) {
       if (chosen && chosen !== existing.podMode) db.prepare(`UPDATE loads SET podMode = ?, paperStops = ?, podModeAuto = 0 WHERE id = ?`).run(chosen, paperStops, existing.id);
       try { require('./checkon').applyPickup(existing, req.body || {}, actorOf(req)); } catch (e) {}   // a resend can fill in the pickup time
+      if (req.body.loadInfo && !existing.stopInfo) loadinfo.save(existing.id, { ...req.body.loadInfo, source: req.body.loadInfo.source || 'booking', by: actorOf(req) });
       return res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(existing.id), req), existed: true });
     }
   }
@@ -175,7 +177,8 @@ router.post('/', requireAuth, (req, res) => {
     .run(id, orgId, loadNumber || null, poNumber || null, customer || null, consignee || null, origin || null, destination || null, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, req.user.email, Date.now());
   { const b = req.body || {}, cut = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
     if (b.pickupPo || b.deliveryPo) db.prepare(`UPDATE loads SET pickupPo = ?, deliveryPo = ? WHERE id = ?`).run(cut(b.pickupPo), cut(b.deliveryPo), id);
-    const dd = dateIn(b.deliveryDate); if (dd) db.prepare(`UPDATE loads SET deliveryDate = ? WHERE id = ?`).run(dd, id); }
+    const dd = dateIn(b.deliveryDate); if (dd) db.prepare(`UPDATE loads SET deliveryDate = ? WHERE id = ?`).run(dd, id);
+    if (b.loadInfo) loadinfo.save(id, { ...b.loadInfo, source: b.loadInfo.source || 'booking', by: actorOf(req) }); }
   let load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(id);
   logEvent({ orgId, loadId: id, poNumber: poNumber || null, type: 'created', detail: 'Load created' + (poNumber ? ' for PO ' + poNumber : '') + (podMode ? ' · ' + POD_MODES[podMode] : ''), actor: actorOf(req) });
   // Pickup appointment: never blocks creating the load. A time it can't read falls back to just the date.
@@ -488,6 +491,38 @@ router.put('/:id/stop-times', requireAuth, (req, res) => {
     stoptimes.dispatchSet({ load, kind: b.kind, stopNumber: b.stopNumber, inAt: b.inAt, outAt: b.outAt, actor: actorOf(req) });
     res.json({ ok: true, stopTimes: stoptimes.listFor(load.id) });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Load info for the driver (stops with address / phone / hours / PU #s, equipment, instructions): set or replace it
+// ({ loadInfo }, or { loadInfo: null } to clear), or have Claude read it from the rate con (raw PDF or photo body).
+router.put('/:id/load-info', requireAuth, (req, res) => {
+  const load = accessibleLoad(req, req.params.id);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  const b = req.body || {};
+  const info = b.loadInfo ? loadinfo.save(load.id, { ...b.loadInfo, source: b.loadInfo.source || 'typed', by: actorOf(req) }) : loadinfo.save(load.id, null);
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'updated', detail: info ? 'Load info for the driver updated' : 'Load info for the driver removed', actor: actorOf(req) });
+  res.json({ ok: true, loadInfo: info });
+});
+router.post('/:id/read-ratecon', requireAuth, express.raw({ type: ['application/pdf', 'image/*'], limit: '20mb' }), async (req, res) => {
+  const load = accessibleLoad(req, req.params.id);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Send the rate con as a PDF or a photo' });
+  const AI = require('./aiplace');
+  const acc = AI.aiAccess(load.orgId || req.user.orgId);
+  if (!acc.ok) return res.status(acc.reason === 'not_configured' ? 503 : 402).json({ error: acc.message });
+  try {
+    const mime = String(req.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    const { info, resp } = await loadinfo.readRatecon(req.body, mime);
+    AI.logUsage(req, null, 'ratecon', resp);
+    const saved = loadinfo.save(load.id, { ...info, source: 'rate con', by: actorOf(req) });
+    if (!saved) return res.status(422).json({ error: 'No stops found on that document. Is it the rate con?' });
+    const n = saved.stops.length;
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'updated', detail: `Load info read from the rate con (${n} stop${n === 1 ? '' : 's'}) for the driver`, actor: actorOf(req) });
+    res.json({ ok: true, loadInfo: saved });
+  } catch (e) {
+    console.error('read-ratecon', e.message);
+    res.status(e.status || (e.notConfigured ? 503 : 502)).json({ error: e.status ? e.message : 'Couldn’t read the rate con right now. Try again.' });
+  }
 });
 
 // Archive / un-archive a load for the CURRENT user only (a personal view filter — never a delete).

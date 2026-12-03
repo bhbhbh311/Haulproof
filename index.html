@@ -1464,6 +1464,17 @@
         <textarea id="ldIns" rows="3" maxlength="4000" placeholder="e.g. NO UNLOAD APPT NEEDED · Receiving M-F 8A-3P · Forklift side unload · Max lift 6000#" style="width:100%;box-sizing:border-box;"></textarea>
         <div style="display:flex;gap:10px;align-items:center;margin-top:6px;"><button type="button" id="ldInsSave">Save instructions</button><span id="ldInsMsg" style="font-size:13px;font-weight:600;"></span></div>
       </div>
+      <div style="margin-top:18px;" id="ldInfoSection">
+        <h1 style="font-size:16px;margin:0 0 6px;">Load info for the driver</h1>
+        <p class="sub" style="margin:0 0 8px;">Drop in the rate con and HaulProof reads the stops (address, phone, hours, PU #s, appointment) and the special instructions onto the driver's phone, with Directions and tap-to-call. Rates and pay are never read.</p>
+        <div id="ldInfoBody" style="font-size:13.5px;"></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+          <button type="button" id="ldInfoRc">📄 Add rate con</button>
+          <button type="button" id="ldInfoClear" class="ghost hide">Remove</button>
+          <input type="file" id="ldInfoFile" accept="application/pdf,image/*" class="hide">
+          <span id="ldInfoMsg" style="font-size:13px;font-weight:600;"></span>
+        </div>
+      </div>
       <div style="margin-top:18px;" id="ldTrackSection">
         <h1 style="font-size:16px;margin:0 0 6px;">Truck tracking link</h1>
         <p class="sub" style="margin:0 0 8px;" id="ldTrackHelp">Paste the truck's live tracking link (for example a Samsara Live Share link). Everyone on the load can open it, and it goes in the signed-POD email.</p>
@@ -3345,6 +3356,41 @@
     $('ldInsSection').classList.toggle('hide', !mine && !curLoad.instructions);
     $('ldInsMsg').textContent = '';
   }
+  // Load info for the driver: read from the rate con (or sent by FMS at booking). Anyone who can manage the load can add it.
+  function renderLdInfo(){
+    const box = $('ldInfoBody'); if (!box || !curLoad) return;
+    const my = user && (user.orgId || null);
+    const canEdit = user && (user.role === 'superadmin' || [curLoad.orgId, curLoad.carrierId, curLoad.brokerId].some(x => x && x === my));
+    const li = curLoad.loadInfo;
+    $('ldInfoSection').classList.toggle('hide', !canEdit && !li);
+    $('ldInfoRc').classList.toggle('hide', !canEdit); $('ldInfoClear').classList.toggle('hide', !canEdit || !li);
+    $('ldInfoRc').textContent = li ? '📄 Read a new rate con' : '📄 Add rate con';
+    if (!li) { box.innerHTML = '<span class="sub">Nothing yet — the driver sees only the cities and dates.</span>'; return; }
+    const line = (a) => a.filter(Boolean).map(esc).join(' · ');
+    box.innerHTML = (li.stops || []).map(s => '<div style="padding:6px 0;border-bottom:1px solid var(--line);">' +
+      '<b>' + (s.type === 'pickup' ? 'Pickup' : 'Delivery') + ':</b> ' + esc(s.name || '') + ' <span class="sub">' + line([s.date, s.time]) + '</span><br>' +
+      '<span class="sub">' + line([s.addr, [s.city, s.state].filter(Boolean).join(', '), s.zip, s.phone]) + '</span>' +
+      (s.hours || s.apptNeeded || s.refs ? '<br><span class="sub">' + line([s.hours && ('Hours ' + s.hours), s.apptNeeded && (s.appt ? 'Appt ' + s.appt : 'Appointment required'), s.refs]) + '</span>' : '') + '</div>').join('') +
+      (li.equipment || li.commodity || li.weight ? '<div style="padding-top:6px;">' + line([li.equipment, li.commodity, li.weight, li.miles && (li.miles + ' mi')]) + '</div>' : '') +
+      (li.notes ? '<div style="padding-top:4px;">' + esc(li.notes) + '</div>' : '') +
+      '<div class="sub" style="padding-top:4px;font-size:12px;">From the ' + esc(li.source || 'booking') + (li.by ? ' · ' + esc(li.by) : '') + (li.at ? ' · ' + new Date(li.at).toLocaleString() : '') + '</div>';
+  }
+  if ($('ldInfoRc')) $('ldInfoRc').onclick = () => $('ldInfoFile').click();
+  if ($('ldInfoFile')) $('ldInfoFile').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!f || !curLoad) return;
+    const msg = $('ldInfoMsg'); msg.style.color = ''; msg.textContent = 'Reading the rate con…'; window._rcReading = true; $('ldInfoRc').disabled = true;
+    try {
+      const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/read-ratecon', { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/pdf' } });
+      curLoad.loadInfo = r.loadInfo; renderLdInfo(); msg.style.color = 'var(--ok)'; msg.textContent = '✓ Read ' + ((r.loadInfo && r.loadInfo.stops || []).length) + ' stops — the driver sees it under Load info';
+    } catch (err) { msg.style.color = 'var(--bad)'; msg.textContent = err.message || 'Couldn’t read it'; }
+    finally { window._rcReading = false; $('ldInfoRc').disabled = false; }
+  };
+  if ($('ldInfoClear')) $('ldInfoClear').onclick = async () => {
+    if (!curLoad || !confirm('Remove the load info from this load? The driver will only see the cities and dates.')) return;
+    try { await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/load-info', { method: 'PUT', body: JSON.stringify({ loadInfo: null }) }); curLoad.loadInfo = null; renderLdInfo(); $('ldInfoMsg').textContent = ''; }
+    catch (err) { $('ldInfoMsg').style.color = 'var(--bad)'; $('ldInfoMsg').textContent = err.message || 'Couldn’t remove it'; }
+  };
   // Truck tracking link (Samsara Live Share etc.): the load's company, its broker or its carrier can set it; everyone on the load can open it
   function renderLdTracking(){
     const inp = $('ldTrack'); if (!inp || !curLoad) return;
@@ -7681,6 +7727,7 @@
     if (curLoad.brokerName) parts.push('Broker: <b>' + esc(curLoad.brokerName) + '</b>' + warn(curLoad.brokerAuthWarning, curLoad.brokerId) + (canUnassign ? unassignBtn('broker') : ''));
     if (curLoad.carrierName) parts.push('Carrier: <b>' + esc(curLoad.carrierName) + '</b>' + warn(curLoad.carrierAuthWarning, curLoad.carrierId) + (canUnassign ? unassignBtn('carrier') : ''));
     renderLdInstructions();
+    renderLdInfo();
     renderLdTracking();
     renderLdPickup();
     if (!parts.length && ownTruck(curLoad)) parts.push(ownTruckTag(curLoad) + ' ' + esc(curLoad.driverName) + ' <span style="color:var(--muted);font-size:12.5px;">· their own driver, no carrier needed</span>');
@@ -8675,6 +8722,7 @@
     const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
     if (document.querySelector('.histOverlay:not(.hide)')) return false;
     const sw = $('setupWizard'); if (sw && !sw.classList.contains('hide')) return false;
+    if (window._rcReading) return false;   // a rate con is being read into Load info
     // A document being read, split or cropped — a reload would close it (someone can read a BOL for 2+ minutes).
     for (const id of ['docViewer', 'splitModal', 'cropModal', 'noteModal', 'shFindRes']) { const m = $(id); if (m && !m.classList.contains('hide')) return false; }
     if (typeof ldPicked !== 'undefined' && ldPicked.length) return false;   // files picked for a stop, not uploaded yet

@@ -427,6 +427,8 @@ function loadDetail(d, base) {
     pickup_city: d.load.origin || null, pickup_po: d.load.pickupPo || null,
     delivery_city: d.load.destination || null, delivery_po: d.load.deliveryPo || null, delivery_date: d.load.deliveryDate || null,
     tracking_link: d.load.trackingUrl || null,
+    // the driver's Load info (stops, phones, hours, PU #s) from the rate con or the booking; null = not added yet
+    load_info: d.load.loadInfo || null,
     last_note: d.load.lastNote ? d.load.lastNote + ' (' + (d.load.lastNoteBy || '') + ', ' + require('./checkon').fmtCT(d.load.lastNoteAt) + ')' : null,
     driver_status: d.load.pickedUpAt ? 'picked up ' + require('./checkon').fmtCT(d.load.pickedUpAt) : d.load.enRouteAt ? 'on the way since ' + require('./checkon').fmtCT(d.load.enRouteAt) : 'not on the way yet',
     // the company's own load fields (Release #, Trailer #…) with this load's values

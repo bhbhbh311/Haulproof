@@ -967,7 +967,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-03a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-03b";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1869,6 +1869,8 @@ window.__startApp=function(){
         var lf=(g.docs.find(function(d){ return d.loadFields && d.loadFields.length; })||{}).loadFields||[];
         if(lf.length){ var lfb=document.createElement("div"); lfb.style.cssText="display:flex;flex-wrap:wrap;gap:6px 14px;padding:4px 0 8px;font-size:13px;";
           lfb.innerHTML=lf.map(function(f){ return '<span><span style="color:var(--muted);">'+esc(f.name)+':</span> <b>'+esc(f.value)+'</b></span>'; }).join(""); body.appendChild(lfb); }
+        var li=(g.docs.find(function(d){ return d.loadInfo; })||{}).loadInfo||null, liIns=(g.docs.find(function(d){ return d.instructions; })||{}).instructions||"";
+        if(li || liIns){ var lib=document.createElement("div"); body.appendChild(lib); renderLoadInfo(lib, g.key, li, liIns, puAt, signed); }
         function sec(t){ var h=document.createElement("div"); h.className="ldsec"; h.textContent=t; body.appendChild(h); }
         function slot(pad){ var d=document.createElement("div"); d.style.cssText="padding:"+(pad||"2px 0 6px")+";"; body.appendChild(d); return d; }
         if(reup.length){
@@ -1960,6 +1962,56 @@ window.__startApp=function(){
     _renderReq=null;
   }
   // ---- The company's own steps ("Seal #", "Straps checked"…) and what's still required before the driver can go on ----
+  // ---- Load info (from the rate con): closed it's one line for the next stop; tapped open it lists every stop with
+  //      a Directions button (Apple Maps on iPhone, Google Maps elsewhere) and the stop's phone to tap and call. ----
+  var _infoOpen={};
+  function mapsUrl(q){ return (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? "https://maps.apple.com/?daddr=" : "https://www.google.com/maps/dir/?api=1&destination=")+encodeURIComponent(q); }
+  function telHref(p){ var d=String(p||"").replace(/[^\d]/g,""); if(d.length===11&&d[0]==="1") d=d.slice(1); return d.length>=10 ? "tel:+1"+d.slice(0,10) : ""; }
+  function renderLoadInfo(box, key, li, ins, puAt, signed){
+    var stops=(li&&li.stops)||[], dels=stops.filter(function(s){ return s.type==="delivery"; });
+    var next = !puAt ? stops.find(function(s){ return s.type==="pickup"; }) : (dels[Math.min(signed||0, Math.max(0,dels.length-1))]||null);
+    var open=!!_infoOpen[key];
+    var where=function(s){ return [s.city, s.state].filter(Boolean).join(", "); };
+    var when=function(s){ return [s.date, s.time].filter(Boolean).join(" · "); };
+    var summary = next ? ((next.type==="pickup"?"Pickup: ":"Deliver: ")+[next.name, where(next), when(next)].filter(Boolean).join(" · ")) : "Stops, phone numbers and instructions";
+    var h='<div class="liHead" role="button" tabindex="0" aria-expanded="'+open+'" style="display:flex;align-items:center;gap:8px;cursor:pointer;">'+
+      '<div style="flex:1;min-width:0;"><div style="font-weight:800;font-size:14px;">📋 Load info</div>'+
+      (open?'':'<div style="font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(summary)+'</div>')+'</div>'+
+      '<span style="font-size:18px;color:var(--muted);">'+(open?"▴":"▾")+'</span></div>';
+    if(open){
+      var n=0;
+      stops.forEach(function(s){
+        var isPu=s.type==="pickup", lbl=isPu?"PICKUP":("DELIVERY"+(dels.length>1?(" "+(++n)):""));
+        var addr=[s.addr, where(s), s.zip].filter(Boolean).join(", "), q=[s.name, s.addr, where(s), s.zip].filter(Boolean).join(", ");
+        var tel=telHref(s.phone);
+        h+='<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px;">'+
+          '<div style="font-size:11.5px;font-weight:800;letter-spacing:.03em;color:'+(isPu?"var(--ok)":"var(--primary)")+';">'+lbl+(when(s)?(" · "+esc(when(s))):"")+'</div>'+
+          (s.name?'<div style="font-weight:800;font-size:15px;margin-top:2px;">'+esc(s.name)+'</div>':'')+
+          (addr?'<div style="font-size:13.5px;color:var(--muted);">'+esc(addr)+'</div>':'')+
+          ((s.apptNeeded||s.hours)?'<div style="font-size:12.5px;color:var(--warn);font-weight:700;margin-top:3px;">'+esc([s.apptNeeded?(s.appt?("Appointment "+s.appt):"Appointment required"):"", s.hours?("Hours "+s.hours):""].filter(Boolean).join(" · "))+'</div>':'')+
+          (s.refs?'<div style="font-size:12.5px;margin-top:2px;">'+esc(s.refs)+'</div>':'')+
+          (s.contact?'<div style="font-size:12.5px;color:var(--muted);">Contact: '+esc(s.contact)+'</div>':'')+
+          (s.notes?'<div style="font-size:12.5px;margin-top:2px;">'+esc(s.notes)+'</div>':'')+
+          '<div style="display:flex;gap:8px;margin-top:8px;">'+
+            (q?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="'+esc(mapsUrl(q))+'">🧭 Directions</a>':'')+
+            (tel?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" href="'+tel+'">📞 '+esc(s.phone)+'</a>':'')+
+          '</div></div>';
+      });
+      var det=[li&&li.equipment, li&&li.commodity, li&&li.weight, li&&li.miles&&(li.miles+" miles")].filter(Boolean).join(" · ");
+      var notes=[li&&li.notes, ins].filter(function(t,i,a){ return t && a.indexOf(t)===i; });
+      if(det||notes.length){
+        h+='<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13.5px;">'+
+          '<div style="font-size:11.5px;font-weight:800;letter-spacing:.03em;color:var(--muted);">LOAD DETAILS</div>'+
+          (det?'<div style="margin-top:2px;">'+esc(det)+'</div>':'')+
+          notes.map(function(t){ return '<div style="margin-top:4px;white-space:pre-wrap;">'+esc(t)+'</div>'; }).join("")+'</div>';
+      }
+    }
+    box.innerHTML='<div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:2px 0 10px;background:var(--surface,#fff);">'+h+'</div>';
+    var hd=box.querySelector(".liHead");
+    function tg(){ _infoOpen[key]=!_infoOpen[key]; renderLoadInfo(box, key, li, ins, puAt, signed); }
+    hd.addEventListener("click", tg);
+    hd.addEventListener("keydown", function(e){ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); tg(); } });
+  }
   // A paper-BOL load's in/out times at one delivery stop (the server sends them all on the load's row).
   function paperTimes(g, stop){ var f=null; g.docs.forEach(function(d){ (d.deliveryTimes||[]).forEach(function(t){ if(!f && (t.stopNumber||1)===stop) f=t; }); }); return f; }
   function stepsFor(req, when){ return ((req&&req.customSteps)||[]).filter(function(s){ return s.when===when && s.level!=="off"; }); }

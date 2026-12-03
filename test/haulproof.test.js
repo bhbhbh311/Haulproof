@@ -743,6 +743,29 @@ test('Text link: with Twilio set up, the server texts the driver their link from
   assert.equal(smsSent.length, before + 1, 'nothing else was sent');
 });
 
+test('Load info (from the booking or the rate con) reaches the driver, never any money', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Info Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const info = { stops: [
+      { type: 'pickup', name: 'Glen-Gery Adel Plant', addr: '204 Brickyard Dr', city: 'Adel', state: 'ia', zip: '50003', phone: '515-993-4549', date: '12/03/2026', time: '1:00 PM', apptNeeded: true, refs: 'PU # 4438569' },
+      { type: 'delivery', name: 'Midwest Block', addr: '3115 Paris Road', city: 'Columbia', state: 'MO', phone: '573-445-9484', time: '8:00 AM - 3:30 PM', notes: 'Carrier pay $800' },
+      { type: 'delivery' } ],
+    equipment: 'Flat / SD tarp', weight: '48,000 lbs', notes: 'Tarps required', rate: 1020 };
+  const l = (await api('POST', '/api/loads', { poNumber: 'INFO-1', loadInfo: info })).body.load;
+  assert.equal(l.loadInfo.stops.length, 2, 'the empty stop is dropped');
+  assert.equal(l.loadInfo.stops[0].state, 'IA'); assert.equal(l.loadInfo.stops[1].notes, null, 'a money note is never kept');
+  assert.equal(l.loadInfo.rate, undefined); assert.ok(!/1020|800/.test(JSON.stringify(l.loadInfo)), 'no money anywhere');
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const mine = (await asDriver(tok)('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === l.id);
+  assert.equal(mine.loadInfo.stops[0].phone, '515-993-4549'); assert.equal(mine.loadInfo.notes, 'Tarps required');
+  // dispatch clears it; the rate con reader needs the AI key (none in tests) and a PDF or photo
+  assert.equal((await api('PUT', `/api/loads/${l.id}/load-info`, { loadInfo: null })).body.loadInfo, null);
+  const rc = await fetch(B + `/api/loads/${l.id}/read-ratecon`, { method: 'POST', body: Buffer.from('%PDF-1.4'), headers: { ...api.headers, 'Content-Type': 'application/pdf' } }).catch(() => null);
+  if (rc) assert.ok([401, 402, 503].includes(rc.status), 'no AI key: refused, nothing saved (' + rc.status + ')');
+  assert.equal(db.prepare('SELECT stopInfo FROM loads WHERE id = ?').get(l.id).stopInfo, null);
+});
+
 // ---- Paper BOL (tracking) loads: status taps + a photo of the BOL the receiver signed on paper ----
 test('paper BOL load: the driver sees it as paper; each stop\'s photo is its signed POD; the load stays until every stop has one', async () => {
   const { PDFDocument } = require('pdf-lib');
