@@ -1281,7 +1281,7 @@
     <!-- LOAD DETAIL (customer roles) -->
     <div class="card hide" id="loadDetailCard" style="border:2px solid var(--primary);box-shadow:0 6px 22px rgba(22,85,209,.13);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <div><h1 style="margin-bottom:0;" id="ldTitle">Load</h1><p class="sub" id="ldSummary" style="margin-bottom:0;"></p><div id="ldNoteLine" class="hide" style="margin-top:6px;font-size:13.5px;"></div></div>
+        <div><h1 style="margin-bottom:0;" id="ldTitle">Load</h1><p class="sub" id="ldSummary" style="margin-bottom:0;"></p><div id="ldNoteLine" class="hide" style="margin-top:6px;font-size:13.5px;"></div><div id="ldIssues" class="hide" style="margin-top:8px;"></div></div>
         <div style="display:flex;gap:8px;">
           <button class="ld-viewonly btn-sm" id="ldEditBtn" type="button">✎ Edit load / stops</button>
           <button class="ld-viewonly btn-sm ghost hide" id="ldCopyBtn" type="button" title="Start a new load with the same carrier, driver and customer — just give it a new PO">⧉ Copy load</button>
@@ -2380,12 +2380,14 @@
       // Nothing changed: leave the page alone. Redrawing anyway swaps out the buttons under the mouse — closing the
       // PDF viewer and clicking "Open PDF" again fires this refresh (window focus / first click), and a click whose
       // button is replaced between press and release does nothing, so it looked like the button needed a wait.
-      var sig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields]);
+      var sig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields, r.issues]);
       if (sig === _ldDetailSig && curLoad && curLoad.id === r.load.id) return;
       _ldDetailSig = sig;
       curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null;
+      _ldIssues = r.issues || [];
       var sm = $('ldSummary'); if (sm) sm.textContent = 'Status: ' + (curLoad.status || 'open');
       try { renderLdNote(); } catch (e) {}
+      try { renderLdIssues(); } catch (e) {}
       try { renderDispBar(curLoad); } catch (e) {}
       renderLdView();
       updateLdArchiveBtn();
@@ -3258,6 +3260,26 @@
     if (!curLoad || !canNote()) { box.classList.add('hide'); box.innerHTML = ''; return; }
     box.classList.remove('hide');
     box.innerHTML = (curLoad.lastNote ? noteLine(curLoad) : '<span style="color:var(--muted)">No notes yet.</span>') + ' ' + noteBtn(curLoad, 'margin-top:4px;');
+  }
+  // Driver-reported issues (breakdown, accident, delay…): open ones are a red banner with "Mark resolved".
+  let _ldIssues = [];
+  const ISSUE_LABELS = { breakdown: 'Breakdown', accident: 'Accident', delay: 'Running late / delay', load: 'Problem with the load', other: 'Issue' };
+  function renderLdIssues() {
+    const box = $('ldIssues'); if (!box) return;
+    const open = (_ldIssues || []).filter(i => !i.resolvedAt);
+    if (!curLoad || !open.length) { box.classList.add('hide'); box.innerHTML = ''; return; }
+    box.classList.remove('hide');
+    box.innerHTML = open.map(i =>
+      '<div style="background:#fdecea;border:1px solid #f3b4ae;color:#7a1a12;border-radius:10px;padding:9px 12px;margin-bottom:6px;font-size:13.5px;line-height:1.45;">' +
+        '<b style="color:#b42318;">⚠️ ' + esc(ISSUE_LABELS[i.kind] || 'Issue') + '</b> reported by <b>' + esc(i.driverName || 'driver') + '</b> · ' + esc(new Date(i.createdAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })) +
+        (i.note ? '<div style="margin-top:3px;color:#1f2733;">“' + esc(i.note) + '”</div>' : '') +
+        '<div style="margin-top:6px;">' + (i.map ? '<a href="' + esc(i.map) + '" target="_blank" rel="noopener" style="margin-right:12px;">📍 Map</a>' : '') +
+        '<button class="btn sm issResolve" type="button" data-id="' + esc(i.id) + '">✓ Mark resolved</button></div></div>').join('');
+    box.querySelectorAll('.issResolve').forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Saving…';
+      try { const r = await api('/api/loads/' + curLoad.id + '/issues/' + b.dataset.id + '/resolve', { method: 'POST', body: '{}' }); _ldIssues = r.issues || []; renderLdIssues(); try { loadHistory(curLoad.id); } catch (e) {} }
+      catch (e) { b.disabled = false; b.textContent = '✓ Mark resolved'; alert(e.message || 'Could not save'); }
+    });
   }
   // A click on a note line or a 📝 Note button anywhere on the page opens that load's notes
   document.addEventListener('click', e => {
@@ -4818,7 +4840,7 @@
             ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
             : (noDriver(l) ? `<span class="ldNoDrv" title="Nobody is on this load yet, so it isn't on a driver's phone">⚠ No driver</span>` : '')
               + (canSetDrv && !l.complete ? `<button type="button" class="${noDriver(l) ? '' : 'ghost '}ldDrvAdd" data-id="${l.id}" data-carrier="${esc(l.carrierId || '')}" style="padding:3px 9px;font-size:12px;">＋ Driver</button>` : (noDriver(l) ? '' : '—'))}</td>
-          <td>${loadStatusChip(l)}${pickupBadge(l)}${l.lastNote ? `<div class="ldNote">${noteLine(l)}</div>` : ''}</td>
+          <td>${loadStatusChip(l)}${pickupBadge(l)}${l.openIssue ? `<div style="margin-top:3px;"><span title="${esc(l.openIssue.note || '')}" style="display:inline-block;background:#fdecea;color:#b42318;border:1px solid #f3b4ae;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:700;">⚠️ ${esc((ISSUE_LABELS[l.openIssue.kind] || 'Issue'))} reported</span></div>` : ''}${l.lastNote ? `<div class="ldNote">${noteLine(l)}</div>` : ''}</td>
           <td style="text-align:right;white-space:nowrap;">
             ${noteBtn(l, 'margin-right:6px;')}
             <button class="ghost ldArch" data-id="${l.id}" data-on="${l.archived ? '0' : '1'}" title="${l.archived ? 'Bring this load back into your list' : 'Hide this load from your list (does not delete it)'}" style="padding:6px 9px;font-size:12px;margin-right:6px;">${l.archived ? '↩ Unarchive' : '🗄 Archive'}</button>
@@ -5006,12 +5028,14 @@
     try {
       const r = await api('/api/loads/' + id);
       curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null; _ldBackFn = (opts && opts.back) || null;
-      _ldDetailSig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields]);   // the next refresh only redraws if something changed
+      _ldIssues = r.issues || [];
+      _ldDetailSig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields, r.issues]);   // the next refresh only redraws if something changed
       $('loadsCard').classList.add('hide'); $('loadDetailCard').classList.remove('hide', 'tabhidden');
       setFindVisForDetail(true);   // a single load is open — hide Find a document + the recent-docs list
       $('ldTitle').textContent = 'PO ' + (curLoad.poNumber || '—');
       $('ldSummary').textContent = 'Status: ' + (curLoad.status || 'open');
       renderLdNote();
+      try { renderLdIssues(); } catch (e) {}
       renderDispBar(curLoad);
       // Carriers just view + set the driver — hide the assign section entirely.
       const carrierUser = isCarrierUser(), brokerUser = isBrokerUser();

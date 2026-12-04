@@ -479,6 +479,41 @@ test('connector: the master admin turns a company off and back on; others never 
   assert.equal((await mcpToken('ship@test.example')('rename_company', { company: ren, name: 'X' })).err, true, 'a company login can not rename');
 });
 
+// ---- driver "Report an issue / breakdown": saved on the load, flagged for the office until resolved ----
+test('driver issue report: saved, shown on the load and the driver card, resolved by the office; strangers turned away', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Issue Driver' })).body.driver;
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const l = (await api('POST', '/api/loads', { poNumber: 'ISS-1' })).body.load;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  // "Other" needs a description
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'other' })).status, 400);
+  const r = await drv('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'breakdown', note: 'Blown tire on I-44 mile 80', gps: { lat: 37.2, lng: -93.3 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.id);
+  // a double tap doesn't make a second one
+  const again = await drv('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'breakdown', note: 'Blown tire on I-44 mile 80' });
+  assert.equal(again.body.duplicate, true);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM load_issues WHERE loadId = ?').get(l.id).n, 1);
+  // the office sees it on the load (with a map link) and in the list
+  const one = (await api('GET', `/api/loads/${l.id}`)).body;
+  assert.equal(one.issues.length, 1); assert.equal(one.issues[0].kind, 'breakdown'); assert.ok(/maps\.google/.test(one.issues[0].map));
+  assert.equal(one.load.openIssue.kind, 'breakdown');
+  assert.ok(db.prepare(`SELECT 1 FROM load_events WHERE loadId = ? AND type = 'driver_issue'`).get(l.id), 'in the history');
+  // the driver's card shows it was sent
+  const mine = (await drv('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === l.id);
+  assert.equal(mine.openIssue.kind, 'breakdown');
+  // another company's driver can't report on it; a bad link gets nothing
+  const other = await login('brk@test.example');
+  const od = (await other('POST', '/api/drivers', { name: 'Stranger Issue Driver' })).body.driver;
+  const stranger = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token);
+  assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 403);
+  assert.equal((await asDriver('nope')('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 401);
+  // resolved: the flag goes away
+  const res = await api('POST', `/api/loads/${l.id}/issues/${r.body.id}/resolve`, {});
+  assert.equal(res.status, 200); assert.ok(res.body.issues[0].resolvedAt);
+  assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.openIssue, null);
+});
+
 // ---- driver buttons: the path a driver takes on a load, and what they can't touch ----
 test('driver buttons: on my way, pickup with a photo, delivery photos, undo; another company\'s driver is turned away', async () => {
   const api = await login('ship@test.example');

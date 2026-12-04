@@ -362,6 +362,23 @@ CREATE TABLE IF NOT EXISTS org_notify (
   PRIMARY KEY (orgId, userId)
 );
 CREATE INDEX IF NOT EXISTS idx_orgnotify_org ON org_notify(orgId);
+-- A driver's "Report an issue / breakdown" from the driver app (breakdown, accident, delay, load problem, other).
+-- Open until someone in the office marks it resolved; shown as a red banner on the load.
+CREATE TABLE IF NOT EXISTS load_issues (
+  id          TEXT PRIMARY KEY,
+  loadId      TEXT NOT NULL,
+  orgId       TEXT,
+  driverId    TEXT,
+  driverName  TEXT,
+  kind        TEXT NOT NULL,
+  note        TEXT,
+  gpsLat      REAL,
+  gpsLng      REAL,
+  createdAt   INTEGER NOT NULL,
+  resolvedAt  INTEGER,
+  resolvedBy  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_loadissues_load ON load_issues(loadId);
 -- A shareable "here's your login" link for a portal user: the page it points to shows their email plus a
 -- one-time temporary password (which we also set as their real password). Single active link per user.
 CREATE TABLE IF NOT EXISTS login_links (

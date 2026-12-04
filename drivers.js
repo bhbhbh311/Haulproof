@@ -371,6 +371,14 @@ router.get('/my-loads', (req, res) => {
     db.prepare(`SELECT id, pickedUpAt, pickedUpGps, enRouteAt FROM loads WHERE id IN (${ph3})`).all(...loadIds)
       .forEach(l => { pickup[l.id] = { at: l.pickedUpAt || null, gps: l.pickedUpGps || null, enRouteAt: l.enRouteAt || null }; });
   }
+  // The driver's open "Report an issue" on each load, so the card shows "Reported … · dispatch notified".
+  const issues = {};
+  if (loadIds.length) {
+    try {
+      db.prepare(`SELECT loadId, kind, createdAt FROM load_issues WHERE resolvedAt IS NULL AND loadId IN (${loadIds.map(() => '?').join(',')}) ORDER BY createdAt ASC`).all(...loadIds)
+        .forEach(i => { issues[i.loadId] = { kind: i.kind, at: i.createdAt }; });
+    } catch (e) {}
+  }
   // In/out times per load (pickup + each stop), so each row can show its own stop's check-in state.
   const times = stoptimes.mapFor(loadIds);
   const timesFor = (loadId, kind, stop) => (times[loadId] || []).find(t => t.kind === kind && (kind === 'pickup' || t.stopNumber === (stop || 1))) || null;
@@ -385,6 +393,7 @@ router.get('/my-loads', (req, res) => {
     // 'paper' = send a photo of the signed paper BOL; 'epod' = sign on the phone; null = not set
     podMode: (mode[p.loadId] || {}).podMode || null, paperStops: (mode[p.loadId] || {}).paperStops || null,
     pickedUpAt: (pickup[p.loadId] || {}).at || null, pickedUpGps: (pickup[p.loadId] || {}).gps || null, enRouteAt: (pickup[p.loadId] || {}).enRouteAt || null,
+    openIssue: issues[p.loadId] || null,
     pickupTimes: timesFor(p.loadId, 'pickup'), stopTimes: timesFor(p.loadId, 'delivery', p.stopNumber),
     // Paper-BOL loads have no document per stop, so send every stop's times (the app shows the next stop's check-in)
     deliveryTimes: p.noDoc ? (times[p.loadId] || []).filter(t => t.kind === 'delivery') : undefined,
@@ -501,6 +510,95 @@ router.post('/my-loads/:loadId/en-route/undo', (req, res) => {
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'en_route_cleared',
     detail: '"On the way to pickup" undone by ' + (r.driver.name || 'driver'), actor: (r.driver.name || 'Driver') });
   res.json({ ok: true });
+});
+
+// Driver taps "Report an issue / breakdown": saves it on the load (red banner in the portal until someone resolves it)
+// and emails the office right away — the broker's and the owner's check-on contacts plus the load's dispatchers, and
+// the carrier's own dispatcher if one is set. Sent at any hour (a breakdown at 2 AM still needs to reach someone).
+const ISSUE_KINDS = { breakdown: 'Breakdown', accident: 'Accident', delay: 'Running late / delay', load: 'Problem with the load', other: 'Other' };
+function issueRecipients(load) {
+  const out = new Set();
+  const add = s => String(s || '').split(/[;,\s]+/).filter(e => /@/.test(e)).forEach(e => out.add(e.toLowerCase()));
+  for (const oid of [load.brokerId, load.orgId]) {
+    if (!oid) continue;
+    try { const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(oid); if (o) add(o.checkOnEmails); } catch (e) {}
+  }
+  try {
+    db.prepare(`SELECT u.email FROM load_dispatchers d JOIN users u ON u.id = d.userId WHERE d.loadId = ?`).all(load.id).forEach(u => add(u.email));
+  } catch (e) {}
+  return [...out];
+}
+function issueEmail(load, driver, kindLabel, note, gps, at) {
+  const base = (process.env.PORTAL_URL || 'https://haulproofepod.com').replace(/\/+$/, '');
+  const link = base + '/app?load=' + encodeURIComponent(load.id);
+  const ref = load.loadNumber || load.poNumber || load.id;
+  const when = new Date(at).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' CT';
+  const map = gps ? ('https://maps.google.com/?q=' + gps.lat.toFixed(5) + ',' + gps.lng.toFixed(5)) : null;
+  const carrier = load.carrierId ? ((db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(load.carrierId) || {}).name || '') : '';
+  const phone = driver.phone || '';
+  const lane = [load.origin, load.destination].filter(Boolean).join(' → ');
+  const subject = '⚠️ ' + kindLabel + ' reported — load ' + ref + ' (' + (driver.name || 'driver') + ')';
+  const lines = [
+    (driver.name || 'A driver') + ' reported: ' + kindLabel,
+    '',
+    note ? ('"' + note + '"') : '(no description)',
+    '',
+    'Load: ' + ref + (load.poNumber && load.poNumber !== ref ? (' (PO ' + load.poNumber + ')') : ''),
+    lane ? ('Lane: ' + lane) : null,
+    carrier ? ('Carrier: ' + carrier) : null,
+    'Driver: ' + (driver.name || '') + (phone ? (' · ' + phone) : ''),
+    'When: ' + when,
+    map ? ('Location: ' + map) : 'Location: not available',
+    '',
+    'Open the load: ' + link,
+  ].filter(l => l !== null);
+  const e = escapeHtml;
+  const html = `<div style="font-family:-apple-system,system-ui,'Segoe UI',Arial,sans-serif;color:#1f2733;font-size:15px;line-height:1.5;max-width:560px;">`
+    + `<div style="background:#fdecea;border:1px solid #f3b4ae;border-radius:10px;padding:12px 16px;margin:0 0 14px;"><b style="color:#b42318;">⚠️ ${e(kindLabel)}</b> reported by <b>${e(driver.name || 'driver')}</b></div>`
+    + `<p style="margin:0 0 14px;font-size:16px;">${note ? ('&ldquo;' + e(note) + '&rdquo;') : '<i>(no description)</i>'}</p>`
+    + `<table style="border-collapse:collapse;font-size:14px;">`
+    + [['Load', ref + (load.poNumber && load.poNumber !== ref ? (' (PO ' + load.poNumber + ')') : '')], ['Lane', lane], ['Carrier', carrier],
+       ['Driver', (driver.name || '') + (phone ? (' · ' + phone) : '')], ['When', when]]
+        .filter(r => r[1]).map(r => `<tr><td style="padding:3px 12px 3px 0;color:#5a6b82;">${r[0]}</td><td style="padding:3px 0;">${e(r[1])}</td></tr>`).join('')
+    + `<tr><td style="padding:3px 12px 3px 0;color:#5a6b82;">Location</td><td style="padding:3px 0;">${map ? `<a href="${map}">Open map</a>` : 'not available'}</td></tr>`
+    + `</table>`
+    + `<p style="margin:18px 0 0;"><a href="${link}" style="display:inline-block;background:#1655d1;color:#fff;font-weight:700;text-decoration:none;padding:10px 18px;border-radius:9px;">Open the load</a></p></div>`;
+  return { subject, text: lines.join('\n'), html };
+}
+router.post('/my-loads/:loadId/issue', express.json(), async (req, res) => {
+  const r = resolveKey(req);
+  if (!r || !r.driver) return res.status(401).json({ error: 'This link is not valid' });
+  const load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(req.params.loadId);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  const org = r.driver.orgId || null;
+  const engaged = (load.carrierId && load.carrierId === org) || (load.orgId && load.orgId === org) || (load.brokerId && load.brokerId === org)
+    || !!db.prepare(`SELECT 1 FROM pods WHERE loadId = ? AND (assignedDriverId = ? OR signedByDriverId = ?) LIMIT 1`).get(load.id, r.driver.id, r.driver.id);
+  if (!engaged) return res.status(403).json({ error: 'This load is not assigned to you' });
+  const b = req.body || {};
+  const kind = ISSUE_KINDS[b.kind] ? b.kind : 'other';
+  const note = String(b.note || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+  if (!note && kind === 'other') return res.status(400).json({ error: 'Say what happened in a few words' });
+  // A double tap (or a retry on a slow connection) shouldn't send two alerts.
+  const last = db.prepare(`SELECT createdAt, note FROM load_issues WHERE loadId = ? AND driverId = ? ORDER BY createdAt DESC LIMIT 1`).get(load.id, r.driver.id);
+  if (last && Date.now() - last.createdAt < 60000 && (last.note || '') === note) return res.json({ ok: true, duplicate: true, at: last.createdAt });
+  const gps = b.gps && typeof b.gps.lat === 'number' && typeof b.gps.lng === 'number' ? { lat: b.gps.lat, lng: b.gps.lng } : null;
+  const at = Date.now();
+  const id = crypto.randomUUID();
+  db.prepare(`INSERT INTO load_issues (id, loadId, orgId, driverId, driverName, kind, note, gpsLat, gpsLng, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, load.id, load.orgId || null, r.driver.id, r.driver.name || null, kind, note || null, gps ? gps.lat : null, gps ? gps.lng : null, at);
+  const label = ISSUE_KINDS[kind];
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_issue',
+    detail: '⚠️ ' + label + ' reported by ' + (r.driver.name || 'driver') + (note ? (': ' + note) : '')
+      + (gps ? (' (near ' + gps.lat.toFixed(5) + ', ' + gps.lng.toFixed(5) + ')') : ''), actor: (r.driver.name || 'Driver') });
+  let to = issueRecipients(load), fallback = false;
+  if (!to.length) { to = [helpEmail()].filter(Boolean); fallback = true; }
+  let emailed = false;
+  if (to.length) {
+    const m = issueEmail(load, r.driver, label, note, gps, at);
+    try { const sr = await sendMail({ to, subject: m.subject, text: m.text, html: m.html }); emailed = !(sr && sr.sent === false); }
+    catch (e) { console.error('[driver-issue] mail', e.message); }
+  }
+  res.json({ ok: true, id, at, notified: emailed, fallback });
 });
 
 // Driver answers one of the company's own steps ("Seal #", "Straps checked"…) for the pickup or a delivery stop

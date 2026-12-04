@@ -77,7 +77,16 @@ function loadOut(l, req) {
   const asCust = carrierSeesAsCustomer(req, l);
   if (asCust) o = Object.assign(o === l ? { ...l } : o, { customer: asCust, customerName: asCust, customerId: null });
   const nv = l.lastNote ? notes.visibleNote(l, notes.viewerOrg(req)) : { lastNote: null, lastNoteAt: null, lastNoteBy: null, noteCount: 0 };
-  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined, stopInfo: undefined, loadInfo: loadinfo.parse(l.stopInfo) });
+  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined, stopInfo: undefined, loadInfo: loadinfo.parse(l.stopInfo), openIssue: openIssueFor(l.id) });
+}
+// The newest unresolved driver "Report an issue" on a load (breakdown, accident…), for the red flag in the list.
+let _openIssueStmt = null;
+function openIssueFor(loadId) {
+  if (!loadId) return null;
+  try {
+    _openIssueStmt = _openIssueStmt || db.prepare(`SELECT id, kind, note, driverName, createdAt FROM load_issues WHERE loadId = ? AND resolvedAt IS NULL ORDER BY createdAt DESC LIMIT 1`);
+    return _openIssueStmt.get(loadId) || null;
+  } catch (e) { return null; }
 }
 
 // How the driver delivers a load: 'paper' = status taps + a photo of the signed paper BOL (the customer hasn't approved
@@ -349,7 +358,31 @@ router.get('/:id', requireAuth, (req, res) => {
     // another company's load: their names for its fields, with the standard name after ("BOL # (PO #)")
     ownerLabels: (load.orgId && load.orgId !== req.user.orgId) ? require('./loadfields').shared(load.orgId) : null,
     stepAnswers: require('./steps').answersFor(load.id).map(a => ({ name: a.name || '(removed step)', when: a.whenAt, stopNumber: a.stopNumber, value: a.value, at: a.at })),
-    driverInfo: loadDriverInfo(req, load) });
+    driverInfo: loadDriverInfo(req, load),
+    issues: issuesFor(load.id) });
+});
+
+// Driver-reported issues on a load (newest first), with a map link when the phone sent a location.
+function issuesFor(loadId) {
+  try {
+    return db.prepare(`SELECT id, kind, note, driverName, gpsLat, gpsLng, createdAt, resolvedAt, resolvedBy FROM load_issues WHERE loadId = ? ORDER BY createdAt DESC`).all(loadId)
+      .map(i => ({ id: i.id, kind: i.kind, note: i.note, driverName: i.driverName, createdAt: i.createdAt, resolvedAt: i.resolvedAt, resolvedBy: i.resolvedBy,
+        map: (typeof i.gpsLat === 'number' && typeof i.gpsLng === 'number') ? ('https://maps.google.com/?q=' + i.gpsLat.toFixed(5) + ',' + i.gpsLng.toFixed(5)) : null }));
+  } catch (e) { return []; }
+}
+// Office marks a driver's issue handled — the red banner goes away (it stays in the load's history).
+router.post('/:id/issues/:issueId/resolve', requireAuth, (req, res) => {
+  const load = accessibleLoad(req, req.params.id);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  const i = db.prepare(`SELECT * FROM load_issues WHERE id = ? AND loadId = ?`).get(req.params.issueId, load.id);
+  if (!i) return res.status(404).json({ error: 'Issue not found' });
+  if (!i.resolvedAt) {
+    const who = actorOf(req);
+    db.prepare(`UPDATE load_issues SET resolvedAt = ?, resolvedBy = ? WHERE id = ?`).run(Date.now(), who, i.id);
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_issue_resolved',
+      detail: 'Driver issue marked resolved (' + i.kind + (i.note ? ': ' + String(i.note).slice(0, 80) : '') + ')', actor: who });
+  }
+  res.json({ ok: true, issues: issuesFor(load.id) });
 });
 
 // The assigned driver, for the load screen: when they last tapped their HaulProof link, and — for someone who may

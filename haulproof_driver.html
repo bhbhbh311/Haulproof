@@ -857,6 +857,18 @@
     <input type="file" id="pickupCamInput" accept="image/*" capture="environment" hidden>
   </div>
 </div>
+<div id="issueSheet" class="hide" style="position:fixed;inset:0;background:rgba(10,16,26,.62);z-index:1300;display:flex;align-items:flex-end;justify-content:center;">
+  <div style="background:var(--surface);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -8px 40px rgba(10,20,50,.4);max-height:92vh;overflow-y:auto;">
+    <div style="font-family:'Archivo',system-ui,sans-serif;font-weight:800;font-size:19px;color:var(--bad,#b42318);margin-bottom:2px;">⚠️ Report an issue</div>
+    <div id="issLoad" style="font-size:13px;color:var(--muted);margin-bottom:10px;"></div>
+    <div style="font-size:14px;font-weight:700;margin-bottom:6px;">What happened?</div>
+    <div id="issKinds" style="margin-bottom:8px;"></div>
+    <textarea id="issNote" rows="3" maxlength="1000" placeholder="A few words: what happened, where you are, and if you need help" style="width:100%;box-sizing:border-box;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:inherit;font-family:inherit;"></textarea>
+    <div style="font-size:12px;color:var(--muted);margin:6px 0 12px;">Dispatch gets this right away with your location. If anyone is hurt, call 911 first.</div>
+    <button class="btn primary block" id="issSend" type="button" style="font-size:16px;background:#b42318;border-color:#b42318;" disabled>Send to dispatch</button>
+    <button class="btn ghost block" id="issCancel" type="button" style="font-size:14px;margin-top:8px;">Cancel</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script id="lib-data">
@@ -967,7 +979,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-03c";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-04a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1962,6 +1974,8 @@ window.__startApp=function(){
           sc.querySelector("button").addEventListener("click", function(){ scanBolFor(g); });
         }
         markNextStep(body);
+        // Report an issue / breakdown: always at the bottom of an opened load, whatever stage it's at.
+        if(loadId){ var oIss=null; g.docs.forEach(function(d){ if(!oIss && d.openIssue) oIss=d.openIssue; }); renderIssueSlot(slot("12px 0 2px"), g, loadId, oIss); }
       });
     }catch(e){ card.classList.add("hide"); }
     _renderReq=null;
@@ -2242,6 +2256,50 @@ window.__startApp=function(){
       showEnRouteButton(container, loadId); toast("Undone"); loadMyLoads();
     }catch(e){ toast("Couldn't undo — try again"); if(link){link.textContent='Undo';link.style.pointerEvents='';} }
   }
+  // ---- Report an issue / breakdown: a pop-up with what kind + a short description; dispatch is emailed right away ----
+  var ISSUE_KINDS=[["breakdown","🔧 Breakdown"],["accident","💥 Accident"],["delay","⏰ Running late"],["load","📦 Problem with the load"],["other","❓ Other"]];
+  var _issCtx=null;
+  function issueKindLabel(k){ var f=ISSUE_KINDS.find(function(x){ return x[0]===k; }); return f?f[1]:"Issue"; }
+  function renderIssueSlot(container, g, loadId, open){
+    var h='';
+    if(open) h+='<div style="background:var(--bad-soft,#fdecea);border:1px solid #f3b4ae;color:var(--bad,#b42318);border-radius:10px;padding:8px 10px;font-size:12.5px;font-weight:700;margin-bottom:6px;">⚠️ '+esc(issueKindLabel(open.kind))+' reported '+timeStr(new Date(open.at))+' · dispatch was notified</div>';
+    h+='<button class="btn sm issueBtn" type="button" style="background:transparent;color:var(--bad,#b42318);border-color:var(--bad,#b42318);">⚠️ Report an issue / breakdown</button>';
+    container.innerHTML=h;
+    container.querySelector(".issueBtn").addEventListener("click", function(){ openIssueSheet(g, loadId); });
+  }
+  function openIssueSheet(g, loadId){
+    _issCtx={loadId:loadId, kind:null}; window.__hpBusy=true;
+    var lbl=$("issLoad"); if(lbl) lbl.textContent="Load "+(g.poNumber||g.loadNumber||"");
+    var chips=$("issKinds"); chips.innerHTML=ISSUE_KINDS.map(function(k){ return '<button type="button" class="btn sm issKind" data-k="'+k[0]+'" style="margin:0 6px 6px 0;">'+k[1]+'</button>'; }).join("");
+    Array.prototype.forEach.call(chips.querySelectorAll(".issKind"), function(b){ b.addEventListener("click", function(){
+      _issCtx.kind=b.getAttribute("data-k");
+      Array.prototype.forEach.call(chips.querySelectorAll(".issKind"), function(x){ var on=x===b; x.style.background=on?"var(--primary)":""; x.style.color=on?"#fff":""; x.style.borderColor=on?"var(--primary)":""; });
+      issueCheck();
+    }); });
+    $("issNote").value=""; issueCheck();
+    var m=$("issueSheet"); if(m) m.classList.remove("hide");
+  }
+  function closeIssueSheet(){ var m=$("issueSheet"); if(m) m.classList.add("hide"); _issCtx=null; window.__hpBusy=false; }
+  function issueCheck(){ var s=$("issSend"); if(!s||!_issCtx) return; var note=($("issNote").value||"").trim(); s.disabled=!_issCtx.kind || (_issCtx.kind==="other" && !note); }
+  async function sendIssue(){
+    if(!_issCtx||!_issCtx.kind) return;
+    var btn=$("issSend"), _t=btn.textContent; btn.disabled=true; btn.textContent="📍 Getting location…";
+    var gps=null; try{ gps=await getPickupGps(); }catch(e){}
+    btn.textContent="Sending…";
+    try{
+      var key=currentKey(); if(!key||!online()){ btn.disabled=false; btn.textContent=_t; toast("You're offline — call dispatch, or try again when you have a signal"); return; }
+      var hdr={"X-Api-Key":key,"Content-Type":"application/json"}; var unlock=loadUnlock(); if(unlock) hdr["X-Driver-Unlock"]=unlock;
+      var r=await fetch(driverApi("/my-loads/"+encodeURIComponent(_issCtx.loadId)+"/issue"),{method:"POST",headers:hdr,body:JSON.stringify({kind:_issCtx.kind, note:($("issNote").value||"").trim(), gps:gps})});
+      var j=await r.json().catch(function(){return {};});
+      if(!r.ok||j.error){ btn.disabled=false; btn.textContent=_t; toast(j.error||"Couldn't send that — call dispatch"); return; }
+      btn.textContent=_t; closeIssueSheet();
+      toast(j.notified===false ? "Saved on the load — also call dispatch" : "Sent — dispatch was notified");
+      loadMyLoads();
+    }catch(e){ btn.disabled=false; btn.textContent=_t; toast("Couldn't send that — call dispatch"); }
+  }
+  (function(){ function wire(){ var c=$("issCancel"), s=$("issSend"), n=$("issNote");
+      if(c) c.addEventListener("click", closeIssueSheet); if(s) s.addEventListener("click", sendIssue); if(n) n.addEventListener("input", issueCheck); }
+    if(document.readyState==="loading") document.addEventListener("DOMContentLoaded", wire); else wire(); })();
   // Render the green "Pickup complete" button (wired to mark pickup), into a container.
   function showPickupButton(container, loadId){
     container.innerHTML='<button class="btn sm myLoadPickup" type="button" style="background:#0f6f3f;color:#fff;border-color:var(--ok);">📍 Pickup complete</button>';
@@ -4851,6 +4909,7 @@ if(window.__LIBS) window.__startApp();
     if(m && m.classList.contains("on")) return true;      // adopting / drawing a signature
     if(c && c.classList.contains("on")) return true;      // camera open
     if(s && !s.classList.contains("hide")) return true;   // split-into-stops sheet open
+    var iss=document.getElementById("issueSheet"); if(iss && !iss.classList.contains("hide")) return true;   // reporting an issue
     return false;
   }
   // Tell the driver what's happening, then reload onto the new version.
