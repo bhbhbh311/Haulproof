@@ -643,7 +643,9 @@ const TOOLS = [
     description: 'For a driver who started his own load to send a photo taken at PICKUP (e.g. the shipper’s BOL before the receiver signed, or the loaded freight), '
       + 'instead of adding it from the load he was given. Moves the photo(s) into that load’s pickup photos (it must be assigned to the same carrier), keeping the upload time; '
       + 'removes the stray document and the driver’s now-empty load (both recoverable). Nothing is emailed and the load is not marked delivered. '
-      + 'If the receiver already signed it, use file_signed_bol instead. Work in the carrier’s company (use_company) when the stray load is the carrier’s own. Confirm with the user first.',
+      + 'If the receiver already signed it, use file_signed_bol instead. Work in the carrier’s company (use_company) when the stray load is the carrier’s own. '
+      + 'Also: a photo already filed as a stop’s signed paper BOL on this SAME load that was really taken at pickup (before the receiver signed) — give that document and the same load: '
+      + 'it moves to the pickup photos and the stop goes back to waiting for the signed BOL (its automatic check-out time is cleared). Confirm with the user first.',
     inputSchema: { type: 'object', properties: { document: str('Id of the driver’s uploaded document (from get_load)'), load: str('PO #, load #, or load id it is the pickup photo for') }, required: ['document', 'load'] },
     annotations: { readOnlyHint: false, destructiveHint: false },
     run: async (user, a) => {

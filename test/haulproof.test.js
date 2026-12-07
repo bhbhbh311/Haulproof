@@ -918,6 +918,39 @@ test('driver uploaded the signed BOL on his own load: dispatch files it on the l
   assert.equal((await car('POST', `/api/pods/${podId}/file-as-signed`, { loadId: target })).status, 409);
 });
 
+test('a BOL photo filed as the signed BOL but taken at pickup moves to the same load\'s pickup photos; the stop waits again', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD9U6KKKAP/2Q==', 'base64');
+  const doc = await PDFDocument.create(); const pg = doc.addPage([612, 792]); pg.drawImage(await doc.embedJpg(new Uint8Array(JPG)), { x: 0, y: 0, width: 612, height: 792 });
+  const pdf = Buffer.from(await doc.save());
+  createUser({ email: 'car-pp@test.example', name: 'Carrier Admin', role: 'admin', password: PW, orgId: carrier });
+  const car = await login('car-pp@test.example');
+  const d = (await car('POST', '/api/drivers', { name: 'Early Photo Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const target = id();
+  db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, carrierId, carrierName, status, createdBy, createdAt) VALUES (?,?,?,?,?,?,'assigned','brk@test.example',?)`)
+    .run(target, broker, '9352', '9352-0', carrier, 'Test Carrier Inc', Date.now());
+  const up = await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'BL-777', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'early-1', 'X-POD-Name': 'PO BL-777' } });
+  const { podId } = await up.json();
+  assert.equal((await car('POST', `/api/pods/${podId}/file-as-signed`, { loadId: target })).status, 200);
+  // the signed BOL checked the stop out; now it turns out the photo was taken at pickup
+  db.prepare(`INSERT OR IGNORE INTO stop_times (id, loadId, kind, stopNumber, updatedAt) VALUES (?,?,?,?,?)`).run(id(), target, 'delivery', 1, Date.now());
+  db.prepare(`UPDATE stop_times SET outAt = ?, outSource = 'delivery' WHERE loadId = ? AND kind = 'delivery' AND stopNumber = 1`).run(Date.now() - 864e5, target);
+  // another load is still refused for a signed copy
+  const other = id();
+  db.prepare(`INSERT INTO loads (id, orgId, poNumber, carrierId, status, createdAt) VALUES (?,?,?,?,'assigned',?)`).run(other, broker, '9353-0', carrier, Date.now());
+  assert.equal((await car('POST', `/api/pods/${podId}/file-as-pickup-photo`, { loadId: other })).status, 409);
+  const r = await car('POST', `/api/pods/${podId}/file-as-pickup-photo`, { loadId: target });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.photos, 1); assert.equal(r.body.removedLoad, null, 'the load itself is never removed');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM pods WHERE id = ?').get(podId).n, 0, 'no signed BOL on the stop any more');
+  assert.equal(JSON.parse(db.prepare('SELECT pickedUpPhotos FROM loads WHERE id = ?').get(target).pickedUpPhotos).length, 1);
+  assert.equal(db.prepare(`SELECT outAt FROM stop_times WHERE loadId = ? AND kind = 'delivery' AND stopNumber = 1`).get(target).outAt, null, 'automatic check-out cleared');
+  const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(target).map(e => e.detail).join('\n');
+  assert.match(hist, /taken at pickup, before the receiver signed\) — the stop is waiting for the signed BOL again/);
+});
+
 test('connector: the stray signed BOL playbook is offered as a prompt and named in the instructions', async () => {
   const u = db.prepare('SELECT id FROM users WHERE email = ?').get('brk@test.example');
   const tok = 'test_' + crypto.randomBytes(12).toString('hex');

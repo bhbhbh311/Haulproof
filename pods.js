@@ -770,11 +770,15 @@ async function jpegsInPdf(buf) {
 router.post('/:id/file-as-pickup-photo', requireAuth, express.json(), async (req, res) => {
   const pod = db.prepare(`SELECT * FROM pods WHERE id = ?`).get(req.params.id);
   if (!canAccess(req, pod)) return res.status(404).json({ error: 'Document not found' });
-  if (['signed', 'emailed'].indexOf(pod.status) >= 0) return res.status(409).json({ error: 'This is a signed copy — file it as the signed BOL instead.' });
   if (!pod.filepath || !fs.existsSync(pod.filepath)) return res.status(404).json({ error: 'The document file is not available' });
   const target = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(String((req.body && req.body.loadId) || ''));
   if (!target) return res.status(404).json({ error: 'Pick the load this pickup photo belongs to' });
-  if (target.id === pod.loadId) return res.status(400).json({ error: 'The document is already on that load' });
+  // Same load: the driver's paper-BOL photo was filed as the signed delivery BOL, but it was taken at pickup
+  // (before the receiver signed). Move it to this load's pickup photos and put the stop back to waiting.
+  const sameLoad = target.id === pod.loadId;
+  const signed = ['signed', 'emailed'].indexOf(pod.status) >= 0;
+  if (signed && !sameLoad) return res.status(409).json({ error: 'This is a signed copy — file it as the signed BOL instead.' });
+  if (sameLoad && !signed) return res.status(400).json({ error: 'The document is already on that load' });
   const my = req.user.orgId || null;
   if (!isSuperReq(req) && [target.orgId, target.carrierId, target.brokerId].indexOf(my) < 0) return res.status(404).json({ error: 'Load not found' });
   const src = pod.loadId ? db.prepare(`SELECT * FROM loads WHERE id = ?`).get(pod.loadId) : null;
@@ -796,7 +800,11 @@ router.post('/:id/file-as-pickup-photo', requireAuth, express.json(), async (req
   })();
   const drv = pod.driver || pod.assignedDriverName || null;
   logEvent({ orgId: target.orgId, loadId: target.id, poNumber: target.poNumber, type: 'picked_up',
-    detail: refs.length + ' pickup photo' + (refs.length === 1 ? '' : 's') + (drv ? ' from driver ' + drv : '') + ' · filed by ' + who + ' from the driver’s upload on ' + (src && src.poNumber ? 'load ' + src.poNumber : 'another load'), actor: who });
+    detail: refs.length + ' pickup photo' + (refs.length === 1 ? '' : 's') + (drv ? ' from driver ' + drv : '') + ' · filed by ' + who
+      + (sameLoad ? ' from the BOL photo that had been filed as Stop ' + (pod.stopNumber || 1) + '’s signed BOL (taken at pickup, before the receiver signed) — the stop is waiting for the signed BOL again'
+        : ' from the driver’s upload on ' + (src && src.poNumber ? 'load ' + src.poNumber : 'another load')), actor: who });
+  // The signed upload checked the stop out automatically; that time was the pickup photo's, so clear it.
+  if (sameLoad && signed) { try { stoptimes.clearAutoOut(target, 'delivery', pod.stopNumber || 1, 'delivery'); } catch (e) {} }
   let removedLoad = null;
   if (src && src.id !== target.id && db.prepare(`SELECT COUNT(*) c FROM pods WHERE loadId = ?`).get(src.id).c === 0) {
     try {
