@@ -4632,7 +4632,12 @@
     // "125389-0" stays as is; a customer's own PO that doesn't carry our load # shows "Load 125270 (PO VEL111326JP02)"
     const po = (l) => {
       const p = String(l.poNumber || ''), n = String(l.loadNumber || '');
-      if (n && p && !p.startsWith(n)) return 'Load ' + esc(n) + ' <span style="font-weight:400;">(PO ' + esc(p) + ')</span>';
+      // Each number under this company's own name for it ("Load"/"PO", or whatever they renamed them), the Load-named one first
+      if (n && p && !p.startsWith(n)) {
+        const nm = k => lbl(k).replace(/\s*#\s*$/, ''), poFirst = /^load\b/i.test(nm('poNumber')) && !/^load\b/i.test(nm('loadNumber'));
+        const a = poFirst ? [nm('poNumber'), p, nm('loadNumber'), n] : [nm('loadNumber'), n, nm('poNumber'), p];
+        return '<span data-nolbl>' + esc(a[0]) + ' ' + esc(a[1]) + ' <span style="font-weight:400;">(' + esc(a[2]) + ' ' + esc(a[3]) + ')</span></span>';
+      }
       return esc(p || n || 'Load');
     };
     // " · Pickup Fri 11/21 8:00 AM" (Central), or the window/FCFS note; red once it's past and not picked up
@@ -5451,7 +5456,8 @@
     // (an owner that calls its PO # "Load #" gets just that: "Customer Load #" would read as the customer's number)
     rows.push([_own.poNumber ? '<span data-nolbl>' + (/\(/.test(_own.poNumber) ? 'Customer ' : '') + esc(_own.poNumber) + '</span>' : 'Customer PO #', esc(curLoad.poNumber) || '—']);
     // The second number only when it's a different number (a copy of the first one is just noise)
-    rows.push([_own.loadNumber ? '<span data-nolbl>' + esc(_own.loadNumber) + '</span>' : esc(lbl('loadNumber')), esc(otherNum(curLoad)) || '—']);
+    // (already the company's own name for it, so data-nolbl keeps the page-wide rename from swapping it again: PO # <-> Load #)
+    rows.push(['<span data-nolbl>' + esc(_own.loadNumber || lbl('loadNumber')) + '</span>', esc(otherNum(curLoad)) || '—']);
     if (curLoad.customer) rows.push(['Customer', esc(curLoad.customer)]);
     // Pickup and delivery: city, state and that end's own PO #, if any
     const _end = (place, po) => (place ? '<b>' + esc(place) + '</b>' : '<span style="color:var(--muted);">city not set</span>')
