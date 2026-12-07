@@ -9,6 +9,28 @@
 const jpeg = require('jpeg-js');
 const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray, PDFNumber } = require('pdf-lib');
 
+// Memory guard rails. The server has 512 MB in all (12/7: two out-of-memory restarts while photos were being cleaned).
+// A decoded photo costs about 8 bytes a pixel while it is worked on, so: skip photos over MAX_PIXELS, let jpeg-js use
+// at most DECODE_MB, skip PDFs over MAX_PDF_BYTES, and run one clean-up at a time (see cleanPdfInWorker).
+const MAX_PIXELS = 16e6, DECODE_MB = 200, MAX_PDF_BYTES = 25 * 1024 * 1024;
+
+// Width and height from a JPEG's frame header, without decoding it; null when it can't be read
+function jpegSize(b) {
+  if (!b || b.length < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return null;
+  let i = 2;
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xFF) { i++; continue; }
+    const m = b[i + 1];
+    if (m === 0xFF) { i++; continue; }
+    if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+    if (len < 2) return null;
+    i += 2 + len;
+  }
+  return null;
+}
+
 // ---------- geometry ----------
 function distPt(a, b) { const dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
 function quadArea(c) { let a = 0; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; a += c[i].x * c[j].y - c[j].x * c[i].y; } return Math.abs(a / 2); }
@@ -288,8 +310,10 @@ function enhance(src, w, h) {
 
 // One photo (JPEG bytes) -> the cleaned-up page as JPEG bytes, or null to leave it as it is
 function cleanPhoto(jpg) {
+  const size = jpegSize(jpg);
+  if (!size || size.w * size.h > MAX_PIXELS) return null;   // unreadable or too big to decode safely: leave it
   let img;
-  try { img = jpeg.decode(jpg, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 1024 }); } catch (e) { return null; }
+  try { img = jpeg.decode(jpg, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: DECODE_MB, maxResolutionInMP: MAX_PIXELS / 1e6 }); } catch (e) { return null; }
   let { width: W, height: H, data } = img;
   if (Math.max(W, H) < 500) return null;   // too small to be a phone photo of a page
   // work at most 3000 px on the long side, like the app
@@ -339,6 +363,7 @@ async function cleanPdf(buf, opts) {
   try { return await cleanPdfInner(buf, opts); } catch (e) { return { bytes: buf, cleaned: 0 }; }   // anything odd: as it came
 }
 async function cleanPdfInner(buf, { maxPages = 10 } = {}) {
+  if (!buf || buf.length > MAX_PDF_BYTES) return { bytes: buf, cleaned: 0 };
   const src = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
   const pages = src.getPages();
   if (!pages.length || pages.length > maxPages) return { bytes: buf, cleaned: 0 };
@@ -359,16 +384,35 @@ async function cleanPdfInner(buf, { maxPages = 10 } = {}) {
   return { bytes: Buffer.from(await out.save()), cleaned };
 }
 
-// Run it on a worker thread so a big photo doesn't hold up everyone else's requests. Gives up after `timeoutMs`
-// (the document is then filed as it came).
-function cleanPdfInWorker(buf, { timeoutMs = 25000 } = {}) {
+// Run it on a worker thread so a big photo doesn't hold up everyone else's requests. One worker at a time: the others
+// wait their turn, and when MAX_WAITING are already waiting the document is filed as it came. Gives up after
+// `timeoutMs` (also filed as it came).
+const MAX_WAITING = 3;
+let running = false;
+const waiting = [];
+function cleanPdfInWorker(buf, opts = {}) {
+  return new Promise(resolve => {
+    if (running && waiting.length >= MAX_WAITING) return resolve({ bytes: buf, cleaned: 0, error: 'busy' });
+    const go = () => {
+      running = true;
+      runWorker(buf, opts).then(r => {
+        running = false;
+        const next = waiting.shift();
+        if (next) next();
+        resolve(r);
+      });
+    };
+    if (running) waiting.push(go); else go();
+  });
+}
+function runWorker(buf, { timeoutMs = 25000 } = {}) {
   const { Worker } = require('worker_threads');
   return new Promise(resolve => {
     let done = false, w;
     const finish = r => { if (done) return; done = true; clearTimeout(t); try { w && w.terminate(); } catch (e) {} resolve(r); };
     const t = setTimeout(() => finish({ bytes: buf, cleaned: 0, error: 'took too long' }), timeoutMs);
     try {
-      w = new Worker(__filename, { workerData: { buf } });
+      w = new Worker(__filename, { workerData: { buf }, resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 } });
       w.on('message', m => finish(m && m.bytes ? { bytes: Buffer.from(m.bytes), cleaned: m.cleaned } : { bytes: buf, cleaned: 0 }));
       w.on('error', e => finish({ bytes: buf, cleaned: 0, error: e.message }));
       w.on('exit', () => finish({ bytes: buf, cleaned: 0 }));
@@ -382,4 +426,4 @@ if (!wt.isMainThread && wt.workerData && wt.workerData.buf) {
     .catch(() => wt.parentPort.postMessage({ bytes: null, cleaned: 0 }));
 }
 
-module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage } };
+module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, MAX_PIXELS } };

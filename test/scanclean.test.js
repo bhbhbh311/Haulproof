@@ -68,3 +68,25 @@ test('runs on a worker thread and gives the file back as it came when it takes t
   assert.deepEqual([slow.cleaned, slow.bytes], [0, pdf]);
 });
 
+
+test('memory guard: a photo too big to decode safely is left as it came, without decoding it', () => {
+  const real = photo();
+  const d = jpeg.decode(real, { useTArray: true });
+  assert.deepEqual(S._t.jpegSize(real), { w: d.width, h: d.height });
+  // just a header saying 5000 x 4000 (20 MP): never decoded
+  const sof = Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 4000 >> 8, 4000 & 255, 5000 >> 8, 5000 & 255, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  assert.deepEqual(S._t.jpegSize(sof), { w: 5000, h: 4000 });
+  assert.ok(5000 * 4000 > S._t.MAX_PIXELS);
+  assert.equal(S.cleanPhoto(sof), null);
+  assert.equal(S._t.jpegSize(Buffer.from('not a jpeg')), null);
+});
+
+test('memory guard: one clean-up at a time; when too many are waiting the rest are filed as they came', async () => {
+  const pdf = await photoPdf(photo());
+  const rs = await Promise.all(Array.from({ length: 6 }, () => S.cleanPdfInWorker(pdf)));
+  const cleaned = rs.filter(r => r.cleaned === 1).length, busy = rs.filter(r => r.error === 'busy');
+  assert.equal(cleaned, 4, 'the running one and the 3 waiting are cleaned');
+  assert.equal(busy.length, 2);
+  busy.forEach(r => assert.equal(r.bytes, pdf));
+  assert.equal((await S.cleanPdfInWorker(pdf)).cleaned, 1, 'free again afterwards');
+});
