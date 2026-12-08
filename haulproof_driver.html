@@ -869,6 +869,17 @@
     <button class="btn ghost block" id="issCancel" type="button" style="font-size:14px;margin-top:8px;">Cancel</button>
   </div>
 </div>
+<!-- "Is this for one of your loads?" — shown when a driver who HAS assigned loads taps the send-to-dispatch upload.
+     Drivers kept starting a brand-new load for the BOL of a load they already had (12/8: 402481, 654367). -->
+<div id="whichLoadSheet" class="hide" style="position:fixed;inset:0;background:rgba(10,16,26,.62);z-index:1300;display:flex;align-items:flex-end;justify-content:center;">
+  <div style="background:var(--surface);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -8px 40px rgba(10,20,50,.4);max-height:92vh;overflow-y:auto;">
+    <div style="font-family:'Archivo',system-ui,sans-serif;font-weight:800;font-size:19px;margin-bottom:4px;">Is this for one of your loads?</div>
+    <div style="font-size:14px;color:var(--muted);line-height:1.45;margin-bottom:12px;">For a load you already have, tap it below and send the photo from that load (pickup photo or signed BOL). Don't start a new load for it.</div>
+    <div id="wlList"></div>
+    <button class="btn ghost block" id="wlNone" type="button" style="font-size:14px;margin-top:10px;">None of these — send new paperwork to dispatch</button>
+    <button class="btn ghost block" id="wlCancel" type="button" style="font-size:14px;margin-top:8px;border:none;">Cancel</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script id="lib-data">
@@ -979,7 +990,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-04a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-08a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1608,7 +1619,48 @@ window.__startApp=function(){
   var _dispatchUpload=false;   // true = driver is just handing the raw doc + PO# to dispatch to set up
   var _paperUpload=null;       // {loadId, stop}: a photo of the paper BOL the receiver signed (the POD for that stop)
   $("oneoffBtn").addEventListener("click", function(){ _dispatchUpload=false; _paperUpload=null; pulledMeta=null; enterSign(null); });
-  if($("dispatchBtn")) $("dispatchBtn").addEventListener("click", function(){ _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null); });
+  function startDispatchUpload(){ _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null); }
+  // A driver with loads assigned is asked first whether the paperwork belongs to one of them (see #whichLoadSheet).
+  if($("dispatchBtn")) $("dispatchBtn").addEventListener("click", function(){ if(!openWhichLoad()) startDispatchUpload(); });
+  // Loads on "Your loads" the driver can open (same grouping and rule as renderMyLoads).
+  function openableGroups(){
+    var groups=[], gmap={};
+    (_lastMyLoads||[]).forEach(function(d){ var key=d.loadId||("po:"+(d.poNumber||"")); var g=gmap[key]; if(!g){ g=gmap[key]={key:key,poNumber:d.poNumber,loadNumber:d.loadNumber,consignee:d.consignee,docs:[]}; groups.push(g);} g.docs.push(d); });
+    return groups.filter(function(g){ return g.docs.some(function(d){ return d.reupload || d.noDoc || d.pickedUpAt || (!d.awaiting && !d.noDoc); }); });
+  }
+  function openWhichLoad(){
+    var groups=openableGroups(), sh=$("whichLoadSheet"), list=$("wlList");
+    if(!groups.length || !sh || !list) return false;
+    list.innerHTML="";
+    groups.forEach(function(g){
+      var o0=(g.docs.find(function(d){ return d.origin; })||{}).origin||"", d0=(g.docs.find(function(d){ return d.destination; })||{}).destination||"";
+      var b=document.createElement("button"); b.type="button"; b.className="btn block";
+      b.style.cssText="display:block;width:100%;text-align:left;margin-bottom:8px;padding:12px 14px;border-radius:12px;font-size:15px;";
+      b.innerHTML='<div style="font-weight:800;">'+ownerShort(g,"poNumber")+' '+esc(g.poNumber||"—")+(g.loadNumber&&String(g.loadNumber).trim()!==String(g.poNumber||"").trim()?(' · '+esc(g.loadNumber)):'')+'</div>'+
+        ((o0||d0)?'<div style="font-size:13px;color:var(--muted);font-weight:600;">'+esc((o0||"?")+" → "+(d0||"?"))+'</div>':'');
+      b.addEventListener("click", function(){ closeWhichLoad(); showLoadCard(g.key); });
+      list.appendChild(b);
+    });
+    sh.classList.remove("hide"); window.__hpBusy=true;
+    return true;
+  }
+  function closeWhichLoad(){ var sh=$("whichLoadSheet"); if(sh) sh.classList.add("hide"); window.__hpBusy=false; }
+  // Open that load's card (closing the others) and bring it into view, so the driver uses its own photo buttons.
+  function showLoadCard(key){
+    Object.keys(_openLoads).forEach(function(k){ _openLoads[k]=false; }); _openLoads[key]=true;
+    renderMyLoads(_lastMyLoads);
+    var c=document.querySelector("#myLoadsList .ldcard.open"); if(c && c.scrollIntoView) c.scrollIntoView({behavior:"smooth", block:"start"});
+    toast("Send the photo from this load");
+  }
+  if($("wlNone")) $("wlNone").addEventListener("click", function(){ closeWhichLoad(); startDispatchUpload(); });
+  if($("wlCancel")) $("wlCancel").addEventListener("click", closeWhichLoad);
+  if($("whichLoadSheet")) $("whichLoadSheet").addEventListener("click", function(e){ if(e.target===$("whichLoadSheet")) closeWhichLoad(); });
+  // With loads assigned, the send-to-dispatch upload is a small link under them, not the big blue button.
+  function sizeDispatchBtn(hasLoads){
+    var b=$("dispatchBtn"); if(!b) return;
+    if(hasLoads){ b.className="btn ghost block"; b.style.cssText="margin:0 0 24px;padding:10px 12px;font-size:13.5px;font-weight:600;border:none;background:none;color:var(--muted);text-decoration:underline;"; b.textContent="Paperwork for a load that isn't listed? Send it to dispatch"; }
+    else { b.className="btn primary block"; b.style.cssText="margin:0 0 24px;padding:14px 16px;font-size:16px;font-weight:800;border-radius:14px;"; b.textContent="📤 Upload BOL for dispatch to set up"; }
+  }
 
   /* ===== Pull a dispatcher-prepared BOL by PO# / Load# ===== */
   var pulledMeta=null;
@@ -1776,6 +1828,7 @@ window.__startApp=function(){
   function myLoadsNote(msg, sub){
     var card=$("myLoadsCard"); if(!card) return;
     if(_lastMyLoads.length && sub!=="empty"){ return; }   // keep showing the last loads we had
+    if(sub==="empty") sizeDispatchBtn(false);
     card.classList.remove("hide"); $("myLoadsCount").textContent="";
     $("myLoadsList").innerHTML='<div style="padding:14px 4px;text-align:center;color:var(--muted);font-size:14.5px;line-height:1.45;">'+msg+'</div>';
   }
@@ -1806,6 +1859,7 @@ window.__startApp=function(){
   function renderMyLoads(loads){
     var card=$("myLoadsCard"); if(!card) return;
     _lastMyLoads=loads;
+    sizeDispatchBtn(loads.length>0);
     try{
       card.classList.remove("hide");
       // Group by PO#/load so a multi-stop load shows as ONE entry; tapping it lets the driver pick the stop.
