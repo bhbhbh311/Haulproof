@@ -6,16 +6,50 @@
 //
 // The detector and the clean-up below are the driver app's classical scanner (haulproof_driver.html, "Scan editor"),
 // ported as-is to plain arrays. Keep the two in step when one changes.
-const jpeg = require('jpeg-js');
+const jpeg = require('jpeg-js');   // encoding only; decoding uses pdf.js (see decodeSmall)
 const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray, PDFNumber } = require('pdf-lib');
 
-// Memory guard rails. The server has 512 MB in all (12/7: two out-of-memory restarts while photos were being cleaned).
-// A decoded photo costs about 8 bytes a pixel while it is worked on, so: skip photos over MAX_PIXELS, let jpeg-js use
-// at most DECODE_MB, skip PDFs over MAX_PDF_BYTES, and run one clean-up at a time (see cleanPdfInWorker).
-const MAX_PIXELS = 16e6, DECODE_MB = 200, MAX_PDF_BYTES = 25 * 1024 * 1024;
+// Memory guard rails. The server has 512 MB in all, and about 350 MB of that is in use before any photo is touched.
+// 12/7: out-of-memory restarts while photos were cleaned. jpeg-js needed ~24 bytes a pixel just to decode (an 8 MP photo
+// took ~200 MB), so photos are now decoded with pdf.js's JPEG decoder straight to the working size (WORK_PX on the long
+// side): ~3 bytes a source pixel plus the working copies. On top of that, enoughMemory() skips a photo whenever its
+// estimated cost would take the process past MEMORY_MB minus a safety margin, so a big photo is filed as it came instead
+// of knocking the server over. One clean-up runs at a time (see cleanPdfInWorker); PDFs over MAX_PDF_BYTES are skipped.
+const MAX_PIXELS = 40e6, WORK_PX = Number(process.env.HP_CLEAN_WORK_PX) || 2000, MAX_PDF_BYTES = 25 * 1024 * 1024;
+const MEMORY_MB = Number(process.env.HP_MEMORY_MB) || 512, MARGIN_MB = 64;
+// Estimated peak bytes to clean one photo: the decoder's coefficients (2 bytes a sample: 3 bytes a pixel for a usual
+// 4:2:0 phone photo, 6 for 4:4:4; `planes` = samples per pixel, from the frame header) plus the working copies at the
+// working size (RGB + RGBA + crop/flatten + enhance + encode, plus the worker itself; counted as 24 bytes a working pixel).
+// Measured 12/8 on a worker: a 12 MP 4:2:0 phone photo cleaned at 2000 px peaked ~101 MB over the starting memory
+// (this estimate: ~103 MB); jpeg-js used ~300 MB for the same photo.
+function photoCost(w, h, planes = 3) {
+  const s = Math.min(1, WORK_PX / Math.max(w, h));
+  return Math.round(w * h * planes * 2) + Math.round(w * s) * Math.round(h * s) * 24;
+}
+function enoughMemory(bytes) {
+  return process.memoryUsage().rss + bytes < (MEMORY_MB - MARGIN_MB) * 1024 * 1024;
+}
+let JpegImage = null;
+function decoder() {
+  if (!JpegImage) JpegImage = require('pdfjs-dist/legacy/image_decoders/pdf.image_decoders.js').JpegImage;
+  return JpegImage;
+}
+// JPEG bytes -> RGBA at most WORK_PX on the long side, or null. pdf.js samples straight to the smaller size, so the
+// full-size picture is never held in memory.
+function decodeSmall(jpg) {
+  const J = decoder(), ji = new J();
+  ji.parse(new Uint8Array(jpg.buffer, jpg.byteOffset, jpg.length));
+  const W = ji.width, H = ji.height, s = Math.min(1, WORK_PX / Math.max(W, H));
+  const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+  const rgb = ji.getData({ width: w, height: h, forceRGB: true, isSourcePDF: false });
+  if (!rgb || rgb.length < w * h * 3) return null;
+  const n = w * h, data = new Uint8ClampedArray(n * 4);
+  for (let i = 0, j = 0, o = 0; i < n; i++, j += 3, o += 4) { data[o] = rgb[j]; data[o + 1] = rgb[j + 1]; data[o + 2] = rgb[j + 2]; data[o + 3] = 255; }
+  return { data, W: w, H: h };
+}
 
 // Width and height from a JPEG's frame header, without decoding it; null when it can't be read
-function jpegSize(b) {
+function jpegSize(b, withPlanes) {
   if (!b || b.length < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return null;
   let i = 2;
   while (i + 9 < b.length) {
@@ -24,7 +58,16 @@ function jpegSize(b) {
     if (m === 0xFF) { i++; continue; }
     if (m === 0xD8 || m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { i += 2; continue; }
     const len = (b[i + 2] << 8) | b[i + 3];
-    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+      const r = { h: (b[i + 5] << 8) | b[i + 6], w: (b[i + 7] << 8) | b[i + 8] };
+      if (withPlanes) {   // samples a pixel: each component's sampling factors over the largest (4:2:0 -> 1.5)
+        const n = b[i + 9] || 0, f = [];
+        for (let k = 0; k < n && i + 11 + 3 * k < b.length; k++) { const hv = b[i + 11 + 3 * k]; f.push([hv >> 4, hv & 15]); }
+        const mh = Math.max(1, ...f.map(x => x[0])), mv = Math.max(1, ...f.map(x => x[1]));
+        r.planes = f.length ? f.reduce((a, [h, v]) => a + (h * v) / (mh * mv), 0) : 4;
+      }
+      return r;
+    }
     if (len < 2) return null;
     i += 2 + len;
   }
@@ -310,29 +353,21 @@ function enhance(src, w, h) {
 
 // One photo (JPEG bytes) -> the cleaned-up page as JPEG bytes, or null to leave it as it is
 function cleanPhoto(jpg) {
-  const size = jpegSize(jpg);
+  const size = jpegSize(jpg, true);
   if (!size || size.w * size.h > MAX_PIXELS) return null;   // unreadable or too big to decode safely: leave it
+  if (Math.max(size.w, size.h) < 500) return null;   // too small to be a phone photo of a page
+  if (!enoughMemory(photoCost(size.w, size.h, size.planes))) return null;   // not enough room right now: leave it as it came
+  // work at most WORK_PX on the long side, like the app
   let img;
-  try { img = jpeg.decode(jpg, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: DECODE_MB, maxResolutionInMP: MAX_PIXELS / 1e6 }); } catch (e) { return null; }
-  let { width: W, height: H, data } = img;
-  if (Math.max(W, H) < 500) return null;   // too small to be a phone photo of a page
-  // work at most 3000 px on the long side, like the app
-  const s = Math.min(1, 3000 / Math.max(W, H));
-  if (s < 1) { const nw = Math.round(W * s), nh = Math.round(H * s); data = shrink(data, W, H, nw, nh); W = nw; H = nh; }
+  try { img = decodeSmall(jpg); } catch (e) { return null; }
+  if (!img) return null;
+  const { data, W, H } = img;
   const corners = findPage(data, W, H);
   if (!corners) return null;
   const flat = quadIsStraight(corners) ? cropAxisAligned(data, W, H, corners) : flatten(data, W, H, corners);
   if (flat.w < 200 || flat.h < 200) return null;
   const out = jpeg.encode({ data: Buffer.from(enhance(flat.data, flat.w, flat.h).buffer), width: flat.w, height: flat.h }, 88).data;
   return { jpg: out, w: flat.w, h: flat.h, corners };
-}
-function shrink(rgba, w, h, nw, nh) {
-  const out = new Uint8ClampedArray(nw * nh * 4), sx = w / nw, sy = h / nh;
-  for (let y = 0; y < nh; y++) { const y0 = Math.floor(y * sy), y1 = Math.max(y0 + 1, Math.floor((y + 1) * sy));
-    for (let x = 0; x < nw; x++) { const x0 = Math.floor(x * sx), x1 = Math.max(x0 + 1, Math.floor((x + 1) * sx)); let r = 0, g = 0, b = 0, n = 0;
-      for (let yy = y0; yy < y1 && yy < h; yy++) for (let xx = x0; xx < x1 && xx < w; xx++) { const i = (yy * w + xx) * 4; r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n++; }
-      const o = (y * nw + x) * 4; out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 255; } }
-  return out;
 }
 
 // ---------- PDFs ----------
@@ -426,4 +461,4 @@ if (!wt.isMainThread && wt.workerData && wt.workerData.buf) {
     .catch(() => wt.parentPort.postMessage({ bytes: null, cleaned: 0 }));
 }
 
-module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, MAX_PIXELS } };
+module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, photoCost, MAX_PIXELS } };

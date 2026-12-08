@@ -73,12 +73,25 @@ test('memory guard: a photo too big to decode safely is left as it came, without
   const real = photo();
   const d = jpeg.decode(real, { useTArray: true });
   assert.deepEqual(S._t.jpegSize(real), { w: d.width, h: d.height });
-  // just a header saying 5000 x 4000 (20 MP): never decoded
-  const sof = Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 4000 >> 8, 4000 & 255, 5000 >> 8, 5000 & 255, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
-  assert.deepEqual(S._t.jpegSize(sof), { w: 5000, h: 4000 });
-  assert.ok(5000 * 4000 > S._t.MAX_PIXELS);
+  // just a header saying 8000 x 6000 (48 MP): never decoded
+  const sof = Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 6000 >> 8, 6000 & 255, 8000 >> 8, 8000 & 255, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  assert.deepEqual(S._t.jpegSize(sof), { w: 8000, h: 6000 });
+  assert.ok(8000 * 6000 > S._t.MAX_PIXELS);
   assert.equal(S.cleanPhoto(sof), null);
   assert.equal(S._t.jpegSize(Buffer.from('not a jpeg')), null);
+  // the header above is 4:2:0 (1.5 samples a pixel); a 12 MP 4:2:0 phone photo measured ~101 MB to clean: the estimate covers it
+  assert.equal(S._t.jpegSize(sof, true).planes, 1.5);
+  const est = S._t.photoCost(3024, 4032, 1.5) / 1048576;
+  assert.ok(est > 101 && est < 130, `12 MP estimate ${est} MB`);
+});
+
+test('memory guard: when the server is short of memory the photo is filed as it came', async () => {
+  const pdf = await photoPdf(photo());
+  const { spawnSync } = require('node:child_process');
+  const code = `require(${JSON.stringify(require.resolve('../scanclean'))}).cleanPdf(require('fs').readFileSync(0)).then(r => console.log(r.cleaned))`;
+  const run = mb => spawnSync(process.execPath, ['-e', code], { input: pdf, env: { ...process.env, HP_MEMORY_MB: String(mb) }, encoding: 'utf8' }).stdout.trim();
+  assert.equal(run(64), '0', 'not enough room: left alone');
+  assert.equal(run(4096), '1', 'plenty of room: cleaned');
 });
 
 test('memory guard: one clean-up at a time; when too many are waiting the rest are filed as they came', async () => {
