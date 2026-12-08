@@ -1093,16 +1093,29 @@ const TOOLS = [
     } },
 
   { name: 'update_load', title: 'Update a load',
-    description: 'Changes a load’s PO #, load #, customer, delivery type (paper BOL photo or ePOD), or the company’s own load fields (see list_load_fields). Pass customer "none" to clear it. Only the company that owns the load can change these.',
+    description: 'Changes a load’s PO #, load #, customer, delivery type (paper BOL photo or ePOD), the driver’s Load info (stop addresses, phones, contacts, hours, appointments), or the company’s own load fields (see list_load_fields). Pass customer "none" to clear it. Only the company that owns the load can change these.',
     inputSchema: { type: 'object', properties: { load: str('Current PO #, load #, or load id'), po_number: str('New PO #'), load_number: str('New load #'), customer: str('Customer name or id, or "none"'),
       delivery: { type: 'string', enum: ['paper', 'epod', 'none'], description: 'How the driver delivers: paper = taps updates and sends a photo of the BOL the receiver signed on paper; epod = the BOL is signed on the phone; none = not set' },
       delivery_stops: { type: 'integer', minimum: 1, description: 'Paper BOL: how many delivery stops need a signed-BOL photo (default 1)' },
       fields: { type: 'object', description: 'The company’s own load fields by name, e.g. {"Release #": "R-4471"}; "" clears one', additionalProperties: { type: 'string' } },
       tracking_link: str('The truck’s live tracking link (e.g. a Samsara Live Share link, https://…). Shown on the load and put in the signed-POD email. "none" removes it. The load’s carrier or broker can set this too.'),
-      pickup: str(PICKUP_DESC + ' "none" clears it.'), ...STOP_PROPS }, required: ['load'] },
+      pickup: str(PICKUP_DESC + ' "none" clears it.'), ...STOP_PROPS,
+      load_info: { description: 'The driver’s Load info: every stop in order with address, phone, contact, hours, appointment and the #s to give there, plus equipment, commodity, weight, miles and instructions. Replaces what is there (send all the stops). "none" removes it. Never put rates or pay in it.',
+        anyOf: [{ type: 'string', enum: ['none'] }, { type: 'object', properties: {
+          stops: { type: 'array', items: { type: 'object', properties: {
+            type: { type: 'string', enum: ['pickup', 'delivery'] }, name: str('Company / facility name'), addr: str('Street address'), city: str('City'), state: str('2-letter state'), zip: str('ZIP'),
+            phone: str('Stop phone'), contact: str('Contact name (and email), up to 80 characters'), date: str('MM/DD/YYYY'), time: str('Time or window, e.g. "7:00 AM"'), hours: str('Dock / shipping / receiving hours'),
+            apptNeeded: { type: 'boolean' }, appt: str('Appointment time and #'), refs: str('#s the driver gives here: PO #, pickup #, B/L #, conf #'), notes: str('Stop instructions for the driver') }, required: ['type'] } },
+          equipment: str('Equipment'), commodity: str('Commodity'), weight: str('Weight with units'), miles: str('Miles'), notes: str('Special instructions for the driver') } }] } }, required: ['load'] },
     run: async (user, a, base) => {
       needCompany(user);
       const d = await resolveLoad(user, a.load);
+      if (a.load_info != null) {
+        const off = typeof a.load_info === 'string' && /^(none|null|)$/i.test(a.load_info.trim());
+        if (!off && (typeof a.load_info !== 'object' || !Array.isArray(a.load_info.stops) || !a.load_info.stops.length)) throw new ToolError('load_info needs a stops list (or "none" to remove it).');
+        const r = await api(user, 'PUT', '/api/loads/' + d.load.id + '/load-info', { json: { loadInfo: off ? null : { ...a.load_info, source: 'booking' } }, headers: { 'X-HP-Via': 'connector' } });
+        if (!off && !r.loadInfo) throw new ToolError('That load info had no usable stops (each needs a name, city or address).');
+      }
       if (a.tracking_link != null) await api(user, 'PUT', '/api/loads/' + d.load.id + '/tracking', { json: { trackingUrl: /^(none|null)$/i.test(String(a.tracking_link).trim()) ? '' : String(a.tracking_link).trim() }, headers: { 'X-HP-Via': 'connector' } });
       const body = {};
       if (a.po_number != null) body.poNumber = String(a.po_number).trim();
@@ -1114,7 +1127,7 @@ const TOOLS = [
       [['pickup_city', 'origin'], ['delivery_city', 'destination'], ['pickup_po', 'pickupPo'], ['delivery_po', 'deliveryPo'], ['delivery_date', 'deliveryDate']].forEach(([k, f]) => {
         if (a[k] != null) body[f] = /^(none|null)$/i.test(String(a[k]).trim()) ? '' : String(a[k]).trim(); });
       const hasFields = a.fields && typeof a.fields === 'object' && Object.keys(a.fields).length;
-      if (!Object.keys(body).length && !hasFields && a.tracking_link == null) throw new ToolError('Nothing to change — pass po_number, load_number, customer, delivery, pickup, pickup_city, delivery_city, pickup_po, delivery_po, delivery_date, tracking_link or fields.');
+      if (!Object.keys(body).length && !hasFields && a.tracking_link == null && a.load_info == null) throw new ToolError('Nothing to change — pass po_number, load_number, customer, delivery, pickup, pickup_city, delivery_city, pickup_po, delivery_po, delivery_date, tracking_link, load_info or fields.');
       if (hasFields) await api(user, 'PUT', '/api/loads/' + d.load.id + '/fields', { json: { values: a.fields } , headers: { 'X-HP-Via': 'connector' } });
       if (!Object.keys(body).length) return Object.assign({ updated: true }, loadDetail(await api(user, 'GET', '/api/loads/' + d.load.id), base));
       const r = await api(user, 'PUT', '/api/loads/' + d.load.id, { json: body });
