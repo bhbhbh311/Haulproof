@@ -992,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09d";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09e";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -2026,7 +2026,7 @@ window.__startApp=function(){
           var pc=slot("2px 0 8px");
           if(timesOn && drvFieldOn("requireStopTimes") && !(ndT && ndT.inAt)){ blockedNote(pc, "Check in at "+(many?("Stop "+nextStop):"delivery")+" first — then you can send the POD"); }
           else {
-          pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">After the receiver signs the paper BOL, photograph every page. That photo is the POD; it completes '+(many?'this stop':'the delivery')+'.</div>';
+          pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button>';   // (no small print under it — Brian 12/9: drivers found it hard to read)
           pc.querySelector("button").addEventListener("click", function(){ scanPaperBol(g, many?nextStop:null); });
           }
         }
