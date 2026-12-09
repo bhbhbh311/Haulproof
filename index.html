@@ -1466,10 +1466,16 @@
       </div>
       <div style="margin-top:18px;" id="ldInfoSection">
         <h1 style="font-size:16px;margin:0 0 6px;">Load info for the driver</h1>
-        <p class="sub" style="margin:0 0 8px;">Drop in the rate con and HaulProof reads the stops (address, phone, hours, PU #s, appointment) and the special instructions onto the driver's phone, with Directions and tap-to-call. Rates and pay are never read.</p>
+        <p class="sub" style="margin:0 0 8px;">Drop in the rate con and HaulProof reads the stops (address, phone, hours, PU #s, appointment) and the special instructions onto the driver's phone, with Directions and tap-to-call.</p>
+        <div style="margin:0 0 10px;padding:9px 12px;border-radius:8px;border:2px solid var(--ok);background:var(--ok-soft);color:#fff;font-size:14px;font-weight:800;letter-spacing:.2px;">🔒 Rates and pay are NEVER read or added to HaulProof.</div>
         <div id="ldInfoBody" style="font-size:13.5px;"></div>
+        <div id="ldInfoDrop" role="button" tabindex="0" style="margin-top:10px;padding:22px 14px;border:2px dashed var(--primary);border-radius:10px;text-align:center;cursor:pointer;background:rgba(77,141,255,.10);transition:background .15s,border-color .15s;">
+          <div style="font-size:26px;line-height:1;">📄</div>
+          <div id="ldInfoDropTitle" style="font-size:15px;font-weight:800;margin-top:6px;">Drag &amp; drop the rate con here</div>
+          <div class="sub" style="font-size:12.5px;margin-top:2px;">or click to choose a file · PDF or photo</div>
+        </div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;">
-          <button type="button" id="ldInfoRc">📄 Add rate con</button>
+          <button type="button" id="ldInfoRc" class="hide">📄 Add rate con</button>
           <button type="button" id="ldInfoClear" class="ghost hide">Remove</button>
           <input type="file" id="ldInfoFile" accept="application/pdf,image/*" class="hide">
           <span id="ldInfoMsg" style="font-size:13px;font-weight:600;"></span>
@@ -3385,8 +3391,8 @@
     const canEdit = user && (user.role === 'superadmin' || [curLoad.orgId, curLoad.carrierId, curLoad.brokerId].some(x => x && x === my));
     const li = curLoad.loadInfo;
     $('ldInfoSection').classList.toggle('hide', !canEdit && !li);
-    $('ldInfoRc').classList.toggle('hide', !canEdit); $('ldInfoClear').classList.toggle('hide', !canEdit || !li);
-    $('ldInfoRc').textContent = li ? '📄 Read a new rate con' : '📄 Add rate con';
+    $('ldInfoDrop').classList.toggle('hide', !canEdit); $('ldInfoClear').classList.toggle('hide', !canEdit || !li);
+    $('ldInfoDropTitle').textContent = li ? 'Drag & drop a new rate con here to re-read it' : 'Drag & drop the rate con here';
     if (!li) { box.innerHTML = '<span class="sub">Nothing yet — the driver sees only the cities and dates.</span>'; return; }
     const line = (a) => a.filter(Boolean).map(esc).join(' · ');
     box.innerHTML = (li.stops || []).map(s => '<div style="padding:6px 0;border-bottom:1px solid var(--line);">' +
@@ -3397,17 +3403,28 @@
       (li.notes ? '<div style="padding-top:4px;">' + esc(li.notes) + '</div>' : '') +
       '<div class="sub" style="padding-top:4px;font-size:12px;">From the ' + esc(li.source || 'booking') + (li.by ? ' · ' + esc(li.by) : '') + (li.at ? ' · ' + new Date(li.at).toLocaleString() : '') + '</div>';
   }
-  if ($('ldInfoRc')) $('ldInfoRc').onclick = () => $('ldInfoFile').click();
-  if ($('ldInfoFile')) $('ldInfoFile').onchange = async (e) => {
-    const f = e.target.files && e.target.files[0]; e.target.value = '';
-    if (!f || !curLoad) return;
-    const msg = $('ldInfoMsg'); msg.style.color = ''; msg.textContent = 'Reading the rate con…'; window._rcReading = true; $('ldInfoRc').disabled = true;
+  async function readRateCon(f){
+    if (!f || !curLoad || window._rcReading) return;
+    const msg = $('ldInfoMsg');
+    if (!/^(application\/pdf|image\/)/.test(f.type || '') && !/\.pdf$/i.test(f.name || '')) { msg.style.color = 'var(--bad)'; msg.textContent = 'That isn’t a PDF or photo — drop the rate con PDF'; return; }
+    const drop = $('ldInfoDrop'); msg.style.color = ''; msg.textContent = 'Reading the rate con…'; window._rcReading = true; drop.style.opacity = '.55'; drop.style.pointerEvents = 'none';
     try {
       const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/read-ratecon', { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/pdf' } });
       curLoad.loadInfo = r.loadInfo; renderLdInfo(); msg.style.color = 'var(--ok)'; msg.textContent = '✓ Read ' + ((r.loadInfo && r.loadInfo.stops || []).length) + ' stops — the driver sees it under Load info';
     } catch (err) { msg.style.color = 'var(--bad)'; msg.textContent = err.message || 'Couldn’t read it'; }
-    finally { window._rcReading = false; $('ldInfoRc').disabled = false; }
-  };
+    finally { window._rcReading = false; drop.style.opacity = ''; drop.style.pointerEvents = ''; }
+  }
+  if ($('ldInfoDrop')) {
+    const drop = $('ldInfoDrop');
+    const hot = (on) => { drop.style.background = on ? 'var(--primary-soft)' : 'rgba(77,141,255,.10)'; drop.style.borderStyle = on ? 'solid' : 'dashed'; };
+    drop.onclick = () => $('ldInfoFile').click();
+    drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('ldInfoFile').click(); } };
+    drop.addEventListener('dragenter', (e) => { e.preventDefault(); hot(true); });
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; hot(true); });
+    drop.addEventListener('dragleave', (e) => { if (!drop.contains(e.relatedTarget)) hot(false); });
+    drop.addEventListener('drop', (e) => { e.preventDefault(); hot(false); readRateCon(e.dataTransfer.files && e.dataTransfer.files[0]); });
+  }
+  if ($('ldInfoFile')) $('ldInfoFile').onchange = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; readRateCon(f); };
   if ($('ldInfoClear')) $('ldInfoClear').onclick = async () => {
     if (!curLoad || !confirm('Remove the load info from this load? The driver will only see the cities and dates.')) return;
     try { await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/load-info', { method: 'PUT', body: JSON.stringify({ loadInfo: null }) }); curLoad.loadInfo = null; renderLdInfo(); $('ldInfoMsg').textContent = ''; }
