@@ -473,7 +473,42 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
   // Pickup complete = out of the pickup (when in/out times are on and no check-out was recorded yet).
   stoptimes.autoOut({ load, kind: 'pickup', at, gps, by: r.driver.name || 'Driver', source: 'pickup', fallbackOrgId: org });
   res.json({ ok: true, pickedUpAt: at, pickedUpGps: gps, photoCount: allPhotos.length });
+  // Tell the customer's contacts who asked for it ("Picked up" email, per contact in the customer list). Only on the
+  // first pickup tap — a re-tap or an Undo-and-redo doesn't email them again.
+  if (!load.pickedUpAt && !load.pickupNoticeAt) emailPickupNotice(load, at, photoRefs).catch(e => console.error('[pickup notice]', load.id, e.message));
 });
+
+// The "picked up" email to the customer's contacts, with the driver's pickup photos attached when they fit.
+async function emailPickupNotice(load, at, photoRefs) {
+  const { customerPickupEmails } = require('./customers');
+  const to = customerPickupEmails(load.customerId);
+  if (!to.length) return;
+  try { db.prepare(`UPDATE loads SET pickupNoticeAt = ? WHERE id = ?`).run(at, load.id); } catch (e) {}
+  const LF = require('./loadfields');
+  const { sendStatusNotice } = require('./mailer');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const po = load.poNumber ? (LF.term(load.orgId, 'poNumber', true) + ' ' + load.poNumber) : (LF.term(load.orgId, 'loadNumber', true) + ' ' + (load.loadNumber || ''));
+  const when = new Date(at).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' Central';
+  const from = load.origin ? (' at ' + load.origin) : '';
+  const toCity = load.destination ? (' It is on its way to ' + load.destination + '.') : '';
+  // Pickup photos: attach while they add up to under ~2.5 MB (what one email can carry); otherwise just say how many.
+  const attachments = []; let size = 0;
+  (photoRefs || []).forEach((p, i) => {
+    try {
+      const fp = path.join(DATA_DIR, 'pickup-photos', p.id + '.jpg'); const n = fs.statSync(fp).size;
+      if (size + n <= 2.5 * 1024 * 1024) { attachments.push({ filename: 'pickup-photo-' + (i + 1) + '.jpg', path: fp, contentType: 'image/jpeg' }); size += n; }
+    } catch (e) {}
+  });
+  const photoLine = photoRefs && photoRefs.length ? (attachments.length === photoRefs.length ? ' The driver\'s pickup photos are attached.' : (' The driver took ' + photoRefs.length + ' pickup photo' + (photoRefs.length === 1 ? '' : 's') + (attachments.length ? '; the first ' + attachments.length + ' are attached.' : '.'))) : '';
+  const line = po + ' was picked up' + from + ' on ' + when + '.' + toCity + photoLine;
+  const r = await sendStatusNotice({ to, subject: 'Picked up — ' + po,
+    text: line + '\n\nThank you,\nHaulProof',
+    html: '<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">' + esc(line) + '</p><p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof</p>',
+    attachments });
+  const sentTo = r.sentTo || [];
+  const detail = r.sent ? ('Pickup email sent to ' + sentTo.join(', ')) : r.simulated ? ('Pickup email simulated (email not set up) — would have gone to ' + sentTo.join(', ')) : ('Pickup email not sent' + (r.reason ? ' (' + r.reason + ')' : '') + ' — intended for ' + to.join(', '));
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'emailed', detail, actor: 'HaulProof' });
+}
 
 // Driver taps "On my way to pickup" — stamps the load with the time (and GPS) the truck set off, so dispatch and a
 // connected FMS see the load is en route before the driver reaches the shipper. Re-tapping refreshes it; Undo clears it.

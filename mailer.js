@@ -166,7 +166,7 @@ async function sendMail({ to, cc, subject, text, html }) {
 
 // Stage/status notification email (driver uploaded, ready to sign, load complete). Honors the SEPARATE
 // status opt-out list, so unsubscribing here never affects signed-document copies. Fails soft without SMTP.
-async function sendStatusNotice({ to, subject, text, html }) {
+async function sendStatusNotice({ to, subject, text, html, attachments }) {
   const list = (Array.isArray(to) ? to : [to]).map(s => String(s || '').trim()).filter(Boolean);
   if (!list.length) return { sent: false, reason: 'no recipients' };
   const { allowed, blocked } = filterStatusOptedOut(list);
@@ -183,6 +183,7 @@ async function sendStatusNotice({ to, subject, text, html }) {
         from, to: rcpt, subject: subject || 'HaulProof update',
         text: (text || '') + statusFooterText(rcpt),
         html: (html || '') + statusFooterHtml(rcpt),
+        ...(attachments && attachments.length ? { attachments } : {}),
         headers: {
           'List-Unsubscribe': `<${unsubUrlCat(rcpt, 'status')}>`,
           'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

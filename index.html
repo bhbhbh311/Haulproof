@@ -5172,7 +5172,7 @@
   let _custMatchT = null;
   let _custEditId = null;   // null = creating; otherwise editing this customer id
   // One editable recipient row (name + email + "receives signed docs" checkbox).
-  function custAddContactRow(name, email, receiveDocs) {
+  function custAddContactRow(name, email, receiveDocs, receivePickup) {
     const box = $('custModalContacts'); if (!box) return;
     const row = document.createElement('div');
     row.className = 'custContactRow';
@@ -5181,11 +5181,13 @@
       '<input class="ccName" placeholder="Name (optional)" autocomplete="off" style="flex:1;min-width:110px;box-sizing:border-box;">'
       + '<input class="ccEmail" type="email" placeholder="email@company.com" autocomplete="off" style="flex:1.4;min-width:150px;box-sizing:border-box;">'
       + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;"><input type="checkbox" class="ccRecv"> gets docs</label>'
+      + '<label title="Email this person when the driver records pickup" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;"><input type="checkbox" class="ccPick"> picked-up email</label>'
       + '<button type="button" class="ghost ccRemove" style="font-size:12px;padding:5px 8px;color:var(--danger);border-color:var(--danger);">✕</button>';
     box.appendChild(row);
     row.querySelector('.ccName').value = name || '';
     row.querySelector('.ccEmail').value = email || '';
     row.querySelector('.ccRecv').checked = (receiveDocs === false) ? false : true;
+    row.querySelector('.ccPick').checked = receivePickup === true;
     row.querySelector('.ccRemove').onclick = () => row.remove();
   }
   function collectContacts() {
@@ -5193,6 +5195,7 @@
       name: r.querySelector('.ccName').value.trim(),
       email: r.querySelector('.ccEmail').value.trim(),
       receiveDocs: r.querySelector('.ccRecv').checked,
+      receivePickup: r.querySelector('.ccPick').checked,
     })).filter(c => c.email);
   }
   // Open the modal. Pass a customer object to EDIT it; omit to add/find a new one.
@@ -5209,7 +5212,7 @@
     set('custModalNote', existing && existing.note);
     if ($('custModalContacts')) $('custModalContacts').innerHTML = '';
     const cts = (existing && existing.contacts) || [];
-    if (cts.length) cts.forEach(c => custAddContactRow(c.name, c.email, c.receiveDocs));
+    if (cts.length) cts.forEach(c => custAddContactRow(c.name, c.email, c.receiveDocs, c.receivePickup));
     else custAddContactRow('', '', true);   // one empty row so it's obvious where to add recipients
     renderCustModalReps((existing && existing.salesRepUserIds) || []);
     if ($('custModalMatches')) $('custModalMatches').innerHTML = '';
@@ -5257,6 +5260,8 @@
       const recTxt = recips.length
         ? ('✉ Signed docs → ' + recips.map(x => esc(x.email)).join(', '))
         : '<span style="color:var(--muted);">No signed-doc recipients yet</span>';
+      const pickR = (c.contacts || []).filter(x => x.email && x.receivePickup === true);
+      const pickTxt = pickR.length ? ('<br>🚚 Picked-up email → ' + pickR.map(x => esc(x.email)).join(', ')) : '';
       const teamById = {}; (_teamUsers || []).forEach(u => teamById[u.id] = u);
       const repNames = (c.salesRepUserIds || []).map(id => { const u = teamById[id]; return u ? esc(u.name || u.email) : null; }).filter(Boolean);
       const repTxt = repNames.length
@@ -5265,7 +5270,7 @@
       return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;">'
         + '<div style="min-width:0;"><div style="font-weight:700;">' + esc(c.name) + '</div>'
         + (meta ? '<div style="color:var(--muted);font-size:12px;">' + meta + '</div>' : '')
-        + '<div style="font-size:12px;margin-top:2px;">' + recTxt + '</div>'
+        + '<div style="font-size:12px;margin-top:2px;">' + recTxt + pickTxt + '</div>'
         + '<div style="font-size:12px;margin-top:2px;">' + repTxt + '</div></div>'
         + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
         + '<button class="ghost mcLayoutsBtn" data-id="' + esc(c.id) + '" data-name="' + esc(c.name) + '" type="button" style="font-size:12px;">🗂 Layouts</button>'

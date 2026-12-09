@@ -1671,3 +1671,25 @@ test('HaulProof Driver Text Alerts: public opt-in page with terms, consent requi
   const row = db.prepare('SELECT * FROM sms_consent WHERE phone = ?').get('8165550142');
   assert.equal(row.source, 'sms-page'); assert.match(row.consentText, /Reply STOP to opt out/);
 });
+
+test('picked-up email: only the customer contacts who asked for it, once per load; the setting is saved per contact', async () => {
+  const api = await login('ship@test.example');
+  const c = (await api('POST', '/api/customers', { name: 'Pickup Notice Co', contacts: [
+    { name: 'Ann', email: 'ann@pickup.example', receivePickup: true },
+    { name: 'Bob', email: 'bob@pickup.example' } ] })).body.customer;
+  assert.deepEqual(c.contacts.map(x => [x.email, x.receiveDocs, x.receivePickup]), [['ann@pickup.example', true, true], ['bob@pickup.example', true, false]]);
+  const d = (await api('POST', '/api/drivers', { name: 'Pickup Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'PU-NOTE-1' })).body.load;
+  db.prepare("UPDATE loads SET customerId = ?, origin = 'Cameron, OK', destination = 'Festus, MO' WHERE id = ?").run(c.id, l.id);
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  const drv = asDriver(tok);
+  const notices = async () => { await new Promise(r => setTimeout(r, 400)); return db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND type = 'emailed' AND detail LIKE 'Pickup email%'").all(l.id).map(r => r.detail); };
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 200);
+  let n = await notices();
+  assert.equal(n.length, 1); assert.match(n[0], /ann@pickup\.example/); assert.doesNotMatch(n[0], /bob@pickup\.example/);
+  // an Undo and a second tap don't email the customer again
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup/undo`, {})).status, 200);
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 200);
+  n = await notices(); assert.equal(n.length, 1);
+});
