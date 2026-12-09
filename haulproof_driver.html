@@ -992,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09c";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09d";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1225,7 +1225,14 @@ window.__startApp=function(){
   }
   $("cloudPill").addEventListener("click", function(){ showView("outbox"); });
   $("obBack").addEventListener("click", function(){ showView("route"); });
-  $("signBack").addEventListener("click", function(){ showView("route"); });
+  $("signBack").addEventListener("click", function(){
+    var key=_backToLoad; showView("route");
+    if(key){   // back to the load this was started from, opened
+      Object.keys(_openLoads).forEach(function(k){ _openLoads[k]=false; }); _openLoads[key]=true;
+      renderMyLoads(_lastMyLoads);
+      var c=document.querySelector("#myLoadsList .ldcard.open"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
+    }
+  });
   // Download a copy of the document being signed to the driver's device. Prefers the signed version if the
   // driver has already signed; otherwise saves the original document they're about to sign.
   // Save a PDF from a phone or computer. On a phone the share sheet opens (Save to Files, Print, Mail, Messages): a PDF
@@ -2738,6 +2745,7 @@ window.__startApp=function(){
   // Paper BOL: photograph the BOL the receiver signed on paper. It goes up as that stop's finished POD (not to dispatch).
   function scanPaperBol(g, stopNum){
     _dispatchUpload=false; _paperUpload={ loadId:g.docs[0]&&g.docs[0].loadId, stop:stopNum||null, po:g.poNumber||"" }; pulledMeta=null; enterSign(null);
+    setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
     // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
@@ -2746,10 +2754,19 @@ window.__startApp=function(){
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
+    setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
   }
+  // Started from a load card (paper BOL photo / shipper's BOL scan)? Then the top-left button says "‹ Back to load" and
+  // returns to that load, opened — e.g. a driver who closes the camera without a photo (Brian 12/9). Otherwise "🏠 Home".
+  var _backToLoad=null;
+  function setBackToLoad(key){
+    _backToLoad=key||null;
+    if($("signBack")) $("signBack").textContent = _backToLoad ? "‹ Back to load" : "🏠 Home";
+  }
   function enterSign(stop){
+    setBackToLoad(null);   // callers that start from a load set it again right after
     _reup=null;   // leaving any re-shoot flow
     currentStop=stop;
     $("signCtx").textContent = stop ? ("Delivering · Stop "+stop.n+" — "+stop.name) : "One-off document";
