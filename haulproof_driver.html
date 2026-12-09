@@ -992,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09e";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09f";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -2033,7 +2033,7 @@ window.__startApp=function(){
         else if(noDoc && !ready.length && !waiting.length){
           sec("Paperwork");
           var sc=slot("2px 0 8px");
-          sc.innerHTML='<button class="btn primary sm" type="button">📷 Scan the shipper\'s BOL</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">At pickup: photograph every page. Dispatch sets it up and it comes back here to sign at delivery.</div>';
+          sc.innerHTML='<button class="btn primary sm" type="button">📷 Scan the shipper\'s BOL</button>';   // (no small print — Brian 12/9)
           sc.querySelector("button").addEventListener("click", function(){ scanBolFor(g); });
         }
         markNextStep(body);
