@@ -574,7 +574,6 @@
     <div class="pullcard hide" id="myLoadsCard" style="border:2px solid var(--driver-line,var(--primary));">
       <div class="pulltitle">📋 Your loads <span id="myLoadsCount" style="color:var(--muted);font-weight:600;font-size:12px;"></span></div>
       <div id="myLoadsList"></div>
-      <div class="pullnote">Loads dispatch assigned to you — tap a load to open it, check in and sign.</div>
     </div>
     <button class="btn primary block" id="dispatchBtn" type="button" style="margin:0 0 24px;padding:14px 16px;font-size:16px;font-weight:800;border-radius:14px;">📤 Upload BOL for dispatch to set up</button>
     <button class="btn ghost block" id="oneoffBtn" type="button" style="display:none !important;margin-bottom:12px;">✍ Upload &amp; build/sign it myself</button>
@@ -993,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09b";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09c";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
