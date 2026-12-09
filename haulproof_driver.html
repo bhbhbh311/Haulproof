@@ -992,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09f";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09g";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1550,7 +1550,11 @@ window.__startApp=function(){
   // reset the PIN): forget it and show the PIN screen. Queued uploads stay queued and go once the PIN is entered.
   (function(){
     var _f=window.fetch; if(!_f||_f.__hpPin) return;
+    // Every request with this driver's link also carries this phone's own random id (X-Driver-Device), so HaulProof
+    // can tell dispatch when one link is used on more than one device (PINs are off).
+    function devId(){ try{ var v=localStorage.getItem("hp_device"); if(!v){ v=(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)).slice(0,32); localStorage.setItem("hp_device",v); } return v; }catch(e){ return ""; } }
     var wrapped=function(input, init){
+      try{ var hh=init&&init.headers; if(hh && typeof hh==="object" && !(typeof Headers!=="undefined" && hh instanceof Headers) && (hh["X-Api-Key"]||hh["x-api-key"])){ var dv=devId(); if(dv) hh["X-Driver-Device"]=dv; } }catch(_){}
       return _f.apply(this, arguments).then(function(res){
         try{
           var h=(init&&init.headers)||{};
