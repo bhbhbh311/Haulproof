@@ -1228,6 +1228,19 @@ const TOOLS = [
       await api(user, 'POST', '/api/loads/' + d.load.id + '/assign-driver', { json: { driverId: drv.id, truck, trailer } });
       return Object.assign({ assigned: driverLabel(drv) }, loadDetail(await api(user, 'GET', '/api/loads/' + d.load.id), base));
     } },
+  { name: 'set_delivery_driver', title: 'Set a different delivery driver',
+    description: 'Relay load: one driver picks up, another delivers. Names the driver who takes over for delivery; the load stays on the pickup driver (the one already on the load) until they tap "Pickup complete", then moves to this driver\'s phone. The pickup time, GPS and photos stay recorded under the pickup driver. If the load is already picked up it is handed off right away. driver "" removes the delivery driver (one driver does the whole load). now: true hands it off immediately.',
+    inputSchema: { type: 'object', properties: { load: str('PO #, load #, or load id'), driver: str('Delivery driver name, phone, or id ("" to remove)'),
+      truck: str('Optional: the delivery driver\'s truck #'), trailer: str('Optional: trailer # if it changes'), now: { type: 'boolean', description: 'Hand off now, before pickup is tapped' } }, required: ['load', 'driver'] },
+    run: async (user, a, base) => {
+      needCompany(user);
+      const d = await resolveLoad(user, a.load);
+      const drv = String(a.driver || '').trim() ? await resolveDriver(user, a.driver, d.load) : null;
+      await api(user, 'POST', '/api/loads/' + d.load.id + '/delivery-driver', { json: { driverId: drv ? drv.id : '', truck: a.truck || '', trailer: a.trailer || '', now: !!a.now } });
+      const l = await api(user, 'GET', '/api/loads/' + d.load.id);
+      const ld = l.load || l;
+      return Object.assign({ delivery_driver: ld.deliveryDriverName || null, picked_up_by: ld.pickupDriverName || null, driver_now: ld.driverName || null }, loadDetail(l, base));
+    } },
 
   { name: 'attach_document', title: 'Attach a document',
     description: 'Attaches a BOL/POD PDF to a stop on a load, given as base64 (file_base64) or a public https link (file_url). The document lands as "needs signature setup": someone places the signature boxes in HaulProof (signature_setup_link) before the driver can sign it.',

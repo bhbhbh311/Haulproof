@@ -531,7 +531,13 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
     detail: 'Picked up by ' + (r.driver.name || 'driver') + where + photoNote, actor: (r.driver.name || 'Driver') });
   // Pickup complete = out of the pickup (when in/out times are on and no check-out was recorded yet).
   stoptimes.autoOut({ load, kind: 'pickup', at, gps, by: r.driver.name || 'Driver', source: 'pickup', fallbackOrgId: org });
-  res.json({ ok: true, pickedUpAt: at, pickedUpGps: gps, photoCount: allPhotos.length });
+  // Relay load: another driver delivers. Pickup complete hands the load to them (the pickup info stays on the load).
+  let handedOffTo = null;
+  if (load.deliveryDriverId && load.deliveryDriverId !== r.driver.id) {
+    try { handedOffTo = require('./loads').handOff(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), r.driver.name || 'Driver'); }
+    catch (e) { console.error('[hand-off]', load.id, e.message); }
+  }
+  res.json({ ok: true, pickedUpAt: at, pickedUpGps: gps, photoCount: allPhotos.length, handedOffTo });
   // Tell the customer's contacts who asked for it ("Picked up" email, per contact in the customer list). Only on the
   // first pickup tap — a re-tap or an Undo-and-redo doesn't email them again.
   if (!load.pickedUpAt && !load.pickupNoticeAt) emailPickupNotice(load, at, photoRefs).catch(e => console.error('[pickup notice]', load.id, e.message));

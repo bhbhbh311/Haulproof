@@ -992,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-09g";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09h";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1375,6 +1375,14 @@ window.__startApp=function(){
       if(n.kind==="reupload") return;
       var card=document.createElement("div");
       card.style.cssText="display:flex;align-items:center;gap:8px;background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);border-radius:10px;padding:8px 10px 8px 12px;margin:0 0 10px;font-size:13.5px;line-height:1.35;transition:opacity .5s;";
+      if(n.kind==="handoff"){   // relay load: this driver delivers after another driver picked up
+        card.style.background="var(--ok-soft,#e7f6ee)"; card.style.borderColor="var(--ok,#2e9e5b)"; card.style.color="var(--ok,#1e7a45)";
+        card.innerHTML='<div style="flex:1;min-width:0;"><b>🚚 '+esc(n.message||"A load was handed to you to deliver.")+'</b></div>';
+        var hx=document.createElement("button"); hx.type="button"; hx.textContent="✕"; hx.setAttribute("aria-label","Close");
+        hx.style.cssText="background:none;border:none;color:inherit;font-size:16px;font-weight:700;padding:2px 6px;cursor:pointer;";
+        hx.addEventListener("click", function(){ hideNotice(card); }); card.appendChild(hx); host.appendChild(card);
+        card._t=setTimeout(function(){ hideNotice(card); }, 60000); return;
+      }
       var who=n.actorName||n.actorEmail||"dispatch";
       var what = n.poNumber ? ('PO '+esc(n.poNumber)+' was removed by dispatch') : 'A document was removed by dispatch';
       card.innerHTML='<div style="flex:1;min-width:0;"><b>⚠ '+what+'</b> <a href="#" class="ntWho" style="color:inherit;font-size:12px;margin-left:4px;text-decoration:underline;">who?</a>'+
@@ -2283,6 +2291,8 @@ window.__startApp=function(){
       var pc=j.photoCount||0;
       renderPickedUp(container, loadId, j.pickedUpAt||Date.now(), j.pickedUpGps, pc);
       toast(pc?("Pickup recorded · "+pc+" photo"+(pc===1?"":"s")):(gps?"Pickup recorded with location":"Pickup recorded (no location this time)"));
+      // Relay load: another driver delivers it, so it leaves this phone now (the pickup stays recorded under this driver)
+      if(j.handedOffTo){ toast("Pickup recorded · handed to "+j.handedOffTo+" for delivery"); setTimeout(loadMyLoads, 2500); return; }
       if(drvFieldOn("stopTimes")) loadMyLoads();   // show the automatic pickup check-out + the delivery check-ins
     }catch(e){ btn.disabled=false; btn.textContent=_t; toast("Couldn't save pickup — try again"); }
   }

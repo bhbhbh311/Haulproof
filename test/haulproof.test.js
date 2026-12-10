@@ -169,6 +169,51 @@ test('a load given to a driver shows on their phone before any paperwork, with i
   assert.equal(mine.length, 0, 'a signed load drops off the list');
 });
 
+test('relay load: one driver picks up, another delivers; pickup info stays and the load moves phones at Pickup complete', async () => {
+  const api = await login('ship@test.example');
+  const a = (await api('POST', '/api/drivers', { name: 'Relay Pickup Pat' })).body.driver;
+  const b = (await api('POST', '/api/drivers', { name: 'Relay Delivery Dee' })).body.driver;
+  const drvA = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(a.id).token);
+  const drvB = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(b.id).token);
+  const l = (await api('POST', '/api/loads', { poNumber: 'RELAY-1' })).body.load;
+  assert.equal((await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: b.id })).status, 400, 'pickup driver first');
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: a.id, truck: '11' })).status, 200);
+  assert.equal((await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: a.id })).status, 400, 'not the same driver');
+  const p = pod(shipper, l.id, 'prepared');
+  db.prepare('UPDATE pods SET assignedDriverId = ? WHERE id = ?').run(a.id, p);
+  const set = await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: b.id, truck: '22' });
+  assert.equal(set.status, 200); assert.equal(set.body.load.deliveryDriverName, 'Relay Delivery Dee'); assert.equal(set.body.load.assignedDriverId, a.id, 'still the pickup driver');
+  assert.ok((await drvA('GET', '/api/drivers/my-loads')).body.loads.some(x => x.loadId === l.id), 'on the pickup driver’s phone');
+  assert.ok(!(await drvB('GET', '/api/drivers/my-loads')).body.loads.some(x => x.loadId === l.id), 'not on the delivery driver’s phone yet');
+  const pu = await drvA('POST', `/api/drivers/my-loads/${l.id}/pickup`, { gps: { lat: 35.7, lng: -89.9 } });
+  assert.equal(pu.status, 200); assert.equal(pu.body.handedOffTo, 'Relay Delivery Dee');
+  const row = db.prepare('SELECT * FROM loads WHERE id = ?').get(l.id);
+  assert.equal(row.assignedDriverId, b.id); assert.equal(row.driverName, 'Relay Delivery Dee'); assert.equal(row.truck, '22');
+  assert.equal(row.pickupDriverId, a.id); assert.equal(row.pickupDriverName, 'Relay Pickup Pat'); assert.equal(row.pickupTruck, '11');
+  assert.ok(row.pickedUpAt && row.pickedUpGps, 'pickup time and GPS kept'); assert.equal(row.deliveryDriverId, null);
+  assert.equal(db.prepare('SELECT assignedDriverId FROM pods WHERE id = ?').get(p).assignedDriverId, b.id, 'the stop’s document moved too');
+  assert.ok(!(await drvA('GET', '/api/drivers/my-loads')).body.loads.some(x => x.loadId === l.id), 'gone from the pickup driver’s phone');
+  const mineB = (await drvB('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === l.id);
+  assert.ok(mineB && mineB.pickedUpAt, 'on the delivery driver’s phone, already picked up');
+  assert.ok((await drvB('GET', '/api/drivers/notices')).body.notices.some(n => n.kind === 'handoff' && /Relay Pickup Pat picked it up/.test(n.message)));
+  assert.ok(db.prepare(`SELECT 1 FROM load_events WHERE loadId = ? AND detail LIKE 'Picked up by Relay Pickup Pat%'`).get(l.id), 'pickup history under the pickup driver');
+  assert.ok(db.prepare(`SELECT 1 FROM load_events WHERE loadId = ? AND detail LIKE 'Handed off for delivery: Relay Pickup Pat → Relay Delivery Dee%'`).get(l.id));
+});
+
+test('relay load: dispatch can hand off now, and removing the delivery driver keeps one driver on it', async () => {
+  const api = await login('ship@test.example');
+  const a = (await api('POST', '/api/drivers', { name: 'Relay Two A' })).body.driver;
+  const b = (await api('POST', '/api/drivers', { name: 'Relay Two B' })).body.driver;
+  const l = (await api('POST', '/api/loads', { poNumber: 'RELAY-2' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: a.id });
+  await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: b.id });
+  const off = await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: '' });
+  assert.equal(off.status, 200); assert.equal(off.body.load.deliveryDriverId, null); assert.equal(off.body.load.assignedDriverId, a.id);
+  await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: b.id });
+  const now = await api('POST', `/api/loads/${l.id}/delivery-driver`, { driverId: b.id, now: true });
+  assert.equal(now.status, 200); assert.equal(now.body.load.assignedDriverId, b.id); assert.equal(now.body.load.pickupDriverName, 'Relay Two A');
+});
+
 test('signature layouts: a load with no customer saves and reuses the company layout', async () => {
   const api = await login('ship@test.example');
   const a = (await api('POST', '/api/loads', { poNumber: 'LAY-1' })).body.load, b = (await api('POST', '/api/loads', { poNumber: 'LAY-2' })).body.load;
@@ -1210,6 +1255,14 @@ test('connector: a broker creates a load with an approved carrier and that carri
   const ad = await call('assign_driver', { load: 'CAR-2', driver: '555-0109' });
   assert.equal(ad.err, false, JSON.stringify(ad.out));
   assert.equal(db.prepare('SELECT assignedDriverId FROM loads WHERE poNumber = ?').get('CAR-2').assignedDriverId, drvId);
+  // relay: a second carrier driver delivers
+  const drv2 = id();
+  db.prepare("INSERT INTO drivers (id, orgId, name, phone, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,?,1,1,?)").run(drv2, c2, 'Roster Sue', '5550110', 'tok_' + crypto.randomBytes(8).toString('hex'), Date.now());
+  const sd = await call('set_delivery_driver', { load: 'CAR-2', driver: 'Roster Sue', truck: '77' });
+  assert.equal(sd.err, false, JSON.stringify(sd.out));
+  assert.equal(sd.out.delivery_driver, 'Roster Sue'); assert.equal(sd.out.driver_now, 'Roster Bob');
+  const rm = await call('set_delivery_driver', { load: 'CAR-2', driver: '' });
+  assert.equal(rm.err, false, JSON.stringify(rm.out)); assert.equal(rm.out.delivery_driver, null);
 });
 
 test('connector: change a driver — rename, new phone, reset PIN; the link stays the same', async () => {
