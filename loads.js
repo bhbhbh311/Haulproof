@@ -77,7 +77,18 @@ function loadOut(l, req) {
   const asCust = carrierSeesAsCustomer(req, l);
   if (asCust) o = Object.assign(o === l ? { ...l } : o, { customer: asCust, customerName: asCust, customerId: null });
   const nv = l.lastNote ? notes.visibleNote(l, notes.viewerOrg(req)) : { lastNote: null, lastNoteAt: null, lastNoteBy: null, noteCount: 0 };
-  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined, stopInfo: undefined, loadInfo: loadinfo.parse(l.stopInfo), samsaraState: undefined, samsaraPos: loadinfo.parse(l.samsaraPos), openIssue: openIssueFor(l.id) });
+  return Object.assign(o === l ? { ...l } : o, nv, { lastNoteOrg: undefined, stopInfo: undefined, loadInfo: loadinfo.parse(l.stopInfo), samsaraState: undefined, samsaraPos: loadinfo.parse(l.samsaraPos), openIssue: openIssueFor(l.id), driverPhone: driverPhoneFor(l.assignedDriverId) });
+}
+// The assigned driver's cell, shown beside their name on the load and in the loads list ("417-555-1234").
+let _drvPhoneStmt = null;
+function driverPhoneFor(driverId) {
+  if (!driverId) return null;
+  try {
+    _drvPhoneStmt = _drvPhoneStmt || db.prepare(`SELECT phone FROM drivers WHERE id = ?`);
+    const r = _drvPhoneStmt.get(driverId); const raw = (r && r.phone) || null;
+    const n = String(raw || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+    return n.length === 10 ? n.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') : raw;
+  } catch (e) { return null; }
 }
 // The newest unresolved driver "Report an issue" on a load (breakdown, accident…), for the red flag in the list.
 let _openIssueStmt = null;

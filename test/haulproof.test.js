@@ -1729,3 +1729,14 @@ test('picked-up email: only the customer contacts who asked for it, once per loa
   assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 200);
   n = await notices(); assert.equal(n.length, 1);
 });
+
+test('the assigned driver\'s phone shows on the load and in the loads list', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Phone Shown Driver', phone: '(417) 555-0142' })).body.driver;
+  const l = (await api('POST', '/api/loads', { poNumber: 'DPH-1' })).body.load;
+  assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.driverPhone, null, 'no driver, no phone');
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.driverPhone, '417-555-0142');
+  const listed = ((await api('GET', '/api/loads')).body.results || []).find(x => x.id === l.id);
+  assert.equal(listed && listed.driverPhone, '417-555-0142');
+});

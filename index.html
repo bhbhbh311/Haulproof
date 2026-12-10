@@ -4930,7 +4930,7 @@
           <td>${laneCell(l.origin, l.pickupAt)}</td><td>${laneCell(l.destination, l.deliveryDate)}</td>
           <td>${ownTruck(l) ? ownTruckTag(l) : (esc(l.carrierName) || '<span style="color:var(--muted)">— none —</span>')}</td>
           <td class="ldDrvCell" data-id="${l.id}">${l.driverName
-            ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
+            ? `${esc(l.driverName)}${l.truck ? ' / ' + esc(l.truck) : ''}${l.driverPhone ? `<div style="font-size:11.5px;margin-top:2px;"><a href="tel:${esc(l.driverPhone)}" style="color:var(--muted);" title="Call or text the driver">${esc(l.driverPhone)}</a></div>` : ''}${canSetDrv && !l.complete ? ` <button type="button" class="ghost ldDrvX" data-id="${l.id}" data-name="${esc(l.driverName)}" title="Remove driver: the load leaves their phone" aria-label="Remove driver" style="padding:1px 7px;font-size:12px;margin-left:4px;line-height:1.4;">✕</button>` : ''}`
             : (noDriver(l) ? `<span class="ldNoDrv" title="Nobody is on this load yet, so it isn't on a driver's phone">⚠ No driver</span>` : '')
               + (canSetDrv && !l.complete ? `<button type="button" class="${noDriver(l) ? '' : 'ghost '}ldDrvAdd" data-id="${l.id}" data-carrier="${esc(l.carrierId || '')}" style="padding:3px 9px;font-size:12px;">＋ Driver</button>` : (noDriver(l) ? '' : '—'))}</td>
           <td>${loadStatusChip(l)}${pickupBadge(l)}${l.openIssue ? `<div style="margin-top:3px;"><span title="${esc(l.openIssue.note || '')}" style="display:inline-block;background:#fdecea;color:#b42318;border:1px solid #f3b4ae;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:700;">⚠️ ${esc((ISSUE_LABELS[l.openIssue.kind] || 'Issue'))} reported</span></div>` : ''}${l.lastNote ? `<div class="ldNote">${noteLine(l)}</div>` : ''}</td>
@@ -5568,7 +5568,7 @@
     rows.push(['Carrier / broker', asg.length ? asg.join(' · ')
       : (ownTruck(curLoad) ? ownTruckTag(curLoad) + ' ' + esc(curLoad.driverName) : '<span class="ld-missing">Not assigned</span>')]);
     const drv = curLoad.driverName
-      ? (esc(curLoad.driverName) + (curLoad.truck ? (' · Truck ' + esc(curLoad.truck)) : '') + (curLoad.trailer ? (' · Trailer ' + esc(curLoad.trailer)) : '')
+      ? (esc(curLoad.driverName) + (curLoad.driverPhone ? ' · <a href="tel:' + esc(curLoad.driverPhone) + '" style="color:var(--primary);font-weight:600;" title="Call or text the driver">' + esc(curLoad.driverPhone) + '</a>' : '') + (curLoad.truck ? (' · Truck ' + esc(curLoad.truck)) : '') + (curLoad.trailer ? (' · Trailer ' + esc(curLoad.trailer)) : '')
         + ' <button id="ldRemoveDriver" type="button" class="ghost" title="Take this driver off the load — it leaves their phone" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Remove driver</button>'
         + ldDriverLinkHtml())
       : '<span class="ld-missing">Not set</span>';
