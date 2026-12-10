@@ -1700,6 +1700,7 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   const robots = await (await fetch(B + '/robots.txt')).text();
   assert.match(robots, /^Disallow: \/$/m); assert.match(robots, /^Allow: \/\$$/m); assert.match(robots, /^Allow: \/request\$$/m);
   assert.match(robots, /^Sitemap: https:\/\/haulproofepod\.com\/sitemap\.xml$/m);
+  assert.match(robots, /^Allow: \/sitemap\.xml\$$/m);   // Google won't read a sitemap that robots.txt blocks
   assert.doesNotMatch(robots, /Allow: \/(app|driver|prepare|api)/);
   const r = await fetch(B + '/sitemap.xml'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /xml/);
   const xml = await r.text();

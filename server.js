@@ -582,7 +582,9 @@ app.get('/help', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.send
 const SITE = 'https://haulproofepod.com';
 const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms'];
 app.get('/robots.txt', (_req, res) => {
-  res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`), 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
+  res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`),
+    // Google also checks robots.txt before reading the sitemap itself (12/9: "blocked by robots.txt"), and the icons the pages show
+    'Allow: /sitemap.xml$', 'Allow: /icons/', 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
 });
 app.get('/sitemap.xml', (_req, res) => {
   res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
