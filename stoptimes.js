@@ -136,4 +136,29 @@ function dispatchSet({ load, kind, stopNumber, inAt, outAt, actor }) {
   return out(row(load.id, k));
 }
 
-module.exports = { enabledFor, listFor, mapFor, driverMark, driverUndo, autoOut, clearAutoOut, dispatchSet };
+// A time read from the truck's own GPS (Samsara): fills only an empty time in or time out — a driver tap or a
+// dispatch correction always wins. Returns true when something was recorded.
+function systemMark({ load, kind, stopNumber, inAt, outAt, gps, by, source, note }) {
+  const k = stopKey(kind, stopNumber);
+  if (!k || !load) return false;
+  const cur = ensureRow(load.id, k), now = Date.now(), gj = gpsJson(gps);
+  let did = false;
+  const { fmtCT } = require('./checkon');
+  if (inAt && !cur.inAt) {
+    db.prepare(`UPDATE stop_times SET inAt = ?, inGps = ?, inBy = ?, updatedAt = ? WHERE id = ?`).run(inAt, gj, by, now, cur.id);
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'checked_in',
+      detail: '🛰️ Arrived at ' + stopLabel(k) + ' ' + fmtCT(inAt) + ' (' + by + ')' + (note ? ' ' + note : ''), actor: source || 'system' });
+    did = true;
+  }
+  const r = row(load.id, k);
+  if (outAt && !r.outAt && r.inAt && outAt >= r.inAt) {
+    db.prepare(`UPDATE stop_times SET outAt = ?, outGps = ?, outBy = ?, outSource = ?, updatedAt = ? WHERE id = ?`).run(outAt, gj, by, source || 'system', now, cur.id);
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'checked_out',
+      detail: '🛰️ Left ' + stopLabel(k) + ' ' + fmtCT(outAt) + ' (' + by + ')' + (note ? ' ' + note : ''), actor: source || 'system' });
+    did = true;
+  }
+  return did;
+}
+function rowFor(loadId, kind, stopNumber) { const k = stopKey(kind, stopNumber); return k ? (row(loadId, k) || null) : null; }
+
+module.exports = { enabledFor, listFor, mapFor, driverMark, driverUndo, autoOut, clearAutoOut, dispatchSet, systemMark, rowFor };

@@ -1489,6 +1489,24 @@
           <input id="ldTrack" type="url" maxlength="1000" placeholder="https://cloud.samsara.com/…" style="flex:1;min-width:220px;">
           <button type="button" id="ldTrackSave">Save link</button><span id="ldTrackMsg" style="font-size:13px;font-weight:600;"></span>
         </div>
+        <div id="ldSam" class="hide" style="margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;">
+          <div style="font-weight:800;font-size:14px;">🛰️ Samsara truck GPS</div>
+          <div id="ldSamPos" style="font-size:13.5px;margin-top:4px;"></div>
+          <div id="ldSamPick" class="hide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+            <select id="ldSamVeh" style="min-width:200px;"><option value="">Pick the truck…</option></select>
+            <button type="button" id="ldSamSave">Use this truck</button>
+            <button type="button" id="ldSamClear" class="ghost hide">Stop tracking</button>
+          </div>
+          <div id="ldSamConnect" class="hide" style="margin-top:8px;">
+            <p class="sub" style="margin:0 0 6px;font-size:12.5px;">If this carrier uses Samsara, HaulProof can fill in arrive and leave times at each stop from the truck's GPS, at no charge. Ask the carrier to make a read-only token in Samsara (Settings › API Tokens, with “Read Vehicles” and “Read Vehicle Statistics”) and paste it here. It's used only on your loads with this carrier.</p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input id="ldSamTok" type="password" autocomplete="off" placeholder="samsara_api_…" style="flex:1;min-width:220px;">
+              <button type="button" id="ldSamTokSave">Connect</button>
+            </div>
+          </div>
+          <div id="ldSamTokInfo" class="sub hide" style="font-size:12px;margin-top:6px;"></div>
+          <span id="ldSamMsg" style="font-size:13px;font-weight:600;"></span>
+        </div>
       </div>
       <div class="ld-editonly hide" style="margin-top:22px;padding-top:16px;border-top:1px solid var(--line);">
         <div id="ldSubsToggle" style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;">
@@ -3440,9 +3458,62 @@
     $('ldTrackEdit').classList.toggle('hide', !canEdit); $('ldTrackHelp').classList.toggle('hide', !canEdit);
     $('ldTrackOpen').classList.toggle('hide', !url);
     if (url) { $('ldTrackLink').href = url; let h = ''; try { h = new URL(url).hostname.replace(/^www\./, ''); } catch (e) {} $('ldTrackSite').textContent = /samsara\.com$/i.test(h) ? '(Samsara)' : (h ? '(' + h + ')' : ''); }
-    $('ldTrackSection').classList.toggle('hide', !canEdit && !url);
+    $('ldTrackSection').classList.toggle('hide', !canEdit && !url && !curLoad.samsaraVehicleName);
     $('ldTrackMsg').textContent = '';
+    renderLdSam();
   }
+  // Samsara: the carrier's truck GPS fills in arrive/leave times (samsara.js). Shown when the load has a carrier.
+  var _samCache = { id: null, at: 0, d: null };
+  const _samTime = ms => ms ? new Date(ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  async function renderLdSam(force) {
+    const box = $('ldSam'); if (!box) return;
+    if (!curLoad || !curLoad.carrierId) { box.classList.add('hide'); return; }
+    const id = curLoad.id;
+    let d = _samCache.id === id && !force && Date.now() - _samCache.at < 60000 ? _samCache.d : null;
+    if (!d) { try { d = await api('/api/samsara/loads/' + encodeURIComponent(id) + '?vehicles=1'); } catch (e) { box.classList.add('hide'); return; } _samCache = { id, at: Date.now(), d }; }
+    if (!curLoad || curLoad.id !== id) return;
+    if (!d.connected && !d.canConnect) { box.classList.add('hide'); return; }
+    box.classList.remove('hide');
+    const p = d.pos, posEl = $('ldSamPos');
+    if (d.vehicleName) {
+      let t = 'Truck: ' + d.vehicleName + (d.how === 'auto' ? ' (matched from the Truck #)' : '');
+      if (p) {
+        const mins = Math.round((Date.now() - p.at) / 60000);
+        t += ' · ' + (p.place ? 'near ' + p.place : p.lat.toFixed(4) + ', ' + p.lng.toFixed(4)) + ' · ' + (mins < 1 ? 'just now' : mins < 120 ? mins + ' min ago' : _samTime(p.at));
+        if (p.next) t += ' · ' + (p.next.approx ? '~' : '') + (p.next.miles < 10 ? p.next.miles.toFixed(1) : Math.round(p.next.miles)) + ' mi to ' + p.next.label + (p.next.etaAt ? ', ETA about ' + _samTime(p.next.etaAt) : '');
+      } else t += ' · waiting for its first location';
+      posEl.textContent = t;
+    } else posEl.textContent = d.connected ? 'No truck picked yet. HaulProof matches it from the Truck # on the load, or pick it here.' : '';
+    const canEdit = !!d.canConnect || (user && ['admin','dispatcher','superadmin'].includes(user.role) && d.connected);
+    $('ldSamPick').classList.toggle('hide', !(d.connected && canEdit));
+    $('ldSamClear').classList.toggle('hide', !d.vehicleId);
+    const sel = $('ldSamVeh');
+    if (d.connected && document.activeElement !== sel) {
+      sel.innerHTML = '';
+      const o0 = document.createElement('option'); o0.value = ''; o0.textContent = (d.vehicles || []).length ? 'Pick the truck…' : (d.vehiclesError || 'No trucks found'); sel.appendChild(o0);
+      (d.vehicles || []).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).forEach(v => { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name + (v.plate ? ' (' + v.plate + ')' : ''); sel.appendChild(o); });
+      sel.value = d.vehicleId || '';
+    }
+    $('ldSamConnect').classList.toggle('hide', !!d.connected || !d.canConnect);
+    const ti = $('ldSamTokInfo');
+    if (d.connected && d.token) { ti.classList.remove('hide'); ti.textContent = 'Connected with token …' + (d.token.last4 || '') + (d.token.error ? ' · ⚠️ ' + d.token.error : (d.token.okAt ? ' · last answered ' + _samTime(d.token.okAt) : '')); ti.style.color = d.token.error ? 'var(--bad)' : ''; }
+    else ti.classList.add('hide');
+  }
+  if ($('ldSamSave')) $('ldSamSave').onclick = async () => {
+    if (!curLoad) return; const msg = $('ldSamMsg'), v = $('ldSamVeh').value; if (!v) return; msg.style.color = ''; msg.textContent = 'Saving…';
+    try { await api('/api/samsara/loads/' + encodeURIComponent(curLoad.id) + '/vehicle', { method: 'PUT', body: JSON.stringify({ vehicleId: v }) }); msg.style.color = 'var(--ok)'; msg.textContent = '✓ Tracking this truck'; await renderLdSam(true); loadHistory(curLoad.id); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not save'; }
+  };
+  if ($('ldSamClear')) $('ldSamClear').onclick = async () => {
+    if (!curLoad || !confirm('Stop reading this truck\'s GPS on this load?')) return; const msg = $('ldSamMsg');
+    try { await api('/api/samsara/loads/' + encodeURIComponent(curLoad.id) + '/vehicle', { method: 'PUT', body: JSON.stringify({ vehicleId: '' }) }); msg.textContent = ''; await renderLdSam(true); loadHistory(curLoad.id); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not save'; }
+  };
+  if ($('ldSamTokSave')) $('ldSamTokSave').onclick = async () => {
+    if (!curLoad || !curLoad.carrierId) return; const msg = $('ldSamMsg'), inp = $('ldSamTok'); if (!inp.value.trim()) return; msg.style.color = ''; msg.textContent = 'Checking the token with Samsara…';
+    try { const r = await api('/api/samsara/carriers/' + encodeURIComponent(curLoad.carrierId), { method: 'PUT', body: JSON.stringify({ token: inp.value.trim(), orgId: curLoad.orgId }) }); inp.value = ''; msg.style.color = 'var(--ok)'; msg.textContent = '✓ Connected · ' + (r.trucks || 0) + ' trucks on their Samsara'; await renderLdSam(true); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not connect'; }
+  };
   if ($('ldTrackSave')) $('ldTrackSave').onclick = async () => {
     if (!curLoad) return; const msg = $('ldTrackMsg'); msg.style.color = ''; msg.textContent = 'Saving…';
     try { const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/tracking', { method: 'PUT', body: JSON.stringify({ trackingUrl: $('ldTrack').value }) });
@@ -8775,6 +8846,7 @@
     if (document.querySelector('.histOverlay:not(.hide)')) return false;
     const sw = $('setupWizard'); if (sw && !sw.classList.contains('hide')) return false;
     if (window._rcReading) return false;   // a rate con is being read into Load info
+    if ($('ldSamTok') && $('ldSamTok').value) return false;   // a Samsara token typed in, not saved yet
     // A document being read, split or cropped — a reload would close it (someone can read a BOL for 2+ minutes).
     for (const id of ['docViewer', 'splitModal', 'cropModal', 'noteModal', 'shFindRes']) { const m = $(id); if (m && !m.classList.contains('hide')) return false; }
     if (typeof ldPicked !== 'undefined' && ldPicked.length) return false;   // files picked for a stop, not uploaded yet
