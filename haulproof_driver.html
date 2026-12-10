@@ -151,20 +151,23 @@
   .pulltitle{font-weight:700;font-size:14px;margin-bottom:9px;}
   /* Your loads: each load is its own card. The card shows the PO + a one-line status; tapping it opens the
      load to show its actions (sign, pickup, check in/out) and times. */
-  .ldcard{border:1px solid var(--line-strong);border-radius:12px;background:var(--surface-2);margin-bottom:10px;overflow:hidden;}
-  .ldcard.open{border-color:var(--driver-line);box-shadow:0 0 0 1px var(--driver-line);background:var(--surface);}
-  .ldcard.reup{border-left:4px solid var(--bad);}
+  /* Each load is its own clearly outlined box with space between (Brian 12/9: loads ran together on the phone). */
+  .ldcard{border:2px solid var(--primary);border-radius:12px;background:var(--surface-2);margin-bottom:16px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.12);}
+  .ldcard:last-child{margin-bottom:4px;}
+  .ldcard.open{border-color:var(--driver-line);box-shadow:0 0 0 1px var(--driver-line),0 2px 8px rgba(0,0,0,.12);background:var(--surface);}
+  .ldcard.reup{border-color:var(--bad);}
   .ldhead{display:flex;align-items:center;gap:10px;padding:11px 12px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
   .ldhead.static{cursor:default;}
   .ldpo{font-weight:700;font-family:"IBM Plex Mono",monospace;font-size:14px;overflow-wrap:anywhere;}
   .ldlane{font-weight:600;font-size:14px;margin-top:2px;overflow-wrap:anywhere;}
   .ldsub{color:var(--muted);font-size:13px;}
   .ldstat{font-size:12px;font-weight:700;margin-top:3px;}
-  .ldmode{display:inline-block;font-size:11.5px;font-weight:700;margin-top:4px;padding:2px 8px;border-radius:999px;}
+  .ldmode{display:inline-block;font-size:14px;font-weight:700;margin-top:5px;padding:3px 10px;border-radius:999px;}
   .ldmode.paper{background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-line);}
   .ldmode.epod{background:var(--primary-soft,#e8efff);color:var(--primary);border:1px solid var(--primary);}
-  .ldchev{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--primary-soft);color:var(--primary);font-weight:800;font-size:20px;line-height:1;transition:transform .15s;}
-  .ldcard.open .ldchev{transform:rotate(90deg);}
+  /* "Open ›" / "Close" button on each load, so it's plain what to tap (replaces the bare › arrow). */
+  .ldchev{flex:none;border-radius:999px;padding:7px 12px;background:var(--primary);color:#fff;font-weight:800;font-size:13px;line-height:1;white-space:nowrap;}
+  .ldcard.open .ldchev{background:var(--primary-soft);color:var(--primary);}
   .ldbody{border-top:1px solid var(--line);padding:10px 12px 6px;}
   .ldbody .btn.sm{width:100%;}
   .ldsec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:8px 0 4px;}
@@ -423,8 +426,8 @@
   :root:not([data-theme="light"]) h1{ font-size:25px; }
   :root:not([data-theme="light"]) .ldpo{ font-family:"Fraunces",Georgia,serif; font-weight:700; font-size:17px; letter-spacing:.01em; }
   :root:not([data-theme="light"]) .pill, :root:not([data-theme="light"]) .rprog, :root:not([data-theme="light"]) .sstat{ font-family:"JetBrains Mono",monospace; }
-  :root:not([data-theme="light"]) .ldcard{ border-radius:14px; border-color:rgba(176,201,255,.18); border-top:3px solid var(--primary); }
-  :root:not([data-theme="light"]) .ldcard.reup{ border-top-color:var(--bad); }
+  :root:not([data-theme="light"]) .ldcard{ border-radius:14px; border:2px solid var(--primary); box-shadow:0 6px 16px rgba(0,0,0,.35); }
+  :root:not([data-theme="light"]) .ldcard.reup{ border-color:var(--bad); }
   :root:not([data-theme="light"]) .bar{ border-bottom:1px solid rgba(176,201,255,.14); }
 </style>
 <!-- hp-deploy-retry: the same copy is in index.html, prepare.html and haulproof_driver.html (test/deployretry.test.js checks) -->
@@ -571,7 +574,6 @@
     <div class="pullcard hide" id="myLoadsCard" style="border:2px solid var(--driver-line,var(--primary));">
       <div class="pulltitle">📋 Your loads <span id="myLoadsCount" style="color:var(--muted);font-weight:600;font-size:12px;"></span></div>
       <div id="myLoadsList"></div>
-      <div class="pullnote">Loads dispatch assigned to you — tap a load to open it, check in and sign.</div>
     </div>
     <button class="btn primary block" id="dispatchBtn" type="button" style="margin:0 0 24px;padding:14px 16px;font-size:16px;font-weight:800;border-radius:14px;">📤 Upload BOL for dispatch to set up</button>
     <button class="btn ghost block" id="oneoffBtn" type="button" style="display:none !important;margin-bottom:12px;">✍ Upload &amp; build/sign it myself</button>
@@ -990,7 +992,7 @@ window.__startApp=function(){
   try{ var _savedLbl=lsGet("hp_labels",null); if(_savedLbl) setTimeout(function(){ applyDrvLabels(_savedLbl); },0); }catch(e){}
   function reqForLoad(loadId){ var d=(_lastMyLoads||[]).find(function(x){ return x.loadId===loadId && x.req; }); return d?d.req:null; }
   // PIN unlock: an opaque value the server hands back once the correct PIN is entered, tied to this link.
-  var APP_BUILD="2026-12-08a";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
+  var APP_BUILD="2026-12-09g";   // sent with every upload so dispatch can see (in the load history) which build a driver is on
   function currentKey(){ return (loadCfg().apikey||"").trim(); }
   // The unlock is also kept in a year-long cookie: an iPhone copies cookies (not storage) into a home-screen app when
   // it's added, so the installed app opens straight to the loads instead of asking for a PIN the driver never made.
@@ -1223,7 +1225,14 @@ window.__startApp=function(){
   }
   $("cloudPill").addEventListener("click", function(){ showView("outbox"); });
   $("obBack").addEventListener("click", function(){ showView("route"); });
-  $("signBack").addEventListener("click", function(){ showView("route"); });
+  $("signBack").addEventListener("click", function(){
+    var key=_backToLoad; showView("route");
+    if(key){   // back to the load this was started from, opened
+      Object.keys(_openLoads).forEach(function(k){ _openLoads[k]=false; }); _openLoads[key]=true;
+      renderMyLoads(_lastMyLoads);
+      var c=document.querySelector("#myLoadsList .ldcard.open"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
+    }
+  });
   // Download a copy of the document being signed to the driver's device. Prefers the signed version if the
   // driver has already signed; otherwise saves the original document they're about to sign.
   // Save a PDF from a phone or computer. On a phone the share sheet opens (Save to Files, Print, Mail, Messages): a PDF
@@ -1310,7 +1319,8 @@ window.__startApp=function(){
   $("drvBadge").addEventListener("click", function(){ showView("route"); showWelcome(); });
 
   /* ============ start-up: identity + optional PIN ============ */
-  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); showWelcomeDaily(); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadNotices(); } maybeOfferHomeScreen(); }
+  // No greeting pop-up on open any more (Brian 12/9) — the app goes straight to the loads. Tapping the driver badge still shows it.
+  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadNotices(); } maybeOfferHomeScreen(); }
   // "Add HaulProof to your home screen" — offered once, from the second day the driver opens the app (not on the very
   // first open, which is busy enough). Android: the browser's own install prompt. iPhone: a one-line how-to.
   var _a2hsEvt=null;
@@ -1540,7 +1550,11 @@ window.__startApp=function(){
   // reset the PIN): forget it and show the PIN screen. Queued uploads stay queued and go once the PIN is entered.
   (function(){
     var _f=window.fetch; if(!_f||_f.__hpPin) return;
+    // Every request with this driver's link also carries this phone's own random id (X-Driver-Device), so HaulProof
+    // can tell dispatch when one link is used on more than one device (PINs are off).
+    function devId(){ try{ var v=localStorage.getItem("hp_device"); if(!v){ v=(Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2)).slice(0,32); localStorage.setItem("hp_device",v); } return v; }catch(e){ return ""; } }
     var wrapped=function(input, init){
+      try{ var hh=init&&init.headers; if(hh && typeof hh==="object" && !(typeof Headers!=="undefined" && hh instanceof Headers) && (hh["X-Api-Key"]||hh["x-api-key"])){ var dv=devId(); if(dv) hh["X-Driver-Device"]=dv; } }catch(_){}
       return _f.apply(this, arguments).then(function(res){
         try{
           var h=(init&&init.headers)||{};
@@ -1903,24 +1917,23 @@ window.__startApp=function(){
         if(reup.length){ stat="📷 Dispatch asked you to re-shoot page "+(reup[0].rejectedPage||""); statColor="var(--bad)"; }
         else if(!canOpen){ stat=""; sub="Sent to dispatch — they'll set it up"; }
         else if(timesOn && atDel){ stat="🕘 At "+((total>1||ready.length>1)?("stop "+atDel.sn):"delivery")+" since "+timeStr(new Date(atDel.at)); statColor="var(--primary)"; }
-        else if(puAt){ stat="🚚 Picked up "+timeStr(new Date(puAt)); statColor="var(--ok)"; }
+        else if(puAt){ stat=""; }   // "Picked up 10:32 AM" left off the closed card for now (Brian 12/9: less to read)
         else if(timesOn && puT && puT.inAt && !puT.outAt){ stat="🕘 At pickup since "+timeStr(new Date(puT.inAt)); statColor="var(--primary)"; }
         else if(erAt){ stat="🚚 On the way to pickup since "+timeStr(new Date(erAt)); statColor="var(--primary)"; }
         else if(ready.length){ stat="✍ Ready to sign"; statColor="var(--primary)"; }
-        else if(noDoc){ stat="🆕 New load — tap to start"; statColor="var(--primary)"; }
-        else { stat=""; }
+        else { stat=""; }   // (no "New load — tap to start" line: drivers read it as "start a new load"; the Open button says what to tap)
         if(signed>0 && total>0) stat=(stat?stat+" · ":"")+"✓ "+signed+" of "+total+" signed";
         var cardEl=document.createElement("div"); cardEl.className="ldcard"+(reup.length?" reup":"");
         var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : actionable.length===1);
         if(isOpen) cardEl.classList.add("open");
         var right = canOpen
-          ? '<span class="ldchev" aria-hidden="true">›</span>'
+          ? '<span class="ldchev" aria-hidden="true">'+(isOpen?'Close':'Open ›')+'</span>'
           : '<span style="background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-line);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;white-space:nowrap;">⏳ Waiting on dispatch</span>';
         cardEl.innerHTML='<div class="ldhead'+(canOpen?'':' static')+'"'+(canOpen?' role="button" tabindex="0" aria-expanded="'+isOpen+'"':'')+'><div style="min-width:0;flex:1;">'+
           '<div class="ldpo">'+ownerShort(g,"poNumber")+' '+esc(g.poNumber||"—")+(g.loadNumber&&String(g.loadNumber).trim()!==String(g.poNumber||"").trim()&&String(g.poNumber||"").indexOf(String(g.loadNumber).trim()+"-")!==0?(" · "+ownerShort(g,"loadNumber")+" "+esc(g.loadNumber)):"")+'</div>'+
           (lane?'<div class="ldlane">'+esc(lane)+'</div>':'')+
           (sub?'<div class="ldsub">'+esc(sub)+'</div>':'')+
-          (podMode?'<div class="ldmode '+podMode+'">'+(podMode==="paper"?"📄 Paper BOL · send a photo once it's signed":"✍ ePOD · the BOL is signed on your phone")+'</div>':'')+
+          (podMode?'<div class="ldmode '+podMode+'">'+(podMode==="paper"?"📄 Paper BOL":"✍ ePOD")+'</div>':'')+
           (stat?'<div class="ldstat" style="color:'+statColor+';">'+esc(stat)+'</div>':'')+
           '</div>'+right+'</div>';
         box.appendChild(cardEl);
@@ -2017,14 +2030,14 @@ window.__startApp=function(){
           var pc=slot("2px 0 8px");
           if(timesOn && drvFieldOn("requireStopTimes") && !(ndT && ndT.inAt)){ blockedNote(pc, "Check in at "+(many?("Stop "+nextStop):"delivery")+" first — then you can send the POD"); }
           else {
-          pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">After the receiver signs the paper BOL, photograph every page. That photo is the POD; it completes '+(many?'this stop':'the delivery')+'.</div>';
+          pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button>';   // (no small print under it — Brian 12/9: drivers found it hard to read)
           pc.querySelector("button").addEventListener("click", function(){ scanPaperBol(g, many?nextStop:null); });
           }
         }
         else if(noDoc && !ready.length && !waiting.length){
           sec("Paperwork");
           var sc=slot("2px 0 8px");
-          sc.innerHTML='<button class="btn primary sm" type="button">📷 Scan the shipper\'s BOL</button><div style="color:var(--muted);font-size:12px;margin-top:4px;">At pickup: photograph every page. Dispatch sets it up and it comes back here to sign at delivery.</div>';
+          sc.innerHTML='<button class="btn primary sm" type="button">📷 Scan the shipper\'s BOL</button>';   // (no small print — Brian 12/9)
           sc.querySelector("button").addEventListener("click", function(){ scanBolFor(g); });
         }
         markNextStep(body);
@@ -2736,6 +2749,7 @@ window.__startApp=function(){
   // Paper BOL: photograph the BOL the receiver signed on paper. It goes up as that stop's finished POD (not to dispatch).
   function scanPaperBol(g, stopNum){
     _dispatchUpload=false; _paperUpload={ loadId:g.docs[0]&&g.docs[0].loadId, stop:stopNum||null, po:g.poNumber||"" }; pulledMeta=null; enterSign(null);
+    setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
     // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
@@ -2744,10 +2758,19 @@ window.__startApp=function(){
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
+    setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
   }
+  // Started from a load card (paper BOL photo / shipper's BOL scan)? Then the top-left button says "‹ Back to load" and
+  // returns to that load, opened — e.g. a driver who closes the camera without a photo (Brian 12/9). Otherwise "🏠 Home".
+  var _backToLoad=null;
+  function setBackToLoad(key){
+    _backToLoad=key||null;
+    if($("signBack")) $("signBack").textContent = _backToLoad ? "‹ Back to load" : "🏠 Home";
+  }
   function enterSign(stop){
+    setBackToLoad(null);   // callers that start from a load set it again right after
     _reup=null;   // leaving any re-shoot flow
     currentStop=stop;
     $("signCtx").textContent = stop ? ("Delivering · Stop "+stop.n+" — "+stop.name) : "One-off document";

@@ -14,7 +14,8 @@ function ownerOrg(req) {
   return req.user.role === 'superadmin' ? ((req.query.orgId || (req.body && req.body.orgId) || '').trim() || null) : (req.user.orgId || null);
 }
 function norm(s) { return String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
-// Clean an incoming contacts array into [{name,email,receiveDocs}] — only rows that have an email.
+// Clean an incoming contacts array into [{name,email,receiveDocs,receivePickup}] — only rows that have an email.
+// receiveDocs (signed BOL copy) is on unless turned off; receivePickup ("picked up" email) is off unless turned on.
 function cleanContacts(arr) {
   if (!Array.isArray(arr)) return [];
   const seen = new Set();
@@ -26,7 +27,7 @@ function cleanContacts(arr) {
     const key = email.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ name: String(c.name || '').trim(), email, receiveDocs: c.receiveDocs === false ? false : true });
+    out.push({ name: String(c.name || '').trim(), email, receiveDocs: c.receiveDocs === false ? false : true, receivePickup: c.receivePickup === true });
   });
   return out;
 }
@@ -228,6 +229,16 @@ function customerDocEmails(customerId) {
   } catch (e) { return []; }
 }
 
+// Used when the driver records pickup: the customer's contacts who asked for the "picked up" email.
+function customerPickupEmails(customerId) {
+  if (!customerId) return [];
+  try {
+    const row = db.prepare(`SELECT contacts FROM customers WHERE id = ?`).get(customerId);
+    if (!row) return [];
+    return parseContacts(row.contacts).filter(c => c && c.email && c.receivePickup === true).map(c => String(c.email).trim()).filter(Boolean);
+  } catch (e) { return []; }
+}
+
 // The customer ids a given team login is assigned to (used to scope a sales rep's loads list).
 function customerIdsForRep(userId) {
   if (!userId) return [];
@@ -245,5 +256,6 @@ function customerRepEmails(customerId) {
 
 module.exports = router;
 module.exports.customerDocEmails = customerDocEmails;
+module.exports.customerPickupEmails = customerPickupEmails;
 module.exports.customerIdsForRep = customerIdsForRep;
 module.exports.customerRepEmails = customerRepEmails;

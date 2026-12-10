@@ -614,7 +614,8 @@ test('connector: the master admin can list receivers already merged into another
 });
 
 // ---- first-time setup: nobody types a PIN or password for someone else ----
-test('new driver: no PIN from dispatch; they make their own on first open; Reset PIN lets them pick a new one', async () => {
+// Skipped while driver PINs are off (12/9/2026); run with DRIVER_PINS=on to check the PIN lock.
+test.skip('new driver: no PIN from dispatch; they make their own on first open; Reset PIN lets them pick a new one', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Fresh Driver' })).body.driver;
   assert.equal(d.hasPin, false);
@@ -634,7 +635,8 @@ test('new driver: no PIN from dispatch; they make their own on first open; Reset
   assert.equal((await drv('GET', '/api/drivers/link-info')).body.requiresPin, true);
 });
 
-test('no PIN to make: the first phone that opens a new link claims it; another phone is told and can’t get in', async () => {
+// Skipped while driver PINs are off (12/9/2026); run with DRIVER_PINS=on to check the PIN lock.
+test.skip('no PIN to make: the first phone that opens a new link claims it; another phone is told and can’t get in', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Claim Driver' })).body.driver;
   const token = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
@@ -658,6 +660,28 @@ test('no PIN to make: the first phone that opens a new link claims it; another p
   // dispatch Reset PIN frees the link for the next phone that opens it
   await api('PUT', '/api/drivers/' + d.id, { resetPin: true });
   assert.equal((await drv('GET', '/api/drivers/link-info')).body.canClaim, true);
+});
+
+// PINs off (Brian 12/9/2026): any phone opens the link; a second device on one link is flagged instead
+test('driver PINs off: the link opens on any phone with no PIN; a second device is flagged once on the driver’s open loads', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Two Phone Tom' })).body.driver;
+  const token = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const as = dev => (method, url, body) => fetch(B + url, { method, headers: { 'X-Api-Key': token, 'X-Driver-Device': dev, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const p1 = as('phoneOne1234'), p2 = as('phoneTwo5678');
+  const li = await (await p1('GET', '/api/drivers/link-info')).json();
+  assert.deepEqual([li.requiresPin, li.needsPinCreate, li.canClaim], [false, false, false], 'no PIN screen, no claiming');
+  assert.equal((await p1('GET', '/api/drivers/notices')).status, 200, 'first phone is in');
+  // even a driver who had made a PIN before isn't asked for it now
+  db.prepare("UPDATE drivers SET pinHash = 'x' WHERE id = ?").run(d.id);
+  assert.equal((await p2('GET', '/api/drivers/notices')).status, 200, 'second phone is in too, no PIN');
+  const l = (await api('POST', '/api/loads', { poNumber: 'DEV-1' })).body.load;
+  db.prepare('UPDATE pods SET assignedDriverId = ? WHERE id = ?').run(d.id, pod(l.orgId || null, l.id, 'prepared'));
+  const p3 = as('phoneThree999');
+  await p3('GET', '/api/drivers/notices'); await p3('GET', '/api/drivers/notices');
+  const ev = db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND type = 'driver_device'").all(l.id);
+  assert.equal(ev.length, 1, 'one line for the new device, not one per request'); assert.match(ev[0].detail, /3 devices/);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM driver_devices WHERE driverId = ?').get(d.id).n, 3);
 });
 
 const linkToken = link => new URL(link).searchParams.get('t');
@@ -1681,4 +1705,26 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   const xml = await r.text();
   for (const p of ['/', '/request', '/help', '/sms', '/sms-terms']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
   for (const p of ['/sms', '/sms-terms', '/request', '/help']) assert.equal((await fetch(B + p)).status, 200, p);
+});
+
+test('picked-up email: only the customer contacts who asked for it, once per load; the setting is saved per contact', async () => {
+  const api = await login('ship@test.example');
+  const c = (await api('POST', '/api/customers', { name: 'Pickup Notice Co', contacts: [
+    { name: 'Ann', email: 'ann@pickup.example', receivePickup: true },
+    { name: 'Bob', email: 'bob@pickup.example' } ] })).body.customer;
+  assert.deepEqual(c.contacts.map(x => [x.email, x.receiveDocs, x.receivePickup]), [['ann@pickup.example', true, true], ['bob@pickup.example', true, false]]);
+  const d = (await api('POST', '/api/drivers', { name: 'Pickup Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'PU-NOTE-1' })).body.load;
+  db.prepare("UPDATE loads SET customerId = ?, origin = 'Cameron, OK', destination = 'Festus, MO' WHERE id = ?").run(c.id, l.id);
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  const drv = asDriver(tok);
+  const notices = async () => { await new Promise(r => setTimeout(r, 400)); return db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND type = 'emailed' AND detail LIKE 'Pickup email%'").all(l.id).map(r => r.detail); };
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 200);
+  let n = await notices();
+  assert.equal(n.length, 1); assert.match(n[0], /ann@pickup\.example/); assert.doesNotMatch(n[0], /bob@pickup\.example/);
+  // an Undo and a second tap don't email the customer again
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup/undo`, {})).status, 200);
+  assert.equal((await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 200);
+  n = await notices(); assert.equal(n.length, 1);
 });

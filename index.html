@@ -1466,10 +1466,16 @@
       </div>
       <div style="margin-top:18px;" id="ldInfoSection">
         <h1 style="font-size:16px;margin:0 0 6px;">Load info for the driver</h1>
-        <p class="sub" style="margin:0 0 8px;">Drop in the rate con and HaulProof reads the stops (address, phone, hours, PU #s, appointment) and the special instructions onto the driver's phone, with Directions and tap-to-call. Rates and pay are never read.</p>
+        <p class="sub" style="margin:0 0 8px;">Drop in the rate con and HaulProof reads the stops (address, phone, hours, PU #s, appointment) and the special instructions onto the driver's phone, with Directions and tap-to-call.</p>
+        <div style="margin:0 0 10px;padding:9px 12px;border-radius:8px;border:2px solid var(--ok);background:var(--ok-soft);color:#fff;font-size:14px;font-weight:800;letter-spacing:.2px;">🔒 Rates and pay are NEVER read or added to HaulProof.</div>
         <div id="ldInfoBody" style="font-size:13.5px;"></div>
+        <div id="ldInfoDrop" role="button" tabindex="0" style="margin-top:10px;padding:22px 14px;border:2px dashed var(--primary);border-radius:10px;text-align:center;cursor:pointer;background:rgba(77,141,255,.10);transition:background .15s,border-color .15s;">
+          <div style="font-size:26px;line-height:1;">📄</div>
+          <div id="ldInfoDropTitle" style="font-size:15px;font-weight:800;margin-top:6px;">Drag &amp; drop the rate con here</div>
+          <div class="sub" style="font-size:12.5px;margin-top:2px;">or click to choose a file · PDF or photo</div>
+        </div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;">
-          <button type="button" id="ldInfoRc">📄 Add rate con</button>
+          <button type="button" id="ldInfoRc" class="hide">📄 Add rate con</button>
           <button type="button" id="ldInfoClear" class="ghost hide">Remove</button>
           <input type="file" id="ldInfoFile" accept="application/pdf,image/*" class="hide">
           <span id="ldInfoMsg" style="font-size:13px;font-weight:600;"></span>
@@ -1482,6 +1488,24 @@
         <div id="ldTrackEdit" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <input id="ldTrack" type="url" maxlength="1000" placeholder="https://cloud.samsara.com/…" style="flex:1;min-width:220px;">
           <button type="button" id="ldTrackSave">Save link</button><span id="ldTrackMsg" style="font-size:13px;font-weight:600;"></span>
+        </div>
+        <div id="ldSam" class="hide" style="margin-top:14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;">
+          <div style="font-weight:800;font-size:14px;">🛰️ Samsara truck GPS</div>
+          <div id="ldSamPos" style="font-size:13.5px;margin-top:4px;"></div>
+          <div id="ldSamPick" class="hide" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+            <select id="ldSamVeh" style="min-width:200px;"><option value="">Pick the truck…</option></select>
+            <button type="button" id="ldSamSave">Use this truck</button>
+            <button type="button" id="ldSamClear" class="ghost hide">Stop tracking</button>
+          </div>
+          <div id="ldSamConnect" class="hide" style="margin-top:8px;">
+            <p class="sub" style="margin:0 0 6px;font-size:12.5px;">If this carrier uses Samsara, HaulProof can fill in arrive and leave times at each stop from the truck's GPS, at no charge. Ask the carrier to make a read-only token in Samsara (Settings › API Tokens, with “Read Vehicles” and “Read Vehicle Statistics”) and paste it here. It's used only on your loads with this carrier.</p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input id="ldSamTok" type="password" autocomplete="off" placeholder="samsara_api_…" style="flex:1;min-width:220px;">
+              <button type="button" id="ldSamTokSave">Connect</button>
+            </div>
+          </div>
+          <div id="ldSamTokInfo" class="sub hide" style="font-size:12px;margin-top:6px;"></div>
+          <span id="ldSamMsg" style="font-size:13px;font-weight:600;"></span>
         </div>
       </div>
       <div class="ld-editonly hide" style="margin-top:22px;padding-top:16px;border-top:1px solid var(--line);">
@@ -3385,8 +3409,8 @@
     const canEdit = user && (user.role === 'superadmin' || [curLoad.orgId, curLoad.carrierId, curLoad.brokerId].some(x => x && x === my));
     const li = curLoad.loadInfo;
     $('ldInfoSection').classList.toggle('hide', !canEdit && !li);
-    $('ldInfoRc').classList.toggle('hide', !canEdit); $('ldInfoClear').classList.toggle('hide', !canEdit || !li);
-    $('ldInfoRc').textContent = li ? '📄 Read a new rate con' : '📄 Add rate con';
+    $('ldInfoDrop').classList.toggle('hide', !canEdit); $('ldInfoClear').classList.toggle('hide', !canEdit || !li);
+    $('ldInfoDropTitle').textContent = li ? 'Drag & drop a new rate con here to re-read it' : 'Drag & drop the rate con here';
     if (!li) { box.innerHTML = '<span class="sub">Nothing yet — the driver sees only the cities and dates.</span>'; return; }
     const line = (a) => a.filter(Boolean).map(esc).join(' · ');
     box.innerHTML = (li.stops || []).map(s => '<div style="padding:6px 0;border-bottom:1px solid var(--line);">' +
@@ -3397,17 +3421,28 @@
       (li.notes ? '<div style="padding-top:4px;">' + esc(li.notes) + '</div>' : '') +
       '<div class="sub" style="padding-top:4px;font-size:12px;">From the ' + esc(li.source || 'booking') + (li.by ? ' · ' + esc(li.by) : '') + (li.at ? ' · ' + new Date(li.at).toLocaleString() : '') + '</div>';
   }
-  if ($('ldInfoRc')) $('ldInfoRc').onclick = () => $('ldInfoFile').click();
-  if ($('ldInfoFile')) $('ldInfoFile').onchange = async (e) => {
-    const f = e.target.files && e.target.files[0]; e.target.value = '';
-    if (!f || !curLoad) return;
-    const msg = $('ldInfoMsg'); msg.style.color = ''; msg.textContent = 'Reading the rate con…'; window._rcReading = true; $('ldInfoRc').disabled = true;
+  async function readRateCon(f){
+    if (!f || !curLoad || window._rcReading) return;
+    const msg = $('ldInfoMsg');
+    if (!/^(application\/pdf|image\/)/.test(f.type || '') && !/\.pdf$/i.test(f.name || '')) { msg.style.color = 'var(--bad)'; msg.textContent = 'That isn’t a PDF or photo — drop the rate con PDF'; return; }
+    const drop = $('ldInfoDrop'); msg.style.color = ''; msg.textContent = 'Reading the rate con…'; window._rcReading = true; drop.style.opacity = '.55'; drop.style.pointerEvents = 'none';
     try {
       const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/read-ratecon', { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/pdf' } });
       curLoad.loadInfo = r.loadInfo; renderLdInfo(); msg.style.color = 'var(--ok)'; msg.textContent = '✓ Read ' + ((r.loadInfo && r.loadInfo.stops || []).length) + ' stops — the driver sees it under Load info';
     } catch (err) { msg.style.color = 'var(--bad)'; msg.textContent = err.message || 'Couldn’t read it'; }
-    finally { window._rcReading = false; $('ldInfoRc').disabled = false; }
-  };
+    finally { window._rcReading = false; drop.style.opacity = ''; drop.style.pointerEvents = ''; }
+  }
+  if ($('ldInfoDrop')) {
+    const drop = $('ldInfoDrop');
+    const hot = (on) => { drop.style.background = on ? 'var(--primary-soft)' : 'rgba(77,141,255,.10)'; drop.style.borderStyle = on ? 'solid' : 'dashed'; };
+    drop.onclick = () => $('ldInfoFile').click();
+    drop.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('ldInfoFile').click(); } };
+    drop.addEventListener('dragenter', (e) => { e.preventDefault(); hot(true); });
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; hot(true); });
+    drop.addEventListener('dragleave', (e) => { if (!drop.contains(e.relatedTarget)) hot(false); });
+    drop.addEventListener('drop', (e) => { e.preventDefault(); hot(false); readRateCon(e.dataTransfer.files && e.dataTransfer.files[0]); });
+  }
+  if ($('ldInfoFile')) $('ldInfoFile').onchange = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; readRateCon(f); };
   if ($('ldInfoClear')) $('ldInfoClear').onclick = async () => {
     if (!curLoad || !confirm('Remove the load info from this load? The driver will only see the cities and dates.')) return;
     try { await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/load-info', { method: 'PUT', body: JSON.stringify({ loadInfo: null }) }); curLoad.loadInfo = null; renderLdInfo(); $('ldInfoMsg').textContent = ''; }
@@ -3423,9 +3458,62 @@
     $('ldTrackEdit').classList.toggle('hide', !canEdit); $('ldTrackHelp').classList.toggle('hide', !canEdit);
     $('ldTrackOpen').classList.toggle('hide', !url);
     if (url) { $('ldTrackLink').href = url; let h = ''; try { h = new URL(url).hostname.replace(/^www\./, ''); } catch (e) {} $('ldTrackSite').textContent = /samsara\.com$/i.test(h) ? '(Samsara)' : (h ? '(' + h + ')' : ''); }
-    $('ldTrackSection').classList.toggle('hide', !canEdit && !url);
+    $('ldTrackSection').classList.toggle('hide', !canEdit && !url && !curLoad.samsaraVehicleName);
     $('ldTrackMsg').textContent = '';
+    renderLdSam();
   }
+  // Samsara: the carrier's truck GPS fills in arrive/leave times (samsara.js). Shown when the load has a carrier.
+  var _samCache = { id: null, at: 0, d: null };
+  const _samTime = ms => ms ? new Date(ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  async function renderLdSam(force) {
+    const box = $('ldSam'); if (!box) return;
+    if (!curLoad || !curLoad.carrierId) { box.classList.add('hide'); return; }
+    const id = curLoad.id;
+    let d = _samCache.id === id && !force && Date.now() - _samCache.at < 60000 ? _samCache.d : null;
+    if (!d) { try { d = await api('/api/samsara/loads/' + encodeURIComponent(id) + '?vehicles=1'); } catch (e) { box.classList.add('hide'); return; } _samCache = { id, at: Date.now(), d }; }
+    if (!curLoad || curLoad.id !== id) return;
+    if (!d.connected && !d.canConnect) { box.classList.add('hide'); return; }
+    box.classList.remove('hide');
+    const p = d.pos, posEl = $('ldSamPos');
+    if (d.vehicleName) {
+      let t = 'Truck: ' + d.vehicleName + (d.how === 'auto' ? ' (matched from the Truck #)' : '');
+      if (p) {
+        const mins = Math.round((Date.now() - p.at) / 60000);
+        t += ' · ' + (p.place ? 'near ' + p.place : p.lat.toFixed(4) + ', ' + p.lng.toFixed(4)) + ' · ' + (mins < 1 ? 'just now' : mins < 120 ? mins + ' min ago' : _samTime(p.at));
+        if (p.next) t += ' · ' + (p.next.approx ? '~' : '') + (p.next.miles < 10 ? p.next.miles.toFixed(1) : Math.round(p.next.miles)) + ' mi to ' + p.next.label + (p.next.etaAt ? ', ETA about ' + _samTime(p.next.etaAt) : '');
+      } else t += ' · waiting for its first location';
+      posEl.textContent = t;
+    } else posEl.textContent = d.connected ? 'No truck picked yet. HaulProof matches it from the Truck # on the load, or pick it here.' : '';
+    const canEdit = !!d.canConnect || (user && ['admin','dispatcher','superadmin'].includes(user.role) && d.connected);
+    $('ldSamPick').classList.toggle('hide', !(d.connected && canEdit));
+    $('ldSamClear').classList.toggle('hide', !d.vehicleId);
+    const sel = $('ldSamVeh');
+    if (d.connected && document.activeElement !== sel) {
+      sel.innerHTML = '';
+      const o0 = document.createElement('option'); o0.value = ''; o0.textContent = (d.vehicles || []).length ? 'Pick the truck…' : (d.vehiclesError || 'No trucks found'); sel.appendChild(o0);
+      (d.vehicles || []).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).forEach(v => { const o = document.createElement('option'); o.value = v.id; o.textContent = v.name + (v.plate ? ' (' + v.plate + ')' : ''); sel.appendChild(o); });
+      sel.value = d.vehicleId || '';
+    }
+    $('ldSamConnect').classList.toggle('hide', !!d.connected || !d.canConnect);
+    const ti = $('ldSamTokInfo');
+    if (d.connected && d.token) { ti.classList.remove('hide'); ti.textContent = 'Connected with token …' + (d.token.last4 || '') + (d.token.error ? ' · ⚠️ ' + d.token.error : (d.token.okAt ? ' · last answered ' + _samTime(d.token.okAt) : '')); ti.style.color = d.token.error ? 'var(--bad)' : ''; }
+    else ti.classList.add('hide');
+  }
+  if ($('ldSamSave')) $('ldSamSave').onclick = async () => {
+    if (!curLoad) return; const msg = $('ldSamMsg'), v = $('ldSamVeh').value; if (!v) return; msg.style.color = ''; msg.textContent = 'Saving…';
+    try { await api('/api/samsara/loads/' + encodeURIComponent(curLoad.id) + '/vehicle', { method: 'PUT', body: JSON.stringify({ vehicleId: v }) }); msg.style.color = 'var(--ok)'; msg.textContent = '✓ Tracking this truck'; await renderLdSam(true); loadHistory(curLoad.id); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not save'; }
+  };
+  if ($('ldSamClear')) $('ldSamClear').onclick = async () => {
+    if (!curLoad || !confirm('Stop reading this truck\'s GPS on this load?')) return; const msg = $('ldSamMsg');
+    try { await api('/api/samsara/loads/' + encodeURIComponent(curLoad.id) + '/vehicle', { method: 'PUT', body: JSON.stringify({ vehicleId: '' }) }); msg.textContent = ''; await renderLdSam(true); loadHistory(curLoad.id); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not save'; }
+  };
+  if ($('ldSamTokSave')) $('ldSamTokSave').onclick = async () => {
+    if (!curLoad || !curLoad.carrierId) return; const msg = $('ldSamMsg'), inp = $('ldSamTok'); if (!inp.value.trim()) return; msg.style.color = ''; msg.textContent = 'Checking the token with Samsara…';
+    try { const r = await api('/api/samsara/carriers/' + encodeURIComponent(curLoad.carrierId), { method: 'PUT', body: JSON.stringify({ token: inp.value.trim(), orgId: curLoad.orgId }) }); inp.value = ''; msg.style.color = 'var(--ok)'; msg.textContent = '✓ Connected · ' + (r.trucks || 0) + ' trucks on their Samsara'; await renderLdSam(true); }
+    catch (e) { msg.style.color = 'var(--bad)'; msg.textContent = e.message || 'Could not connect'; }
+  };
   if ($('ldTrackSave')) $('ldTrackSave').onclick = async () => {
     if (!curLoad) return; const msg = $('ldTrackMsg'); msg.style.color = ''; msg.textContent = 'Saving…';
     try { const r = await api('/api/loads/' + encodeURIComponent(curLoad.id) + '/tracking', { method: 'PUT', body: JSON.stringify({ trackingUrl: $('ldTrack').value }) });
@@ -5172,7 +5260,7 @@
   let _custMatchT = null;
   let _custEditId = null;   // null = creating; otherwise editing this customer id
   // One editable recipient row (name + email + "receives signed docs" checkbox).
-  function custAddContactRow(name, email, receiveDocs) {
+  function custAddContactRow(name, email, receiveDocs, receivePickup) {
     const box = $('custModalContacts'); if (!box) return;
     const row = document.createElement('div');
     row.className = 'custContactRow';
@@ -5181,11 +5269,13 @@
       '<input class="ccName" placeholder="Name (optional)" autocomplete="off" style="flex:1;min-width:110px;box-sizing:border-box;">'
       + '<input class="ccEmail" type="email" placeholder="email@company.com" autocomplete="off" style="flex:1.4;min-width:150px;box-sizing:border-box;">'
       + '<label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;"><input type="checkbox" class="ccRecv"> gets docs</label>'
+      + '<label title="Email this person when the driver records pickup" style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;"><input type="checkbox" class="ccPick"> picked-up email</label>'
       + '<button type="button" class="ghost ccRemove" style="font-size:12px;padding:5px 8px;color:var(--danger);border-color:var(--danger);">✕</button>';
     box.appendChild(row);
     row.querySelector('.ccName').value = name || '';
     row.querySelector('.ccEmail').value = email || '';
     row.querySelector('.ccRecv').checked = (receiveDocs === false) ? false : true;
+    row.querySelector('.ccPick').checked = receivePickup === true;
     row.querySelector('.ccRemove').onclick = () => row.remove();
   }
   function collectContacts() {
@@ -5193,6 +5283,7 @@
       name: r.querySelector('.ccName').value.trim(),
       email: r.querySelector('.ccEmail').value.trim(),
       receiveDocs: r.querySelector('.ccRecv').checked,
+      receivePickup: r.querySelector('.ccPick').checked,
     })).filter(c => c.email);
   }
   // Open the modal. Pass a customer object to EDIT it; omit to add/find a new one.
@@ -5209,7 +5300,7 @@
     set('custModalNote', existing && existing.note);
     if ($('custModalContacts')) $('custModalContacts').innerHTML = '';
     const cts = (existing && existing.contacts) || [];
-    if (cts.length) cts.forEach(c => custAddContactRow(c.name, c.email, c.receiveDocs));
+    if (cts.length) cts.forEach(c => custAddContactRow(c.name, c.email, c.receiveDocs, c.receivePickup));
     else custAddContactRow('', '', true);   // one empty row so it's obvious where to add recipients
     renderCustModalReps((existing && existing.salesRepUserIds) || []);
     if ($('custModalMatches')) $('custModalMatches').innerHTML = '';
@@ -5257,6 +5348,8 @@
       const recTxt = recips.length
         ? ('✉ Signed docs → ' + recips.map(x => esc(x.email)).join(', '))
         : '<span style="color:var(--muted);">No signed-doc recipients yet</span>';
+      const pickR = (c.contacts || []).filter(x => x.email && x.receivePickup === true);
+      const pickTxt = pickR.length ? ('<br>🚚 Picked-up email → ' + pickR.map(x => esc(x.email)).join(', ')) : '';
       const teamById = {}; (_teamUsers || []).forEach(u => teamById[u.id] = u);
       const repNames = (c.salesRepUserIds || []).map(id => { const u = teamById[id]; return u ? esc(u.name || u.email) : null; }).filter(Boolean);
       const repTxt = repNames.length
@@ -5265,7 +5358,7 @@
       return '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;flex-wrap:wrap;">'
         + '<div style="min-width:0;"><div style="font-weight:700;">' + esc(c.name) + '</div>'
         + (meta ? '<div style="color:var(--muted);font-size:12px;">' + meta + '</div>' : '')
-        + '<div style="font-size:12px;margin-top:2px;">' + recTxt + '</div>'
+        + '<div style="font-size:12px;margin-top:2px;">' + recTxt + pickTxt + '</div>'
         + '<div style="font-size:12px;margin-top:2px;">' + repTxt + '</div></div>'
         + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
         + '<button class="ghost mcLayoutsBtn" data-id="' + esc(c.id) + '" data-name="' + esc(c.name) + '" type="button" style="font-size:12px;">🗂 Layouts</button>'
@@ -8753,6 +8846,7 @@
     if (document.querySelector('.histOverlay:not(.hide)')) return false;
     const sw = $('setupWizard'); if (sw && !sw.classList.contains('hide')) return false;
     if (window._rcReading) return false;   // a rate con is being read into Load info
+    if ($('ldSamTok') && $('ldSamTok').value) return false;   // a Samsara token typed in, not saved yet
     // A document being read, split or cropped — a reload would close it (someone can read a BOL for 2+ minutes).
     for (const id of ['docViewer', 'splitModal', 'cropModal', 'noteModal', 'shFindRes']) { const m = $(id); if (m && !m.classList.contains('hide')) return false; }
     if (typeof ldPicked !== 'undefined' && ldPicked.length) return false;   // files picked for a stop, not uploaded yet

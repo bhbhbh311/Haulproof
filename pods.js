@@ -108,7 +108,8 @@ function requireAuthOrKey(req, res, next) {
 // (req.driver is only ever set when authenticated via a device key, so no viaKey guard is needed —
 // and requiring one wrongly skipped enforcement on the ingest route, which sets req.driver but not viaKey.)
 function enforceDriverPin(req, res, next) {
-  if (req.driver && req.driver.pinHash) {
+  // Driver PINs are off unless DRIVER_PINS=on (see drivers.js).
+  if (req.driver && req.driver.pinHash && String(process.env.DRIVER_PINS || '').toLowerCase() === 'on') {
     const supplied = (req.headers['x-driver-unlock'] || '').trim();
     if (!supplied || supplied !== driverUnlockValue(req.driver)) {
       return res.status(401).json({ error: 'Enter your driver PIN to continue', pin: true });

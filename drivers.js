@@ -93,9 +93,67 @@ const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-p
 // on that phone, like a PIN-locked one: another phone gets the PIN screen ("Forgot PIN?" texts a temporary one), and
 // dispatch's Reset PIN frees the link for the next phone that opens it. The driver can still pick a PIN of their own.
 try { db.exec('ALTER TABLE drivers ADD COLUMN autoPin INTEGER'); } catch (e) {}
+// PINs are OFF (Brian 12/9/2026: too many drivers got stuck on the PIN screen). Every driver link opens straight to the
+// driver's loads on any phone; instead, HaulProof emails us when one link is used on more than one device (below).
+// DRIVER_PINS=on brings the PIN lock back.
+const pinsOn = () => String(process.env.DRIVER_PINS || '').toLowerCase() === 'on';
+
+// Which devices use each driver link. The app sends a random id it keeps on the phone (X-Driver-Device). The first
+// time a second device shows up on a link that another device used in the last 30 days, the HaulProof help inbox is
+// emailed and the driver's open loads get a history line — once per new device.
+db.exec(`CREATE TABLE IF NOT EXISTS driver_devices (driverId TEXT NOT NULL, deviceId TEXT NOT NULL, userAgent TEXT,
+  firstSeen INTEGER, lastSeen INTEGER, PRIMARY KEY (driverId, deviceId))`);
+const DEVICE_WINDOW = 30 * 24 * 3600 * 1000;
+const _devSeen = new Map();   // driverId|deviceId -> last time lastSeen was written (write at most every 10 minutes)
+function deviceLabel(ua) {
+  const s = String(ua || '');
+  const os = /iPhone/.test(s) ? 'iPhone' : /iPad/.test(s) ? 'iPad' : /Android/.test(s) ? 'Android phone' : /Windows/.test(s) ? 'Windows computer' : /Mac OS X/.test(s) ? 'Mac' : 'device';
+  const app = /FBAN|FBAV|Instagram/.test(s) ? ' (in Facebook/Instagram)' : /GSA\//.test(s) ? ' (Google app)' : /CriOS|Chrome\//.test(s) ? ' (Chrome)' : /FxiOS|Firefox\//.test(s) ? ' (Firefox)' : /Safari\//.test(s) ? ' (Safari)' : '';
+  return os + app;
+}
+function noteDevice(req, r) {
+  try {
+    if (!r || !r.driver) return;
+    const dev = String(req.headers['x-driver-device'] || '').trim().slice(0, 64);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(dev)) return;   // older app builds don't send one — nothing to compare
+    const d = r.driver, k = d.id + '|' + dev, now = Date.now();
+    if (_devSeen.has(k) && now - _devSeen.get(k) < 10 * 60 * 1000) return;
+    _devSeen.set(k, now);
+    const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+    const known = db.prepare(`SELECT 1 FROM driver_devices WHERE driverId = ? AND deviceId = ?`).get(d.id, dev);
+    if (known) { db.prepare(`UPDATE driver_devices SET lastSeen = ?, userAgent = ? WHERE driverId = ? AND deviceId = ?`).run(now, ua, d.id, dev); return; }
+    const others = db.prepare(`SELECT deviceId, userAgent, firstSeen, lastSeen FROM driver_devices WHERE driverId = ? AND lastSeen >= ? ORDER BY lastSeen DESC`).all(d.id, now - DEVICE_WINDOW);
+    db.prepare(`INSERT OR IGNORE INTO driver_devices (driverId, deviceId, userAgent, firstSeen, lastSeen) VALUES (?,?,?,?,?)`).run(d.id, dev, ua, now, now);
+    if (others.length) alertSecondDevice(d, r.org, ua, others, now);
+  } catch (e) { console.error('[driver-device]', e.message); }
+}
+function alertSecondDevice(d, org, ua, others, now) {
+  const { fmtCT } = require('./checkon');
+  const who = (d.name || 'A driver') + (org && org.name ? ' (' + org.name + ')' : '');
+  const n = others.length + 1;
+  const lines = others.map(o => `• ${deviceLabel(o.userAgent)}, first used ${fmtCT(o.firstSeen)}, last used ${fmtCT(o.lastSeen)}`);
+  // The driver's open loads get a history line too, so dispatch sees it on the load.
+  let loads = [];
+  try {
+    loads = db.prepare(`SELECT DISTINCT l.id, l.orgId, l.poNumber, l.loadNumber FROM pods p JOIN loads l ON l.id = p.loadId
+      WHERE p.assignedDriverId = ? AND p.status NOT IN ('signed','emailed') AND COALESCE(l.status,'') NOT IN ('delivered','cancelled')`).all(d.id);
+  } catch (e) {}
+  const detail = `📱 ${d.name || 'Driver'}'s link was opened on another device (${deviceLabel(ua)}). ${n} devices have used this link in the last 30 days.`;
+  loads.forEach(l => logEvent({ orgId: l.orgId, loadId: l.id, poNumber: l.poNumber, type: 'driver_device', detail, actor: d.name || 'Driver' }));
+  const refs = loads.map(l => l.loadNumber || l.poNumber).filter(Boolean);
+  const text = `${who} opened their HaulProof driver link on another device: ${deviceLabel(ua)}, ${fmtCT(now)} Central.\n\n`
+    + `Other devices that used this link in the last 30 days:\n${lines.join('\n')}\n\n`
+    + (refs.length ? `Their open loads: ${refs.join(', ')}\n\n` : '')
+    + `This is often the same driver in a different app (for example the text-message preview, then Safari or Chrome) or a co-driver. `
+    + `If it doesn't look right, check with the carrier. Driver PINs are off, so the link works on any device.`;
+  sendMail({ to: helpEmail(), subject: `Driver link on ${n} devices: ${d.name || 'driver'}${org && org.name ? ' (' + org.name + ')' : ''}`, text })
+    .catch(e => console.error('[driver-device] mail', e.message));
+}
+
 router.use((req, res, next) => {
-  if (PIN_FREE.has(req.path)) return next();
   if ((req.headers.authorization || '').startsWith('Bearer ') || (req.cookies && req.cookies.hp_session)) return next();
+  if (!pinsOn()) { const r = resolveKey(req); noteDevice(req, r); return next(); }
+  if (PIN_FREE.has(req.path)) return next();
   const r = resolveKey(req);
   if (!r || !r.driver || !r.driver.pinHash) return next();
   if ((req.headers['x-driver-unlock'] || '').trim() === driverUnlockValue(r.driver)) return next();
@@ -107,10 +165,11 @@ router.use((req, res, next) => {
 router.get('/link-info', (req, res) => {
   const r = resolveKey(req);
   if (!r) return res.status(401).json({ error: 'This link is not valid' });
-  res.json({ requiresPin: !!(r.driver && r.driver.pinHash),
-    needsPinCreate: !!(r.driver && !r.driver.pinHash),   // brand-new driver with no PIN yet → this phone claims the link (/claim-device)
-    canClaim: !!(r.driver && !r.driver.pinHash),
-    autoPin: !!(r.driver && r.driver.pinHash && r.driver.autoPin),   // locked to another phone; the driver never picked a PIN
+  const on = pinsOn();   // PINs off: never ask for one, never lock the link to a phone
+  res.json({ requiresPin: on && !!(r.driver && r.driver.pinHash),
+    needsPinCreate: on && !!(r.driver && !r.driver.pinHash),   // brand-new driver with no PIN yet → this phone claims the link (/claim-device)
+    canClaim: on && !!(r.driver && !r.driver.pinHash),
+    autoPin: on && !!(r.driver && r.driver.pinHash && r.driver.autoPin),   // locked to another phone; the driver never picked a PIN
     name: r.driver ? r.driver.name : '',
     company: r.org ? r.org.name : '', companyKind: r.org ? (r.org.kind || 'customer') : '',
     office: !!(r.driver && officeLoginFor(r.driver)) });   // an owner-operator: this driver also has an office login
@@ -473,7 +532,42 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
   // Pickup complete = out of the pickup (when in/out times are on and no check-out was recorded yet).
   stoptimes.autoOut({ load, kind: 'pickup', at, gps, by: r.driver.name || 'Driver', source: 'pickup', fallbackOrgId: org });
   res.json({ ok: true, pickedUpAt: at, pickedUpGps: gps, photoCount: allPhotos.length });
+  // Tell the customer's contacts who asked for it ("Picked up" email, per contact in the customer list). Only on the
+  // first pickup tap — a re-tap or an Undo-and-redo doesn't email them again.
+  if (!load.pickedUpAt && !load.pickupNoticeAt) emailPickupNotice(load, at, photoRefs).catch(e => console.error('[pickup notice]', load.id, e.message));
 });
+
+// The "picked up" email to the customer's contacts, with the driver's pickup photos attached when they fit.
+async function emailPickupNotice(load, at, photoRefs) {
+  const { customerPickupEmails } = require('./customers');
+  const to = customerPickupEmails(load.customerId);
+  if (!to.length) return;
+  try { db.prepare(`UPDATE loads SET pickupNoticeAt = ? WHERE id = ?`).run(at, load.id); } catch (e) {}
+  const LF = require('./loadfields');
+  const { sendStatusNotice } = require('./mailer');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const po = load.poNumber ? (LF.term(load.orgId, 'poNumber', true) + ' ' + load.poNumber) : (LF.term(load.orgId, 'loadNumber', true) + ' ' + (load.loadNumber || ''));
+  const when = new Date(at).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' Central';
+  const from = load.origin ? (' at ' + load.origin) : '';
+  const toCity = load.destination ? (' It is on its way to ' + load.destination + '.') : '';
+  // Pickup photos: attach while they add up to under ~2.5 MB (what one email can carry); otherwise just say how many.
+  const attachments = []; let size = 0;
+  (photoRefs || []).forEach((p, i) => {
+    try {
+      const fp = path.join(DATA_DIR, 'pickup-photos', p.id + '.jpg'); const n = fs.statSync(fp).size;
+      if (size + n <= 2.5 * 1024 * 1024) { attachments.push({ filename: 'pickup-photo-' + (i + 1) + '.jpg', path: fp, contentType: 'image/jpeg' }); size += n; }
+    } catch (e) {}
+  });
+  const photoLine = photoRefs && photoRefs.length ? (attachments.length === photoRefs.length ? ' The driver\'s pickup photos are attached.' : (' The driver took ' + photoRefs.length + ' pickup photo' + (photoRefs.length === 1 ? '' : 's') + (attachments.length ? '; the first ' + attachments.length + ' are attached.' : '.'))) : '';
+  const line = po + ' was picked up' + from + ' on ' + when + '.' + toCity + photoLine;
+  const r = await sendStatusNotice({ to, subject: 'Picked up — ' + po,
+    text: line + '\n\nThank you,\nHaulProof',
+    html: '<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">' + esc(line) + '</p><p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof</p>',
+    attachments });
+  const sentTo = r.sentTo || [];
+  const detail = r.sent ? ('Pickup email sent to ' + sentTo.join(', ')) : r.simulated ? ('Pickup email simulated (email not set up) — would have gone to ' + sentTo.join(', ')) : ('Pickup email not sent' + (r.reason ? ' (' + r.reason + ')' : '') + ' — intended for ' + to.join(', '));
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'emailed', detail, actor: 'HaulProof' });
+}
 
 // Driver taps "On my way to pickup" — stamps the load with the time (and GPS) the truck set off, so dispatch and a
 // connected FMS see the load is en route before the driver reaches the shipper. Re-tapping refreshes it; Undo clears it.

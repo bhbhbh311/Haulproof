@@ -304,6 +304,7 @@ app.use('/api/backup', require('./backup').router);
 app.use('/api/hq', require('./hq').router);   // headquarters view: a parent company's locations, read-only
 app.use('/api/billing', require('./billing').router);   // master admin: plans & billing; /mine = a company's invite link
 app.use('/api/referral', require('./billing').publicRouter);   // public: who sent this invite link
+app.use('/api/samsara', require('./samsara').router);   // carrier truck GPS: tokens, the load's truck, poll now
 app.use('/api/growth', require('./growth').router);   // account setup checklist, monthly summary preview   // master admin: nightly backup status, run now, download the database
 
 // --- Master-Admin dashboard summary: counts across the whole system. Super-admin only. ---
@@ -867,6 +868,7 @@ try { backfillSupportAdmins(); } catch (e) { console.error('backfillSupportAdmin
 const PORT = process.env.PORT || 4000;
 try { digest.startDailyDigest(); } catch (e) { console.error('digest arm', e && e.message); }
 try { require('./emailretry').startRetryLoop(); } catch (e) { console.error('email retry loop', e.message); }   // retry failed signed-copy emails
+try { require('./samsara').start(); } catch (e) { console.error('samsara', e.message); }   // truck GPS -> arrive/depart times
 try { require('./checkon').start(); } catch (e) { console.error('check-on', e.message); }   // email the check-on list as loads become due
 // On a deploy Render sends SIGTERM to the old server before starting the new one (the disk can't be shared).
 // Stop taking new requests but let ones already running finish, so a request is either fully done or never

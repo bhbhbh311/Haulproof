@@ -267,6 +267,7 @@ addColumn('pods', 'parkedReason', 'TEXT');      // why it was set aside (dispatc
 addColumn('pods', 'parkedAt', 'INTEGER');       // when it was set aside
 addColumn('pods', 'parkedFromPodId', 'TEXT');   // the live pod this snapshot was taken from (the one sent back to the driver)
 addColumn('loads', 'completeNotifiedAt', 'INTEGER');   // when the "load fully complete" status email went out → send it only once
+addColumn('loads', 'pickupNoticeAt', 'INTEGER');       // when the customer's "Picked up" email went out → send it only once
 addColumn('loads', 'pickedUpAt', 'INTEGER');    // driver tapped "Pickup complete" — ms epoch (no signature needed)
 addColumn('loads', 'pickedUpGps', 'TEXT');      // JSON {lat,lng,acc} captured at the moment of pickup
 addColumn('loads', 'enRouteAt', 'INTEGER');     // driver tapped "On my way to pickup" — ms epoch
