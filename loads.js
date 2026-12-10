@@ -850,6 +850,8 @@ router.post('/:id/assign-carrier', requireAuth, async (req, res) => {
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'carrier_assigned',
     detail: (isAssignedBroker ? 'Broker assigned ' : 'Assigned to ') + carrier.name + (carrier.mcNumber ? ' (MC ' + carrier.mcNumber + ')' : '') + ' — ' + tag
       + (dropped ? '; driver ' + dropped + ' (other carrier) taken off' : ''), actor: actorOf(req) });
+  // One-driver carrier: if the company saved an "always this driver" for it and the load has no driver, put them on.
+  applyRegularDriver(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), isAssignedBroker ? req.user.orgId : load.orgId);
   res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
 });
 
@@ -913,6 +915,37 @@ router.post('/:id/remove-driver', requireAuth, (req, res) => {
   res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
 });
 
+// Stamp the driver onto every not-yet-signed doc on the load — including ones still 'awaiting_build'
+// (handed up from a driver, not yet marked ready). Without 'awaiting_build' here, a load assigned before
+// it's marked ready never routes to the driver's phone (their app only shows docs stamped to them).
+function routeDocsToDriver(loadId, drv) {
+  try { db.prepare(`UPDATE pods SET assignedDriverId = ?, assignedDriverName = ? WHERE loadId = ? AND status IN ('received','prepared','awaiting_build')`).run(drv.id, drv.name, loadId); } catch (e) {}
+  // Any docs already set up ('prepared') just got routed to this driver → email them "ready to sign" (best-effort, once each).
+  try { db.prepare(`SELECT id FROM pods WHERE loadId = ? AND status = 'prepared' AND assignedDriverId = ?`).all(loadId, drv.id).forEach(p => notify.notifyDriverReady(p.id)); } catch (e) {}
+}
+// The driver a company always uses for a one-driver carrier (carrier_regular_drivers), if still an active driver of it.
+function regularDriverFor(ownerOrgId, carrierId) {
+  if (!ownerOrgId || !carrierId) return null;
+  const r = db.prepare(`SELECT driverId FROM carrier_regular_drivers WHERE ownerOrgId = ? AND carrierId = ?`).get(ownerOrgId, carrierId);
+  if (!r) return null;
+  return db.prepare(`SELECT * FROM drivers WHERE id = ? AND orgId = ? AND active = 1`).get(r.driverId, carrierId) || null;
+}
+// Put the company's regular driver for this load's carrier on it — only when the load has no driver yet, so a driver
+// someone chose is never replaced. Truck/trailer come from that driver's most recent load. Returns the driver or null.
+function applyRegularDriver(load, ownerOrgId) {
+  if (!load || !load.carrierId || load.assignedDriverId || load.driverName) return null;
+  const drv = regularDriverFor(ownerOrgId, load.carrierId);
+  if (!drv) return null;
+  const last = db.prepare(`SELECT truck, trailer FROM loads WHERE assignedDriverId = ? AND id != ? AND (truck IS NOT NULL OR trailer IS NOT NULL)
+    ORDER BY createdAt DESC LIMIT 1`).get(drv.id, load.id) || {};
+  db.prepare(`UPDATE loads SET driverName = ?, truck = ?, trailer = ?, assignedDriverId = ? WHERE id = ?`).run(drv.name, last.truck || null, last.trailer || null, drv.id, load.id);
+  routeDocsToDriver(load.id, drv);
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_assigned',
+    detail: 'Driver ' + drv.name + (last.truck ? ' · Truck ' + last.truck : '') + (last.trailer ? ' · Trailer ' + last.trailer : '')
+      + ' (always this driver for ' + (load.carrierName || 'this carrier') + ')', actor: 'HaulProof' });
+  return drv;
+}
+
 // Record the driver + truck + trailer on a load. The assigned carrier, the owning customer, or super.
 router.post('/:id/assign-driver', requireAuth, (req, res) => {
   const load = accessibleLoad(req, req.params.id);
@@ -937,12 +970,7 @@ router.post('/:id/assign-driver', requireAuth, (req, res) => {
     const allowedOrgs = new Set([load.orgId, load.carrierId, load.brokerId].filter(Boolean).map(String));
     if (!drv || !allowedOrgs.has(String(drv.orgId || ''))) return res.status(400).json({ error: 'That driver is not on this load’s account or its assigned carrier/broker' });
     driverName = drv.name || driverName;
-    // Stamp the driver onto every not-yet-signed doc on the load — including ones still 'awaiting_build'
-    // (handed up from a driver, not yet marked ready). Without 'awaiting_build' here, a load assigned before
-    // it's marked ready never routes to the driver's phone (their app only shows docs stamped to them).
-    try { db.prepare(`UPDATE pods SET assignedDriverId = ?, assignedDriverName = ? WHERE loadId = ? AND status IN ('received','prepared','awaiting_build')`).run(drv.id, drv.name, load.id); } catch (e) {}
-    // Any docs already set up ('prepared') just got routed to this driver → email them "ready to sign" (best-effort, once each).
-    try { db.prepare(`SELECT id FROM pods WHERE loadId = ? AND status = 'prepared' AND assignedDriverId = ?`).all(load.id, drv.id).forEach(p => notify.notifyDriverReady(p.id)); } catch (e) {}
+    routeDocsToDriver(load.id, drv);
   }
   if (!driverName) return res.status(400).json({ error: "Choose or enter the driver's name" });
   db.prepare(`UPDATE loads SET driverName = ?, truck = ?, trailer = ?, assignedDriverId = ? WHERE id = ?`).run(driverName, truck || null, trailer || null, driverId, load.id);

@@ -456,6 +456,8 @@ function loadCat(l) {
 // A 7-day download link for one signed document, openable without signing in (for billing / sending to someone).
 function downloadLink(base, pod) { return base + '/d/' + jwt.sign({ k: 'dl', p: pod.id }, JWT_SECRET, { expiresIn: '7d' }); }
 const isSigned = (p) => (p.status === 'signed' || p.status === 'emailed') && !p.pickPending;   // a copy waiting on dispatch's pick isn't final yet
+// ?orgId= for routes that read it from the query when the caller is the master admin working in a company.
+const orgQ = user => user.orgId ? '?orgId=' + encodeURIComponent(user.orgId) : '';
 function needCompany(user) { if (!user.orgId) throw new ToolError('This login isn’t tied to a company, so it can’t change loads. Reconnect with a company login.'); }
 // Only the owning company files documents (uploads land under the uploader's company).
 function needOwner(user, load) { if ((load.orgId || null) !== (user.orgId || null)) throw new ToolError('Load ' + (load.poNumber || load.id) + ' belongs to another company, so documents can’t be attached from this login.'); }
@@ -1214,8 +1216,29 @@ const TOOLS = [
       needCompany(user);
       const q = norm(a.search || ''), qd = String(a.search || '').replace(/\D/g, '');
       const list = (await carrierList(user)).filter(c => !q || norm(c.name).indexOf(q) >= 0 || (qd && (String(c.mcNumber || '') === qd || String(c.dotNumber || '') === qd)));
+      const always = {};
+      try { ((await api(user, 'GET', '/api/carriers/regular-drivers' + orgQ(user))).rules || []).forEach(r => { always[r.carrierId] = r.driverName; }); } catch (e) {}
       return { carriers: list.slice(0, 100).map(c => ({ id: c.id, name: c.name, mc: c.mcNumber || null, dot: c.dotNumber || null,
+        always_driver: always[c.id] || null,
         drivers: db.prepare(`SELECT name, phone FROM drivers WHERE orgId = ? AND active = 1 ORDER BY name`).all(c.id).map(x => x.name + (x.phone ? ' (' + x.phone + ')' : '')) })) };
+    } },
+  { name: 'set_always_driver', title: 'Always use this driver for a carrier',
+    description: 'For a carrier that only has one driver: saves "always this driver", so whenever this company puts that carrier on a load that has no driver yet (in HaulProof, from FMS, or with create_load/assign_carrier), the driver goes on it automatically, with their last truck/trailer. driver "" clears the rule. Loads that already have a driver are never changed.',
+    inputSchema: { type: 'object', properties: { carrier: str('The carrier (name, MC #, DOT # or id)'), driver: str('One of that carrier’s drivers (name, phone or id); "" to clear') }, required: ['carrier', 'driver'] },
+    run: async (user, a) => {
+      needCompany(user);
+      const c = await resolveCarrier(user, a.carrier);
+      let driverId = null, label = null;
+      if (String(a.driver || '').trim()) {
+        const drivers = db.prepare(`SELECT id, name, phone FROM drivers WHERE orgId = ? AND active = 1 ORDER BY name`).all(c.id);
+        const ref = String(a.driver).trim(), digits = ref.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+        const byPhone = digits.length === 10 ? drivers.filter(d => String(d.phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '') === digits) : [];
+        const d = byPhone.length === 1 ? byPhone[0] : pickOne(drivers, ref, c.name + ' driver', x => x.name);
+        driverId = d.id; label = d.name;
+      }
+      const r = await api(user, 'PUT', '/api/carriers/regular-drivers/' + c.id + orgQ(user), { json: { driverId } });
+      return { carrier: c.name, always_driver: label, cleared: !label,
+        all_rules: (r.rules || []).map(x => ({ carrier: x.carrierName, driver: x.driverName })) };
     } },
 
   { name: 'assign_driver', title: 'Assign a driver',

@@ -1730,6 +1730,38 @@ test('picked-up email: only the customer contacts who asked for it, once per loa
   n = await notices(); assert.equal(n.length, 1);
 });
 
+test('"always this driver": putting a one-driver carrier on a load with no driver puts their driver on it', async () => {
+  const api = await login('brk@test.example');
+  const one = org('One Driver Trucking LLC', 'carrier');
+  const stan = { id: id() }, other = { id: id() };
+  db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(stan.id, one, 'Stan Regular', '660-555-0105', 'drv_' + id(), Date.now());
+  db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(other.id, carrier, 'Not His Driver', '555-0199', 'drv_' + id(), Date.now());
+  // only a driver of that carrier can be the rule
+  assert.equal((await api('PUT', `/api/carriers/regular-drivers/${one}`, { driverId: other.id })).status, 400);
+  const set = await api('PUT', `/api/carriers/regular-drivers/${one}`, { driverId: stan.id });
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.deepEqual(set.body.rules.map(r => [r.carrierName, r.driverName]), [['One Driver Trucking LLC', 'Stan Regular']]);
+  // an earlier load gives him his usual truck/trailer
+  const prev = (await api('POST', '/api/loads', { poNumber: 'ALWAYS-0' })).body.load;
+  await api('POST', `/api/loads/${prev.id}/assign-carrier`, { carrierId: one });
+  assert.equal((await api('POST', `/api/loads/${prev.id}/assign-driver`, { driverId: stan.id, truck: '334', trailer: 'SD1' })).status, 200);
+  const l = (await api('POST', '/api/loads', { poNumber: 'ALWAYS-1' })).body.load;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-carrier`, { carrierId: one })).status, 200);
+  let row = db.prepare('SELECT driverName, truck, trailer, assignedDriverId FROM loads WHERE id = ?').get(l.id);
+  assert.deepEqual([row.driverName, row.truck, row.trailer, row.assignedDriverId], ['Stan Regular', '334', 'SD1', stan.id]);
+  assert.ok((await api('GET', `/api/loads/${l.id}/history`)).body.events.some(e => /always this driver for One Driver Trucking/.test(e.detail)));
+  // a driver someone already chose is never replaced
+  const mine = (await api('POST', '/api/loads', { poNumber: 'ALWAYS-2' })).body.load;
+  await api('POST', `/api/loads/${mine.id}/assign-driver`, { driverName: 'Typed In Driver' });
+  await api('POST', `/api/loads/${mine.id}/assign-carrier`, { carrierId: one });
+  assert.equal(db.prepare('SELECT driverName FROM loads WHERE id = ?').get(mine.id).driverName, 'Typed In Driver');
+  // cleared rule: no driver added
+  assert.equal((await api('PUT', `/api/carriers/regular-drivers/${one}`, { driverId: null })).body.rules.length, 0);
+  const l3 = (await api('POST', '/api/loads', { poNumber: 'ALWAYS-3' })).body.load;
+  await api('POST', `/api/loads/${l3.id}/assign-carrier`, { carrierId: one });
+  assert.equal(db.prepare('SELECT driverName FROM loads WHERE id = ?').get(l3.id).driverName, null);
+});
+
 test('the assigned driver\'s phone shows on the load and in the loads list', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Phone Shown Driver', phone: '(417) 555-0142' })).body.driver;

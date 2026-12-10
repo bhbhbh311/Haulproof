@@ -737,6 +737,37 @@ function rosterOrg(req) {
   if (req.user.role === 'superadmin') return ((req.query.orgId || (req.body && req.body.orgId) || '').trim() || null);
   return req.user.orgId || null;
 }
+// ---- "Always this driver" for one-driver carriers (carrier_regular_drivers): when this company puts the carrier on a
+// load with no driver, HaulProof puts this driver on it (loads.js applyRegularDriver). ----
+function regularDriversOut(org) {
+  return db.prepare(`SELECT r.carrierId, c.name AS carrierName, r.driverId, d.name AS driverName, d.phone AS driverPhone, r.setBy, r.updatedAt
+    FROM carrier_regular_drivers r JOIN orgs c ON c.id = r.carrierId LEFT JOIN drivers d ON d.id = r.driverId
+    WHERE r.ownerOrgId = ? ORDER BY c.name`).all(org);
+}
+router.get('/regular-drivers', requireAuth, (req, res) => {
+  const org = rosterOrg(req);
+  res.json({ rules: org ? regularDriversOut(org) : [] });
+});
+// Body { driverId } sets it; { driverId: null } (or '') clears it.
+router.put('/regular-drivers/:carrierId', requireAuth, (req, res) => {
+  const org = rosterOrg(req);
+  if (!org) return res.status(403).json({ error: 'No organization on this login' });
+  if (req.user.orgKind === 'carrier' || req.user.orgId === req.params.carrierId) return res.status(403).json({ error: 'This setting is for the companies that give loads to a carrier' });
+  const carrier = db.prepare(`SELECT id, name FROM orgs WHERE id = ? AND kind = 'carrier'`).get(req.params.carrierId);
+  if (!carrier) return res.status(404).json({ error: 'Carrier not found' });
+  const driverId = String((req.body && req.body.driverId) || '').trim();
+  if (!driverId) {
+    db.prepare(`DELETE FROM carrier_regular_drivers WHERE ownerOrgId = ? AND carrierId = ?`).run(org, carrier.id);
+    return res.json({ rules: regularDriversOut(org) });
+  }
+  const drv = db.prepare(`SELECT id FROM drivers WHERE id = ? AND orgId = ? AND active = 1`).get(driverId, carrier.id);
+  if (!drv) return res.status(400).json({ error: 'That driver is not an active driver of ' + carrier.name });
+  db.prepare(`INSERT INTO carrier_regular_drivers (ownerOrgId, carrierId, driverId, setBy, updatedAt) VALUES (?,?,?,?,?)
+    ON CONFLICT(ownerOrgId, carrierId) DO UPDATE SET driverId = excluded.driverId, setBy = excluded.setBy, updatedAt = excluded.updatedAt`)
+    .run(org, carrier.id, drv.id, req.user.email || req.user.name || null, Date.now());
+  res.json({ rules: regularDriversOut(org) });
+});
+
 router.get('/roster', requireAuth, (req, res) => {
   const org = rosterOrg(req);
   if (!org) return res.json({ carriers: [] });

@@ -530,6 +530,16 @@ addColumn('access_requests', 'address', 'TEXT');
 // The FMCSA snapshot last seen for a saved carrier/broker (USDOT status, authority, insurance on file, safety, fleet).
 addColumn('orgs', 'fmcsaSnapshot', 'TEXT');      // JSON
 addColumn('orgs', 'fmcsaSnapshotAt', 'INTEGER');
+// A company's "always this driver" rule for a one-driver carrier (Rockin JH → Stanley): whenever that company puts the
+// carrier on a load that has no driver yet, this driver goes on it. Per company, since it's that company's call.
+db.exec(`CREATE TABLE IF NOT EXISTS carrier_regular_drivers (
+  ownerOrgId TEXT NOT NULL,
+  carrierId  TEXT NOT NULL,
+  driverId   TEXT NOT NULL,
+  setBy      TEXT,
+  updatedAt  INTEGER NOT NULL,
+  PRIMARY KEY (ownerOrgId, carrierId)
+)`);
 // Weekly FMCSA monitoring: a saved carrier/broker that changed on FMCSA (went bad, or cleared), per company that uses it.
 db.exec(`CREATE TABLE IF NOT EXISTS carrier_alerts (
   id          TEXT PRIMARY KEY,
