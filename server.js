@@ -577,6 +577,17 @@ app.get(['/privacy', '/privacy-policy'], (_req, res) => { res.set('Cache-Control
 app.get('/login-info', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'login-info.html')); });
 app.get('/help', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'help.html')); });
 
+// --- for Google Search Console: only the public pages are listed; the portal, driver links and API stay out ---
+const SITE = 'https://haulproofepod.com';
+const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms'];
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`), 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
+});
+app.get('/sitemap.xml', (_req, res) => {
+  res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    + PUBLIC_PAGES.map(p => `  <url><loc>${SITE}${p}</loc></url>`).join('\n') + '\n</urlset>\n');
+});
+
 // --- PUBLIC one-click unsubscribe (no login). The token is HMAC-signed for one email address. ---
 function unsubPage(title, msg, ok) {
   const color = ok ? '#137a3f' : '#b42318';
