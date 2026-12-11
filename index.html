@@ -1392,6 +1392,20 @@
               <button type="button" id="ldAskCarrier" class="ghost" style="display:none;margin-top:6px;font-size:12px;padding:5px 9px;" title="Email the carrier a short form for the driver’s name and cell #. The driver is then put on this load and texted their link.">✉ Ask the carrier who’s driving</button></div>
           </div>
           <div style="margin-top:12px;display:flex;gap:10px;align-items:center;"><button id="ldDrvBtn" type="button">Save driver</button><button id="ldDrvRemove" type="button" class="ghost hide" title="Take this driver off the load — it leaves their phone">Remove driver</button><span id="ldDrvMsg" style="font-size:13px;font-weight:600;"></span></div>
+          <!-- Relay load: a different driver delivers. The driver above picks up; "Pickup complete" moves the load to this one. -->
+          <div id="ldRelay" class="hide" style="margin-top:14px;padding:12px 14px;border:1px dashed var(--line-strong);border-radius:10px;">
+            <div style="font-weight:700;font-size:14px;">🔁 Different driver for delivery <span class="sub" style="font-weight:400;">(optional)</span></div>
+            <div class="sub" style="font-size:12.5px;margin:4px 0 8px;">The driver above picks up. When they tap “Pickup complete”, the load moves to this driver’s phone for delivery. The pickup time, location and photos stay recorded under the pickup driver.</div>
+            <div id="ldRelayStatus" style="font-size:13px;margin-bottom:8px;"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="ldRelaySelect" style="flex:1;min-width:220px;"><option value="">— same driver delivers —</option></select>
+              <input id="ldRelayTruck" placeholder="Truck # (optional)" style="width:150px;">
+              <button type="button" id="ldRelaySave">Save delivery driver</button>
+              <button type="button" id="ldRelayNow" class="ghost hide" title="The pickup driver forgot to tap Pickup complete: move the load to the delivery driver now">Hand off now</button>
+              <button type="button" id="ldRelayClear" class="ghost hide">Remove</button>
+              <span id="ldRelayMsg" style="font-size:13px;font-weight:600;"></span>
+            </div>
+          </div>
           <!-- broker only: once a carrier is assigned AND that carrier allows it, add / see the carrier's drivers -->
           <div id="ldBrokerDrivers" class="hide" style="margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel,var(--sunk));">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -5572,7 +5586,12 @@
         + ' <button id="ldRemoveDriver" type="button" class="ghost" title="Take this driver off the load — it leaves their phone" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Remove driver</button>'
         + ldDriverLinkHtml())
       : '<span class="ld-missing">Not set</span>';
-    rows.push(['Driver on this load', drv]);
+    rows.push([curLoad.deliveryDriverName ? 'Pickup driver' : (curLoad.pickupDriverName ? 'Delivery driver' : 'Driver on this load'), drv]);
+    // Relay load: who delivers after pickup, or (once handed off) who did the pickup
+    if (curLoad.deliveryDriverName) rows.push(['Delivery driver', esc(curLoad.deliveryDriverName) + (curLoad.deliveryTruck ? ' · Truck ' + esc(curLoad.deliveryTruck) : '')
+      + ' <span style="color:var(--muted);font-size:12.5px;">takes over when the pickup driver taps “Pickup complete”</span>']);
+    if (curLoad.pickupDriverName) rows.push(['Picked up by', esc(curLoad.pickupDriverName) + (curLoad.pickupTruck ? ' · Truck ' + esc(curLoad.pickupTruck) : '')
+      + (curLoad.handedOffAt ? ' <span style="color:var(--muted);font-size:12.5px;">· handed off ' + esc(new Date(curLoad.handedOffAt).toLocaleString()) + '</span>' : '')]);
     // How the driver delivers: Paper BOL (a photo of the BOL the receiver signed on paper) or ePOD (signed on the phone).
     // Set by the FMS hand-off, or here for a load made by hand.
     if (!fieldOn('allowPaperBol')) {
@@ -8223,7 +8242,48 @@
     _ldLastSavedDriverId = _ldSelectedDriverId;   // baseline: the driver already on the load, so auto-save won't re-assign it
     if ($('ldDrvRemove')) $('ldDrvRemove').classList.toggle('hide', !(curLoad && (curLoad.driverName || curLoad.assignedDriverId)));
     renderLdDrvStatus();
+    renderLdRelay();
   }
+  // Relay load: the "Different driver for delivery" box. Its list is the same drivers as the main picker.
+  function renderLdRelay() {
+    const box = $('ldRelay'); if (!box) return;
+    const on = !!(curLoad && curLoad.assignedDriverId);
+    box.classList.toggle('hide', !on && !(curLoad && curLoad.pickupDriverName));
+    if (!curLoad) return;
+    const sel = $('ldRelaySelect'), main = $('ldDrvSelect');
+    if (sel && main && document.activeElement !== sel) {
+      sel.innerHTML = '<option value="">— same driver delivers —</option>';
+      [].forEach.call(main.options, o => { if (o.value && o.value !== curLoad.assignedDriverId) { const c = document.createElement('option'); c.value = o.value; c.textContent = o.textContent; sel.appendChild(c); } });
+      sel.value = curLoad.deliveryDriverId || '';
+    }
+    if ($('ldRelayTruck') && document.activeElement !== $('ldRelayTruck')) $('ldRelayTruck').value = curLoad.deliveryTruck || '';
+    const st = $('ldRelayStatus');
+    if (curLoad.deliveryDriverName) st.innerHTML = '<b style="color:var(--ok);">✓ ' + esc(curLoad.deliveryDriverName) + ' delivers</b> <span class="sub">— takes over from ' + esc(curLoad.driverName || 'the pickup driver') + ' at “Pickup complete”</span>';
+    else if (curLoad.pickupDriverName) st.innerHTML = '✓ Picked up by <b>' + esc(curLoad.pickupDriverName) + '</b>, handed off to <b>' + esc(curLoad.driverName || '') + '</b>' + (curLoad.handedOffAt ? ' <span class="sub">' + esc(new Date(curLoad.handedOffAt).toLocaleString()) + '</span>' : '');
+    else st.innerHTML = '';
+    $('ldRelayClear').classList.toggle('hide', !curLoad.deliveryDriverId);
+    $('ldRelayNow').classList.toggle('hide', !curLoad.deliveryDriverId);
+  }
+  async function ldRelayPost(body, okText) {
+    const m = $('ldRelayMsg'); m.textContent = 'Saving…'; m.className = '';
+    try {
+      const r = await api('/api/loads/' + curLoad.id + '/delivery-driver', { method: 'POST', body: JSON.stringify(body) });
+      if (r && r.load) curLoad = r.load;
+      m.textContent = okText; m.className = 'umsg-ok';
+      await populateLdDrivers(); renderLdView(); loadHistory(curLoad.id);
+    } catch (e) { m.textContent = e.message; m.className = 'umsg-err'; }
+  }
+  if ($('ldRelaySave')) $('ldRelaySave').onclick = () => {
+    if (!curLoad) return; const id = $('ldRelaySelect').value;
+    if (!id) { if (curLoad.deliveryDriverId) ldRelayPost({ driverId: '' }, 'Removed ✓ — one driver does the whole load'); else { $('ldRelayMsg').textContent = 'Choose the delivery driver'; $('ldRelayMsg').className = 'umsg-err'; } return; }
+    ldRelayPost({ driverId: id, truck: $('ldRelayTruck').value }, curLoad.pickedUpAt ? 'Saved ✓ — already picked up, so it’s on their phone now' : 'Saved ✓ — moves to them at pickup');
+  };
+  if ($('ldRelayClear')) $('ldRelayClear').onclick = () => { if (curLoad && curLoad.deliveryDriverId) ldRelayPost({ driverId: '' }, 'Removed ✓ — one driver does the whole load'); };
+  if ($('ldRelayNow')) $('ldRelayNow').onclick = () => {
+    if (!curLoad || !curLoad.deliveryDriverId) return;
+    if (!confirm('Hand the load to ' + curLoad.deliveryDriverName + ' now?\n\nIt leaves ' + (curLoad.driverName || 'the pickup driver') + '’s phone and goes to ' + curLoad.deliveryDriverName + '’s.')) return;
+    ldRelayPost({ driverId: curLoad.deliveryDriverId, truck: curLoad.deliveryTruck || '', now: true }, 'Handed off ✓');
+  };
   if ($('ldDrvRemove')) $('ldDrvRemove').onclick = async () => {
     if (!curLoad || !confirm('Take ' + (curLoad.driverName || 'the driver') + ' off this load?\n\nIt leaves their phone. You can pick a driver again any time.')) return;
     $('ldDrvMsg').textContent = 'Removing…'; $('ldDrvMsg').className = '';
@@ -8271,7 +8331,7 @@
       if (m) { m.textContent = 'Saved ✓ — sent to the driver’s app'; m.className = 'umsg-ok'; _ldDrvMsgTimer = setTimeout(function () { if ($('ldDrvMsg')) $('ldDrvMsg').textContent = ''; }, 5000); }
       if ($('ldDrvRemove')) $('ldDrvRemove').classList.remove('hide');
       if ($('ldAskCarrier')) $('ldAskCarrier').style.display = 'none';
-      renderLdDrvStatus(); refreshBrokerDrivers(); loadHistory(curLoad.id);
+      renderLdDrvStatus(); renderLdRelay(); refreshBrokerDrivers(); loadHistory(curLoad.id);
       return true;
     } catch (e) {
       if (m) { m.textContent = e.message; m.className = 'umsg-err'; }

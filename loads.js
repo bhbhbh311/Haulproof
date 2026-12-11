@@ -873,6 +873,13 @@ router.post('/:id/unassign-carrier', requireAuth, (req, res) => {
 // keepCarrierId: the carrier the load now has (assign-carrier) — its own drivers stay. Any OTHER company's driver
 // goes, so a driver left over from an earlier carrier (load moved J5 -> D&J -> unassigned) doesn't stick around.
 function dropCarrierDriver(load, carrierId, keepCarrierId) {
+  // A planned delivery driver from a company that's no longer on the load goes too.
+  if (load.deliveryDriverId) {
+    const dd = db.prepare(`SELECT orgId FROM drivers WHERE id = ?`).get(load.deliveryDriverId);
+    const ddOrg = String((dd && dd.orgId) || '');
+    if (ddOrg !== String(load.orgId || '') && ddOrg !== String(keepCarrierId || ''))
+      db.prepare(`UPDATE loads SET deliveryDriverId = NULL, deliveryDriverName = NULL, deliveryTruck = NULL, deliveryTrailer = NULL WHERE id = ?`).run(load.id);
+  }
   const drv = load.assignedDriverId ? db.prepare(`SELECT id, name, orgId FROM drivers WHERE id = ?`).get(load.assignedDriverId) : null;
   let drop;
   if (drv) {
@@ -979,6 +986,61 @@ router.post('/:id/assign-driver', requireAuth, (req, res) => {
   res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
 });
 
+// Relay loads — one driver picks up, another delivers.
+// Dispatch names the delivery driver ahead of time; the load stays on the pickup driver's phone until they tap
+// "Pickup complete", then handOff() moves it to the delivery driver: assignedDriverId/driverName/truck/trailer become
+// the delivery driver's, the open documents go to their phone, and the pickup driver is kept in pickupDriver*. The
+// pickup time, GPS, photos and in/out times stay on the load (they were never tied to the driver record).
+function handOff(load, actor) {
+  if (!load || !load.deliveryDriverId) return null;
+  const to = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(load.deliveryDriverId);
+  if (!to) { db.prepare(`UPDATE loads SET deliveryDriverId = NULL, deliveryDriverName = NULL, deliveryTruck = NULL, deliveryTrailer = NULL WHERE id = ?`).run(load.id); return null; }
+  const fromId = load.assignedDriverId || null, fromName = load.driverName || null;
+  const at = Date.now();
+  db.transaction(() => {
+    db.prepare(`UPDATE loads SET pickupDriverId = ?, pickupDriverName = ?, pickupTruck = ?,
+        assignedDriverId = ?, driverName = ?, truck = ?, trailer = ?,
+        deliveryDriverId = NULL, deliveryDriverName = NULL, deliveryTruck = NULL, deliveryTrailer = NULL, handedOffAt = ? WHERE id = ?`)
+      .run(fromId, fromName, load.truck || null, to.id, to.name, load.deliveryTruck || null, load.deliveryTrailer || load.trailer || null, at, load.id);
+    db.prepare(`UPDATE pods SET assignedDriverId = ?, assignedDriverName = ? WHERE loadId = ? AND status IN ('received','prepared','awaiting_build','needs_reupload')`).run(to.id, to.name, load.id);
+    try {
+      db.prepare(`INSERT INTO driver_notices (id, driverId, orgId, kind, poNumber, loadNumber, message, actorName, actorEmail, seen, createdAt) VALUES (?,?,?,?,?,?,?,?,?,0,?)`)
+        .run(crypto.randomUUID(), to.id, to.orgId || null, 'handoff', load.poNumber || null, load.loadNumber || null,
+          (load.poNumber ? 'PO ' + load.poNumber : 'A load') + ' is yours to deliver' + (fromName ? ' — ' + fromName + ' picked it up.' : '.'), actor || null, null, at);
+    } catch (e) {}
+  })();
+  try { db.prepare(`SELECT id FROM pods WHERE loadId = ? AND status = 'prepared' AND assignedDriverId = ?`).all(load.id, to.id).forEach(p => notify.notifyDriverReady(p.id)); } catch (e) {}
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_assigned',
+    detail: 'Handed off for delivery: ' + (fromName || 'pickup driver') + ' → ' + to.name + (load.deliveryTruck ? ' · Truck ' + load.deliveryTruck : '') + ' (pickup info stays with ' + (fromName || 'the pickup driver') + ')', actor: actor || 'HaulProof' });
+  return to.name;
+}
+// Set (driverId) or clear (driverId "") the driver who delivers after someone else picks up. If the load is already
+// picked up, it's handed off right away; "now: true" hands it off even before pickup is tapped (the pickup driver forgot).
+router.post('/:id/delivery-driver', requireAuth, (req, res) => {
+  const load = accessibleLoad(req, req.params.id);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  const b = req.body || {};
+  const driverId = String(b.driverId || '').trim() || null;
+  if (!driverId) {
+    if (!load.deliveryDriverId) return res.status(400).json({ error: 'No delivery driver is set' });
+    db.prepare(`UPDATE loads SET deliveryDriverId = NULL, deliveryDriverName = NULL, deliveryTruck = NULL, deliveryTrailer = NULL WHERE id = ?`).run(load.id);
+    logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_assigned', detail: 'Delivery driver ' + (load.deliveryDriverName || '') + ' taken off — one driver does the whole load', actor: actorOf(req) });
+    return res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
+  }
+  const drv = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(driverId);
+  const allowedOrgs = new Set([load.orgId, load.carrierId, load.brokerId].filter(Boolean).map(String));
+  if (!drv || !allowedOrgs.has(String(drv.orgId || ''))) return res.status(400).json({ error: 'That driver is not on this load’s account or its assigned carrier/broker' });
+  if (!load.assignedDriverId) return res.status(400).json({ error: 'Put the pickup driver on the load first' });
+  if (drv.id === load.assignedDriverId) return res.status(400).json({ error: drv.name + ' is already the driver on this load' });
+  const truck = String(b.truck || '').trim() || null, trailer = String(b.trailer || '').trim() || null;
+  db.prepare(`UPDATE loads SET deliveryDriverId = ?, deliveryDriverName = ?, deliveryTruck = ?, deliveryTrailer = ? WHERE id = ?`).run(drv.id, drv.name, truck, trailer, load.id);
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'driver_assigned',
+    detail: 'Delivery driver ' + drv.name + (truck ? ' · Truck ' + truck : '') + (trailer ? ' · Trailer ' + trailer : '') + ' — takes over from ' + (load.driverName || 'the pickup driver') + ' after pickup', actor: actorOf(req) });
+  const fresh = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id);
+  if (fresh.pickedUpAt || b.now) handOff(fresh, actorOf(req));
+  res.json({ load: loadOut(db.prepare(`SELECT * FROM loads WHERE id = ?`).get(load.id), req) });
+});
+
 // The recorded history of a load / PO#.
 router.get('/:id/history', requireAuth, (req, res) => {
   const load = accessibleLoad(req, req.params.id);
@@ -1002,3 +1064,4 @@ module.exports.defaultPodMode = defaultPodMode;
 module.exports.paperAllowed = paperAllowed;
 module.exports.trackingIn = trackingIn;
 module.exports.trackingSite = trackingSite;
+module.exports.handOff = handOff;

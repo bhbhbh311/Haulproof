@@ -282,6 +282,17 @@ addColumn('orgs', 'defaultPodMode', 'TEXT');    // how drivers deliver on this c
 addColumn('customers', 'podMode', 'TEXT');      // this customer's own choice, ahead of the company default: 'paper' | 'epod' | NULL (use the company's)          // how the driver delivers: 'paper' (photo of the signed paper BOL) | 'epod' (signs on the phone) | NULL (not set)
 addColumn('loads', 'paperStops', 'INTEGER');    // paper loads: how many delivery stops need a signed-BOL photo (stays on the driver's list until then)
 addColumn('loads', 'assignedDriverId', 'TEXT'); // the driver RECORD dispatch gave the load to: it shows on their phone before any paperwork exists
+// Relay loads: one driver picks up, another delivers. deliveryDriver* is the driver who takes over once the pickup
+// driver taps "Pickup complete" (or dispatch hands it off); at that moment the load moves to them (assignedDriverId)
+// and pickupDriver* keeps who had it at pickup. The pickup time, GPS and photos stay on the load either way.
+addColumn('loads', 'deliveryDriverId', 'TEXT');
+addColumn('loads', 'deliveryDriverName', 'TEXT');
+addColumn('loads', 'deliveryTruck', 'TEXT');
+addColumn('loads', 'deliveryTrailer', 'TEXT');
+addColumn('loads', 'pickupDriverId', 'TEXT');
+addColumn('loads', 'pickupDriverName', 'TEXT');
+addColumn('loads', 'pickupTruck', 'TEXT');
+addColumn('loads', 'handedOffAt', 'INTEGER');
 addColumn('orgs', 'uiFlags', 'TEXT');   // JSON of per-org "Simple mode" field flags (which optional inputs are shown)
 // Provenance when a BROKER adds a driver into a carrier's roster on their behalf (the carrier allows it via
 // the allowBrokerDrivers flag). The driver belongs to the carrier's org as normal; these just record who added it.
