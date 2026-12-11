@@ -155,6 +155,8 @@
   .ssoNote.info{color:var(--primary);background:var(--primary-soft);border:1px solid var(--primary-line);}
   .hide{display:none !important;}
   .tabhidden{display:none !important;}
+  .ldback{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;padding:7px 16px 7px 12px;border-radius:999px;border:1.5px solid var(--primary);background:transparent;color:var(--primary);font-weight:600;font-size:14px;cursor:pointer}
+  .ldback:hover{background:var(--primary);color:#fff}
   /* Top bar: section tabs on the left, compact invite to the side */
   #portalTop{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:20px;}
   .tabbar{display:flex;gap:6px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:6px;flex:1 1 auto;min-width:0;}
@@ -1280,6 +1282,7 @@
 
     <!-- LOAD DETAIL (customer roles) -->
     <div class="card hide" id="loadDetailCard" style="border:2px solid var(--primary);box-shadow:0 6px 22px rgba(22,85,209,.13);">
+      <button class="ldback" id="ldBack" type="button" title="Back to where you were, as you left it">← Back to <b id="ldBackTo">Loads</b></button>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div><h1 style="margin-bottom:0;" id="ldTitle">Load</h1><p class="sub" id="ldSummary" style="margin-bottom:0;"></p><div id="ldNoteLine" class="hide" style="margin-top:6px;font-size:13.5px;"></div><div id="ldIssues" class="hide" style="margin-top:8px;"></div></div>
         <div style="display:flex;gap:8px;">
@@ -1289,7 +1292,6 @@
           <button class="ghost" id="ldArchiveBtn" type="button" style="display:none !important;" title="Hide this load from your list (does not delete it)">🗄 Archive</button>
           <button class="ld-editonly hide" id="ldGuideBtn" type="button" title="Walk through setup step by step">🧭 Guide me</button>
           <button class="ld-editonly hide" id="ldSaveAll" type="button">✓ Done</button>
-          <button class="ghost" id="ldBack" type="button">← Back</button>
         </div>
       </div>
       <div class="ld-editonly hide" style="margin-top:8px;font-size:12.5px;color:var(--muted);">💾 Changes save automatically as you go.</div>
@@ -3079,9 +3081,10 @@
   // Open a load from the master Dashboard; Back returns to the Dashboard.
   function openLoadFromDash(loadId) {
     if (!loadId) return;
+    const from = ldSnapshot('Dashboard');
     TAB_DEFS.forEach(t => { if (t.key === 'dashboard') t.cards.forEach(c => { const el = $(c); if (el) el.classList.add('tabhidden'); }); });
     $('loadDetailCard').classList.remove('hide', 'tabhidden');
-    openLoad(loadId, { back: () => { $('loadDetailCard').classList.add('hide'); selectTab('dashboard'); } });
+    openLoad(loadId, { from, back: () => { $('loadDetailCard').classList.add('hide'); selectTab('dashboard'); } });
   }
   if ($('shRefresh')) $('shRefresh').onclick = () => { loadSuperHome(); loadStats(); };
   if ($('shReq')) $('shReq').onclick = () => selectTab('requests');
@@ -5113,6 +5116,34 @@
   let curLoad = null;
   let _lastPods = [];      // most recent pods for the open load (so edit-mode re-render has them)
   let _ldBackFn = null;    // where "Back" returns to (set when opened from the Manage view)
+  // Back returns to exactly where the load was opened from: the same screen, search, filters and scroll spot.
+  // ldSnapshot() remembers which cards were showing (and the tab); _ldFrom holds it while a load is open.
+  let _ldFrom = null, _ldClickY = 0;
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { _ldClickY = window.scrollY; }, { capture: true, passive: true }));
+  function ldSnapshot(label) {
+    const bar = $('tabBar'), act = bar && bar.querySelector('.active');
+    const cards = Array.prototype.filter.call(document.querySelectorAll('.card'), el => el.id !== 'loadDetailCard')
+      .map(el => [el, el.classList.contains('hide'), el.classList.contains('tabhidden')]);
+    return { cards, tab: act ? act.getAttribute('data-tab') : null, y: _ldClickY,
+      label: label || (act && typeof TAB_DEFS !== 'undefined' && (TAB_DEFS.find(t => t.key === act.getAttribute('data-tab')) || {}).label) || 'Loads' };
+  }
+  function ldRestore(snap) {
+    snap.cards.forEach(([el, h, t]) => { el.classList.toggle('hide', h); el.classList.toggle('tabhidden', t); });
+    const bar = $('tabBar'); if (bar && snap.tab) Array.prototype.forEach.call(bar.children, b => b.classList.toggle('active', b.getAttribute('data-tab') === snap.tab));
+    const lc = $('loadsCard'), listShowing = lc && !lc.classList.contains('hide') && !lc.classList.contains('tabhidden');
+    const go = () => { window.scrollTo(0, snap.y); requestAnimationFrame(() => window.scrollTo(0, snap.y)); };
+    go();
+    if (listShowing) { try { Promise.resolve(loadLoads()).then(go, go); } catch (e) {} }   // fresh rows, same search, same spot
+  }
+  // Leave the open load the way you came (used by Back, the mouse / browser back button, and after archive/delete)
+  function ldLeave() {
+    setFindVisForDetail(false);
+    $('loadDetailCard').classList.add('hide');
+    const from = _ldFrom; _ldFrom = null;
+    if (_ldBackFn) { const f = _ldBackFn; _ldBackFn = null; f(); if (from) setTimeout(() => window.scrollTo(0, from.y), 0); return; }
+    if (from) return ldRestore(from);
+    $('loadsCard').classList.remove('hide'); loadLoads();
+  }
   let _ldDirty = false;    // true once the user has changed something in the open load's edit form
   let _ldLastSavedDriverId = '';   // last driver id we actually persisted — lets auto-save skip a no-op re-assign
   let _ldSaving = false, _ldPending = false, _ldAutoTimer = null;   // auto-save state (debounce + no overlapping saves)
@@ -5120,6 +5151,7 @@
   let _croppedLoadIds = {};  // loads where a crop was already applied this session (split-crop or crop tool) — skip the wizard's crop prompt
   async function openLoad(id, opts) {
     opts = opts || {};
+    const _entering = $('loadDetailCard').classList.contains('hide') || $('loadDetailCard').classList.contains('tabhidden');
     // Leaving an unsaved edit (Back, or jumping straight to another load) should ask first — don't silently
     // discard changes. Reloading the SAME load (Save/Cancel) doesn't prompt.
     if (!opts._confirmedLeave && curLoad && curLoad.id !== id
@@ -5136,6 +5168,12 @@
       const r = await api('/api/loads/' + id);
       curLoad = r.load; _lastPods = r.pods || []; _ldStopTimes = r.stopTimes || []; _ldStepAnswers = r.stepAnswers || []; _ldFields = r.loadFields || []; _ldOwnerLabels = r.ownerLabels || null; if (r && 'driverInfo' in r) _ldDriverInfo = r.driverInfo || null; _ldBackFn = (opts && opts.back) || null;
       _ldIssues = r.issues || [];
+      if (_entering || opts.from) {
+        if (!opts.from) _ldFrom = ldSnapshot();
+        try { history.pushState({ hpLoad: 1 }, ''); } catch (e) {}
+      }
+      if (opts.from) _ldFrom = opts.from;
+      $('ldBackTo').textContent = (_ldFrom && _ldFrom.label) || 'Loads';
       _ldDetailSig = JSON.stringify([r.load, r.pods, r.stopTimes, r.stepAnswers, r.loadFields, r.issues]);   // the next refresh only redraws if something changed
       $('loadsCard').classList.add('hide'); $('loadDetailCard').classList.remove('hide', 'tabhidden');
       setFindVisForDetail(true);   // a single load is open — hide Find a document + the recent-docs list
@@ -8127,17 +8165,28 @@
     $('loadDetailCard').addEventListener('change', _markDirty);
     $('loadDetailCard').addEventListener('focusout', () => { if ($('loadDetailCard').classList.contains('editing') && _ldDirty) scheduleLoadAutoSave(200); });
   }
+  const ldOpenNow = () => !$('loadDetailCard').classList.contains('hide') && !$('loadDetailCard').classList.contains('tabhidden');
+  // Back (and the mouse / browser back button) returns to where the load was opened from, as it was.
   $('ldBack').onclick = () => ldGuardLeave(() => {
-    setFindVisForDetail(false);   // leaving the detail — restore Find a document + recent docs on the home list
-    if (_ldBackFn) { const f = _ldBackFn; _ldBackFn = null; $('loadDetailCard').classList.add('hide'); f(); return; }
-    $('loadDetailCard').classList.add('hide'); $('loadsCard').classList.remove('hide'); loadLoads();
+    if (history.state && history.state.hpLoad) { _ldPopLeaves = true; history.back(); } else ldLeave();
+  });
+  let _ldPopLeaves = false;
+  window.addEventListener('popstate', () => {
+    if (!ldOpenNow()) return;
+    if (_ldPopLeaves) { _ldPopLeaves = false; return ldLeave(); }
+    if ($('loadDetailCard').classList.contains('editing') && _ldDirty) {   // ask first; stay on the load if they say no
+      try { history.pushState({ hpLoad: 1 }, ''); } catch (e) {}
+      return ldGuardLeave(() => { _ldPopLeaves = true; history.back(); });
+    }
+    ldLeave();
   });
   // Open the shared load detail from the Master-Admin Manage view (returns there on Back).
   function openLoadFromManage(loadId) {
     if (!loadId) return;
+    const from = ldSnapshot('the company');
     $('custManageCard').classList.add('hide');
     $('loadDetailCard').classList.remove('hide', 'tabhidden');
-    openLoad(loadId, { back: () => { $('loadDetailCard').classList.add('hide'); $('custManageCard').classList.remove('hide'); } });
+    openLoad(loadId, { from, back: () => { $('loadDetailCard').classList.add('hide'); $('custManageCard').classList.remove('hide'); } });
   }
   $('ldCarLookup').onclick = async () => {
     const val = $('ldCarSearch').value.trim(); const by = $('ldCarBy').value;
