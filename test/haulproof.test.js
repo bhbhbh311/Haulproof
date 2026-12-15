@@ -1765,6 +1765,14 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   const rd = await fetch(B + '/epod', { redirect: 'manual' }); assert.equal(rd.status, 301); assert.equal(rd.headers.get('location'), '/electronic-proof-of-delivery');
   const r = await fetch(B + '/sitemap.xml'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /xml/);
   const xml = await r.text();
+  // audience pages, guides and Help topics (seopages.js): served, indexable, in the sitemap and allowed in robots.txt
+  for (const p of require('../seopages').PATHS) {
+    const r2 = await fetch(B + p); assert.equal(r2.status, 200, p); assert.equal(r2.headers.get('x-robots-tag'), null, p);
+    assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), 'sitemap ' + p); assert.ok(robots.includes(`Allow: ${p}$`), 'robots ' + p);
+    assert.match(await r2.text(), new RegExp(`<link rel="canonical" href="https://haulproofepod.com${p}">`), p);
+  }
+  assert.match(await (await fetch(B + '/help/drivers-sign-bol-on-phone')).text(), /Check in at pickup/);   // the Help topic carries help.html's own section
+  const img = await fetch(B + '/assets/landing-dashboard.webp'); assert.equal(img.status, 200); assert.match(img.headers.get('content-type'), /webp/);
   for (const p of ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
   for (const p of ['/sms', '/sms-terms', '/request', '/help']) assert.equal((await fetch(B + p)).status, 200, p);
 });

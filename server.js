@@ -32,7 +32,8 @@ app.use(cors({ origin: true, credentials: true }));
 // Search engines: only the public marketing/help pages may be indexed, and only on haulproofepod.com. Everything else
 // (portal /app, /prepare, driver links, API) and every page on the haulproof.onrender.com copy gets "noindex", so Google
 // drops them from results instead of showing the sign-in screen. (robots.txt lets Google fetch /app and /prepare so it sees this.)
-const INDEXABLE = new Set(['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery']);
+const SEO_PAGES = require('./seopages');   // audience pages, guides and Help topics (see seopages.js)
+const INDEXABLE = new Set(['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery', ...SEO_PAGES.PATHS, '/assets/landing-dashboard.webp']);
 app.use((req, res, next) => {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
   if (!INDEXABLE.has(req.path) || host.endsWith('.onrender.com')) res.set('X-Robots-Tag', 'noindex');
@@ -592,11 +593,14 @@ app.get(['/epod', '/proof-of-delivery', '/electronic-bol'], (_req, res) => res.r
 
 // --- for Google Search Console: only the public pages are listed; the portal, driver links and API stay out ---
 const SITE = 'https://haulproofepod.com';
-const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery'];
+const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery', ...SEO_PAGES.PATHS];
+app.use(SEO_PAGES.router);
+// Homepage screenshot, kept out of landing.html so the page itself loads fast (it was a 110 KB inline image)
+app.get('/assets/landing-dashboard.webp', (_req, res) => { res.set('Cache-Control', 'public, max-age=604800'); res.type('image/webp').sendFile(path.join(__dirname, 'assets', 'landing-dashboard.webp')); });
 app.get('/robots.txt', (_req, res) => {
   res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`),
     // Google also checks robots.txt before reading the sitemap itself (12/9: "blocked by robots.txt"), and the icons the pages show
-    'Allow: /sitemap.xml$', 'Allow: /icons/',
+    'Allow: /sitemap.xml$', 'Allow: /icons/', 'Allow: /assets/landing-dashboard.webp$',
     // /app and /prepare may be fetched only so Google sees their noindex header and drops them from results
     'Allow: /app$', 'Allow: /prepare$', 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
 });
