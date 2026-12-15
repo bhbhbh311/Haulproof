@@ -73,6 +73,24 @@ const AUDIENCES = [
   },
 ];
 
+// ---------- the Paper BOL option (for customers not ready for ePOD) ----------
+const PAPER = {
+  path: '/paper-bol', short: 'Paper BOL, same day',
+  title: 'Signed Paper BOL Photo App: Get PODs the Same Day | HaulProof ePOD',
+  description: 'Not ready for electronic proof of delivery? The receiver signs the paper BOL as usual, the driver photographs it in HaulProof, and the signed POD is emailed the moment the stop is done, so you bill and get paid sooner.',
+  eyebrow: 'Not ready for ePOD? Paper BOL works too',
+  h1: 'Get the signed paper BOL back the same day, without switching to ePOD',
+  lead: 'Some shippers and receivers still want their paper bill of lading signed by hand. That\'s fine. With HaulProof\'s Paper BOL option, the receiver signs the paper like always, the driver takes a photo of it before leaving the dock, and the signed POD is in your inbox right away, not at the end of the week.',
+  sections: [
+    ['Nothing changes at the dock', '<p>The receiver signs the same paper BOL they always have. There\'s no new process for them and nothing to approve. The only difference is what happens next.</p>'],
+    ['The driver sends a photo before pulling out', '<p>At each delivery stop, the driver takes a photo of the signed BOL in HaulProof. That photo becomes the signed POD for the stop. On a multi-stop load, every stop gets its own photo, and the load stays on the driver\'s list until each one is in.</p>'],
+    ['The POD is emailed right away', '<p>As soon as the photo is in, it\'s emailed to the same people as an ePOD: the customer\'s document recipients, the sales rep for that stop and anyone subscribed to the load. Billing has the POD the day the freight is delivered.</p>'],
+    ['The same tracking as ePOD', '<p>Paper BOL loads still have the driver tap "On my way" and check in at pickup and at each stop, so you know where every load stands. Every load keeps its timeline, and the Dashboard shows which stops are still waiting on a photo.</p>'],
+    ['Choose per customer, and switch any time', '<p>Set Paper BOL or ePOD for your whole company, then change it for any customer. When a customer is ready to sign on the phone, switch them to ePOD. Nothing else about their loads changes. If you want ePOD on every load, you can turn the Paper BOL option off.</p>'],
+    ['Why it gets you paid sooner', '<p>Shippers and brokers usually want the signed POD before they pay, and factoring companies usually need it to fund an invoice. Every day a signed BOL sits in the truck is a day added to when you get paid. <a href="/guides/faster-pods-faster-payment">Read how faster PODs get invoices paid sooner</a>.</p>'],
+  ],
+};
+
 // ---------- guides ----------
 const GUIDES = [
   {
@@ -102,6 +120,8 @@ const GUIDES = [
 <li><b>Signatures on your real document.</b> The customer's own BOL, signed where the boxes are, not a generic form.</li>
 <li><b>Automatic delivery of the signed copy</b> to everyone who needs it, with a warning when an email doesn't go through.</li>
 </ul>
+<h2>You don't have to switch everyone at once</h2>
+<p>Customers can move to an electronic BOL one at a time. Until they do, the receiver signs paper as usual and the driver sends a photo of the signed BOL from the dock, so you still get it the same day. <a href="/paper-bol">How the Paper BOL option works</a>.</p>
 <p>HaulProof ePOD is built around exactly these points. <a href="/electronic-proof-of-delivery">See how electronic proof of delivery works in HaulProof</a>.</p>`,
   },
   {
@@ -155,6 +175,8 @@ const GUIDES = [
 </ul>
 <h2>What changes with electronic proof of delivery</h2>
 <p>With an electronic POD, the receiver signs on the driver's phone and the signed document is emailed as soon as the stop is complete. Billing can have the POD the same day the freight is delivered, instead of whenever the paperwork makes it back.</p>
+<h2>Not ready for electronic signatures? A photo works too</h2>
+<p>If a customer still wants the paper BOL signed by hand, the driver can photograph the signed paper before leaving the dock and send it straight away. You keep the paper process and still get the POD the same day. <a href="/paper-bol">See how the Paper BOL option works</a>.</p>
 <h2>A simple checklist for faster billing</h2>
 <ol>
 <li>Get the receiver's signature on the actual BOL at delivery, not on a separate form.</li>
@@ -194,7 +216,7 @@ const HELP_TOPICS = [
     h1: 'Troubleshooting HaulProof ePOD' },
 ];
 
-const PATHS = [...AUDIENCES, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
+const PATHS = [...AUDIENCES, PAPER, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
 
 // ---------- shared template ----------
 const CSS = `:root{color-scheme:dark;--bg:#172b58;--surface:#213662;--ink:#e8effc;--muted:#b4c4de;--line:#3b5487;--primary:#4d8dff;--primary-ink:#04112e;--ok:#4cc282}
@@ -249,7 +271,7 @@ function footer() {
   return `<footer class="wrap"><div class="cols">
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
-<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
+<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
 </div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
 }
 
@@ -261,12 +283,14 @@ function audiencePage(a) {
       about: { '@type': 'SoftwareApplication', name: 'HaulProof ePOD', applicationCategory: 'BusinessApplication', url: SITE + '/' } },
     crumbsLd([['HaulProof ePOD', '/'], [a.short, a.path]]) ] };
   const others = AUDIENCES.filter(x => x !== a);
+  const twoWays = a === PAPER ? '' : `<section class="card" style="margin:18px 0"><h2>Not ready for ePOD?</h2><p>Use the Paper BOL option: the receiver signs the paper BOL as usual, the driver photographs it in HaulProof before leaving, and the signed POD is emailed right away. <a href="/paper-bol">How the Paper BOL option works</a>.</p></section>`;
   return head({ title: a.title, description: a.description, path: a.path, ld }) + `<style>${CSS}</style></head><body>${HEADER}<main class="wrap">
 <div class="crumbs"><a href="/">HaulProof ePOD</a> › ${esc(a.short)}</div>
 <div class="hero"><div class="eyebrow">${esc(a.eyebrow)}</div><h1>${esc(a.h1)}</h1><p class="lead">${esc(a.lead)}</p><p><a class="btn" href="/request">Request a demo</a></p></div>
 <section class="grid">${a.sections.map(([h, body]) => `<div class="card"><h2>${esc(h)}</h2>${body}</div>`).join('')}</section>
+${twoWays}
 <section><h2>How electronic proof of delivery works</h2><p>Upload the BOL, assign the load to a driver, and the receiver signs on the driver's phone. The signed POD emails itself to everyone who needs it. <a href="/electronic-proof-of-delivery">Read how HaulProof captures a signed BOL and POD</a>.</p></section>
-<section><h2>Also built for</h2><div class="grid">${others.map(o => `<a class="card" href="${o.path}"><h2>${esc(o.short)}</h2><p>${esc(o.eyebrow)}</p></a>`).join('')}</div></section>
+<section><h2>${a === PAPER ? 'Built for' : 'Also built for'}</h2><div class="grid">${others.map(o => `<a class="card" href="${o.path}"><h2>${esc(o.short)}</h2><p>${esc(o.eyebrow)}</p></a>`).join('')}</div></section>
 ${CTA}</main>${footer()}</body></html>`;
 }
 
@@ -341,8 +365,9 @@ ${support}
 const router = express.Router();
 const send = (render) => (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(render()); };
 for (const a of AUDIENCES) router.get(a.path, send(() => audiencePage(a)));
+router.get(PAPER.path, send(() => audiencePage(PAPER)));
 for (const g of GUIDES) router.get(g.path, send(() => guidePage(g)));
 for (const t of HELP_TOPICS) router.get(t.path, send(() => helpTopicPage(t)));
 router.get('/guides', send(guidesIndex));
 
-module.exports = { router, PATHS, AUDIENCES, GUIDES, HELP_TOPICS };
+module.exports = { router, PATHS, AUDIENCES, PAPER, GUIDES, HELP_TOPICS };
