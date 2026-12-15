@@ -17,14 +17,14 @@ const AUDIENCES = [
     description: 'Electronic proof of delivery for trucking carriers. Dispatch loads to drivers\' phones, get BOLs signed at every stop, and send the signed POD to your customer the moment the truck is unloaded.',
     eyebrow: 'Electronic proof of delivery for carriers',
     h1: 'Proof of delivery app for carriers: signed BOLs from every driver, every stop',
-    lead: 'Stop waiting for drivers to scan paperwork at the end of the week. With HaulProof ePOD, the receiver signs the BOL on your driver\'s phone and the signed POD goes to your customer, your sales rep and your billing inbox before the truck leaves the dock.',
+    lead: 'Stop waiting for drivers to scan paperwork at the end of the week. With HaulProof ePOD, the receiver signs the BOL on your driver\'s phone and the signed POD goes to your customer, your sales rep and anyone else you choose before the truck leaves the dock.',
     sections: [
       ['Dispatch straight to the driver\'s phone', '<p>Assign a load and it shows up on the driver\'s phone under the PO #, with every stop ready to sign. Drivers open a personal link. There\'s no app to download and no driver login to forget, and it keeps working without signal and uploads when the phone reconnects.</p>'],
       ['Every stop signed, time-stamped and located', '<p>The driver checks in at pickup and at each stop, and the receiver signs on the real document, right where the signature boxes are. Each signature carries the time, and the location is read at check-in and signing, so you can prove the load reached the right place. You can also have drivers add pickup or delivery photos.</p>'],
       ['Your own steps for your own customers', '<p>Decide what drivers must do on each load, like tapping "On my way", checking in, adding photos or entering a seal number, for the whole company or just for one customer.</p>'],
-      ['Know which pickups need a phone call', '<p>The Dashboard lists loads whose pickup time is close or past where the driver hasn\'t tapped "On my way" yet, and loads with no driver. HaulProof can email those to your dispatchers as they come due, with the driver\'s phone number ready to call.</p>'],
+      ['Know which pickups need a phone call', '<p>The Dashboard lists loads whose pickup time is close or past where the driver hasn\'t tapped "On my way" yet, and loads with no driver. HaulProof can also email them to the people you choose as each one comes due, so someone calls the driver in time.</p>'],
       ['Signed PODs to your customers automatically', '<p>The moment a stop is signed, the signed BOL is emailed to the customer\'s document recipients, the sales rep for that stop and anyone subscribed to the load. If an email bounces, HaulProof retries it and flags it on the Dashboard with a one-click Resend.</p>'],
-      ['Set up in an afternoon', '<p>Import your drivers, team and customers from a spreadsheet, text each driver their link, and you\'re running. AI places the signature boxes on new documents, and a saved layout sets up every later load from the same customer instantly.</p>'],
+      ['Quick to set up', '<p>Import your drivers, team and customers from a spreadsheet, text each driver their link, and you\'re running. AI places the signature boxes on new documents, and a saved layout sets up every later load from the same customer instantly.</p>'],
     ],
   },
   {
