@@ -34,6 +34,8 @@ const broker = org('Test Broker LLC', 'broker');
 const carrier = org('Test Carrier Inc', 'carrier');
 createUser({ email: 'ship@test.example', name: 'Ship Admin', role: 'admin', password: PW, orgId: shipper });
 createUser({ email: 'brk@test.example', name: 'Broker Admin', role: 'admin', password: PW, orgId: broker });
+// A driver of another company (a carrier's): brokers can't add drivers to their own list
+function strangerDriver(name) { const d = id(); db.prepare('INSERT INTO drivers (id, orgId, name, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,1,1,?)').run(d, carrier, name, 'tok' + crypto.randomBytes(12).toString('hex'), Date.now()); return { id: d, name }; }
 function pod(orgId, loadId, status = 'received') { const p = id(); db.prepare("INSERT INTO pods (id, orgId, loadId, poNumber, docType, filename, filepath, status, uploadedAt, fields) VALUES (?,?,?,?,?,?,?,?,?,'[]')").run(p, orgId, loadId, 'X', 'BOL', 'x.pdf', '/dev/null', status, Date.now()); return p; }
 
 let server;
@@ -549,7 +551,7 @@ test('driver issue report: saved, shown on the load and the driver card, resolve
   assert.equal(mine.openIssue.kind, 'breakdown');
   // another company's driver can't report on it; a bad link gets nothing
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Stranger Issue Driver' })).body.driver;
+  const od = strangerDriver('Stranger Issue Driver');
   const stranger = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 403);
   assert.equal((await asDriver('nope')('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 401);
@@ -586,7 +588,7 @@ test('driver buttons: on my way, pickup with a photo, delivery photos, undo; ano
   for (const t of ['en_route', 'picked_up', 'delivery_photos', 'pickup_cleared']) assert.ok(types.includes(t), 'logged: ' + t);
   // a driver from another company can't press buttons on this load
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Stranger Driver' })).body.driver;
+  const od = strangerDriver('Stranger Driver');
   const stranger = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/en-route`, {})).status, 403);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 403);
@@ -1041,7 +1043,7 @@ test('paper BOL photo: another company\'s driver can\'t file onto someone else\'
   const api = await login('ship@test.example');
   const l = (await api('POST', '/api/loads', { poNumber: 'PAPER-OWN', podMode: 'paper' })).body.load;
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Outside Driver' })).body.driver;
+  const od = strangerDriver('Outside Driver');
   const otok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token;
   await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': otok, 'Content-Type': 'application/pdf',
     'X-POD-PO': 'SOMETHING-ELSE', 'X-POD-Paper': '1', 'X-POD-LoadId': l.id, 'X-POD-ClientId': 'outside-1' } });
@@ -1828,4 +1830,16 @@ test('the assigned driver\'s phone shows on the load and in the loads list', asy
   assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.driverPhone, '417-555-0142');
   const listed = ((await api('GET', '/api/loads')).body.results || []).find(x => x.id === l.id);
   assert.equal(listed && listed.driverPhone, '417-555-0142');
+});
+
+test('a broker never gets drivers on its own list: they go under the carrier', async () => {
+  const api = await login('brk@test.example');
+  const add = await api('POST', '/api/drivers', { name: 'Raul', phone: '347-555-0191' });
+  assert.equal(add.status, 409); assert.match(add.body.error, /^BROKER_OWN_DRIVER/);
+  assert.equal((await api('POST', '/api/drivers', { name: 'Raul', allowDuplicateName: true })).status, 409, '"add anyway" doesn\'t get round it');
+  assert.equal((await api('POST', '/api/drivers', { name: 'Raul', ownDriver: true })).status, 409, 'only the master admin can add a broker\'s own driver');
+  assert.equal((await api('POST', '/api/drivers/import', { records: [{ name: 'Raul' }] })).status, 409);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM drivers WHERE orgId = ? AND name = ?').get(broker, 'Raul').n, 0);
+  // a shipper or carrier still adds its own drivers
+  assert.equal((await (await login('ship@test.example'))('POST', '/api/drivers', { name: 'Own Fleet Olga' })).status, 201);
 });

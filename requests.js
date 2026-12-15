@@ -191,6 +191,8 @@ router.post('/:id/grant', requireAuth, requireSuper, express.json(), (req, res) 
     if (!targetOrgId) return res.status(400).json({ error: 'Choose which company this driver belongs to' });
     const org = db.prepare(`SELECT * FROM orgs WHERE id = ? AND active = 1`).get(targetOrgId);
     if (!org) return res.status(400).json({ error: 'That company was not found' });
+    // A broker's drivers belong to its carriers: never put a driver on a broker's own roster
+    if (org.kind === 'broker') return res.status(400).json({ error: 'Choose the carrier this driver drives for — drivers go under their carrier, not the broker' });
     // No PIN: the driver makes their own the first time they open the link.
     const drvId = crypto.randomUUID(), token = driverToken();
     db.prepare(`INSERT INTO drivers (id, orgId, name, phone, email, pinHash, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,?,?,?,1,1,?)`)
