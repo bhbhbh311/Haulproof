@@ -464,7 +464,17 @@ const isSigned = (p) => (p.status === 'signed' || p.status === 'emailed') && !p.
 const orgQ = user => user.orgId ? '?orgId=' + encodeURIComponent(user.orgId) : '';
 function needCompany(user) { if (!user.orgId) throw new ToolError('This login isn’t tied to a company, so it can’t change loads. Reconnect with a company login.'); }
 // Only the owning company files documents (uploads land under the uploader's company).
-function needOwner(user, load) { if ((load.orgId || null) !== (user.orgId || null)) throw new ToolError('Load ' + (load.poNumber || load.id) + ' belongs to another company, so documents can’t be attached from this login.'); }
+function needOwner(user, load) { if ((load.orgId || null) !== (user.orgId || null)) throw new ToolError('Load ' + (load.poNumber || load.id) + ' belongs to another company, so documents can’t be attached from this login.'
+  + (sharesLoad(user, load) ? ' If it’s the BOL the receiver already signed, file it with add_signed_bol (or get_upload_link with signed: true).' : '')); }
+// The carrier or broker on someone else's load may file the BOL the receiver already signed, as in the portal
+// (pods /office-signed): their dispatcher has the delivered paperwork. Cory's BOL was blocked here 12/15.
+const sharesLoad = (user, load) => !!user.orgId && (load.carrierId === user.orgId || load.brokerId === user.orgId);
+function needSignedFiler(user, load) {
+  if ((load.orgId || null) === (user.orgId || null)) return null;
+  if (!sharesLoad(user, load)) needOwner(user, load);
+  if (!['admin', 'dispatcher', 'superadmin'].includes(user.role)) throw new ToolError('Only an admin or dispatcher login can file a signed BOL.');
+  return 'sent by ' + (orgName(user.orgId) || 'the carrier');   // shows in the load's history who sent it
+}
 
 // Fetch a PDF from a public https URL. Blocks private/internal addresses so the server can't be pointed at itself.
 async function fetchPdfFromUrl(url) {
@@ -1311,25 +1321,27 @@ const TOOLS = [
       note: str('With signed: where it came from, e.g. "from the AP inbox, BOL\'s/(OTHER) MISC BOLs"') }, required: ['load'] },
     run: async (user, a, base) => {
       needCompany(user);
-      const d = await resolveLoad(user, a.load); needOwner(user, d.load);
+      const d = await resolveLoad(user, a.load);
+      const from = a.signed ? needSignedFiler(user, d.load) : needOwner(user, d.load);
+      const note = [from, a.note ? String(a.note) : ''].filter(Boolean).join(' · ');
       const token = crypto.randomBytes(24).toString('base64url'), exp = Date.now() + UPLOAD_LINK_MS;
       const sd = String(a.signed_date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
       db.prepare(`INSERT INTO upload_links (tokenHash, userId, loadId, stopNumber, docType, filename, expiresAt, signed, signedAt, noEmail, note) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
         .run(sha(token), user.id, d.load.id, Math.max(1, parseInt(a.stop_number, 10) || 1), a.doc_type || 'BOL', String(a.filename || 'document.pdf').slice(0, 120), exp,
-          a.signed ? 1 : 0, sd ? Date.UTC(+sd[1], +sd[2] - 1, +sd[3], 18) : null, a.email ? 0 : 1, a.note ? String(a.note).slice(0, 200) : null);
+          a.signed ? 1 : 0, sd ? Date.UTC(+sd[1], +sd[2] - 1, +sd[3], 18) : null, a.email ? 0 : 1, note ? note.slice(0, 200) : null);
       return { upload_url: base + '/u/' + token, expires_at: new Date(exp).toISOString(), po_number: d.load.poNumber,
         files_as: a.signed ? 'the stop’s signed paper BOL' + (a.email ? ' (emailed)' : ' (not emailed)') : 'needs signature setup',
         how_to_use: 'POST the PDF to upload_url with Content-Type: application/pdf (one file, max 20 MB, one use). Or open upload_url in a browser to choose the file.' };
     } },
   { name: 'add_signed_bol', title: 'File an already-signed BOL',
-    description: 'Files a BOL that was ALREADY SIGNED (the paper copy a carrier sent to AP, a scan) on a load’s stop as its signed paper BOL, given as file_base64 or a public file_url. For a file on disk, use get_upload_link with signed: true instead. An unsigned BOL still on that stop is set aside as not used (it leaves the driver’s phone); a stop that already has a signed copy is refused. Not emailed unless email: true. Confirm with the user first.',
+    description: 'Files a BOL that was ALREADY SIGNED (the paper copy a carrier sent to AP, a scan) on a load’s stop as its signed paper BOL, given as file_base64 or a public file_url. For a file on disk, use get_upload_link with signed: true instead. An unsigned BOL still on that stop is set aside as not used (it leaves the driver’s phone); a stop that already has a signed copy is refused. Not emailed unless email: true. The carrier or broker on another company’s load can file its signed BOL too. Confirm with the user first.',
     inputSchema: { type: 'object', properties: { load: str('PO #, load #, or load id'), file_base64: str('The PDF, base64-encoded'), file_url: str('Public https link to the PDF'),
       filename: str('File name'), stop_number: { type: 'integer', minimum: 1, description: 'Stop number (default 1)' }, signed_date: str('Date signed/delivered, YYYY-MM-DD (default today)'),
       email: { type: 'boolean', description: 'Email the signed copy to the load’s contacts (default false)' }, note: str('Where it came from') }, required: ['load'] },
     annotations: { readOnlyHint: false, destructiveHint: false },
     run: async (user, a, base) => {
       needCompany(user);
-      const d = await resolveLoad(user, a.load); needOwner(user, d.load);
+      const d = await resolveLoad(user, a.load); const from = needSignedFiler(user, d.load);
       let buf;
       if (a.file_base64) { buf = Buffer.from(String(a.file_base64).replace(/^data:[^,]*,/, ''), 'base64'); if (buf.length > MAX_DOC_BYTES) throw new ToolError('That file is too large (max 20 MB).'); }
       else if (a.file_url) buf = await fetchPdfFromUrl(a.file_url);
@@ -1337,7 +1349,7 @@ const TOOLS = [
       const sd = String(a.signed_date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
       try {
         const out = await require('./pods').fileSignedBol({ load: d.load, buf, stop: a.stop_number, filename: a.filename, signedAt: sd ? Date.UTC(+sd[1], +sd[2] - 1, +sd[3], 18) : null,
-          note: a.note, actor: user.email || user.name, email: !!a.email });
+          note: [from, a.note].filter(Boolean).join(' · ') || undefined, actor: user.email || user.name, email: !!a.email });
         return Object.assign({ filed: true, stop: out.stop, unsigned_set_aside: out.setAside, emailed: out.emailed }, loadDetail(await api(user, 'GET', '/api/loads/' + d.load.id), base));
       } catch (e) { if (e.status) throw new ToolError(e.message); throw e; }
     } },

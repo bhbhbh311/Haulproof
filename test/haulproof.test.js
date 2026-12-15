@@ -1617,6 +1617,35 @@ test('add signed BOL: an already-signed paper BOL is filed on the stop as signed
   assert.ok(brk);
 });
 
+test('connector: the carrier on a broker’s load files its signed BOL (add_signed_bol / signed upload link); unsigned attach and other carriers stay blocked', async () => {
+  createUser({ email: 'cory.signed@test.example', name: 'Cory', role: 'admin', password: PW, orgId: carrier });
+  const other = org('Other Hauler LLC', 'carrier');
+  createUser({ email: 'other.signed@test.example', name: 'Other', role: 'admin', password: PW, orgId: other });
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, carrierId, loadNumber, poNumber, status, podMode, createdAt) VALUES (?,?,?,?,?,'assigned','paper',?)`).run(lid, broker, carrier, '125990', '125990-0', Date.now());
+  const pdf = Buffer.from('%PDF-1.4\n% signed BOL\n%%EOF\n').toString('base64');
+  const cory = mcpToken('cory.signed@test.example');
+  // unsigned attach is still the owner's job, but the error points at the signed-BOL tool
+  const att = await cory('attach_document', { load: '125990-0', file_base64: pdf });
+  assert.equal(att.err, true); assert.match(String(att.out), /add_signed_bol/);
+  const r = await cory('add_signed_bol', { load: '125990-0', file_base64: pdf, filename: '125990 signed.pdf', note: 'from the driver' });
+  assert.equal(r.err, false, JSON.stringify(r.out)); assert.equal(r.out.filed, true);
+  const p = db.prepare(`SELECT orgId, status, paperSigned FROM pods WHERE loadId = ?`).get(lid);
+  assert.deepEqual([p.orgId, p.status, p.paperSigned], [broker, 'signed', 1], 'filed on the broker’s load');
+  const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(lid).map(e => e.detail).join('\n');
+  assert.match(hist, /sent by Test Carrier Inc · from the driver/);
+  // stop 2 through a signed upload link works too
+  const link = await cory('get_upload_link', { load: '125990-0', stop_number: 2, signed: true });
+  assert.equal(link.err, false, JSON.stringify(link.out));
+  const up = await fetch(link.out.upload_url, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: Buffer.from(pdf, 'base64') });
+  assert.equal(up.status, 200);
+  // an unsigned upload link is refused; a carrier that isn't on the load can't file
+  assert.equal((await cory('get_upload_link', { load: '125990-0' })).err, true);
+  const o = await mcpToken('other.signed@test.example')('add_signed_bol', { load: lid, file_base64: pdf, stop_number: 3 });
+  assert.equal(o.err, true);
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM pods WHERE loadId = ?`).get(lid).n, 2);
+});
+
 test('a phone photo of a signed BOL filed by the office is cropped and sharpened; the original is kept and staff can switch back and forth', async () => {
   const { photo, photoPdf } = require('./photo-fixture');
   const lid = id();
