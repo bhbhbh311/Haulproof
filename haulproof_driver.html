@@ -3629,13 +3629,35 @@ window.__startApp=function(){
     }
   }
   function percentileFromHist(hist,n,p){ var t=n*p, acc=0; for(var i=0;i<256;i++){ acc+=hist[i]; if(acc>=t) return i; } return 255; }
-  function autoEnhance(src,d,w,h){
+  // Even out the light first (shadow of the hand/phone, a tint from the room light): estimate the paper's own color in
+  // blocks (90th-percentile brightness of each channel), widen it over dense text, smooth it and divide it out, so the
+  // paper is even white in every corner. Same as the server's clean-up (scanclean.js flattenLight); keep them in step.
+  function flattenLight(src,w,h){
+    var B=Math.max(16,Math.round(Math.max(w,h)/48)), gw=Math.ceil(w/B), gh=Math.ceil(h/B), bg=new Float32Array(gw*gh*3), hist=new Uint32Array(256);
+    for(var by=0;by<gh;by++) for(var bx=0;bx<gw;bx++) for(var ch=0;ch<3;ch++){ hist.fill(0); var n=0;
+      for(var y=by*B;y<Math.min(h,by*B+B);y+=2) for(var x=bx*B;x<Math.min(w,bx*B+B);x+=2){ hist[src[(y*w+x)*4+ch]]++; n++; }
+      bg[(by*gw+bx)*3+ch]=percentileFromHist(hist,n,0.9); }
+    function pass(useMax){ var o=new Float32Array(bg.length);
+      for(var y=0;y<gh;y++) for(var x=0;x<gw;x++) for(var ch=0;ch<3;ch++){ var m=0,s=0,c=0;
+        for(var dy=-1;dy<=1;dy++) for(var dx=-1;dx<=1;dx++){ var yy=y+dy, xx=x+dx; if(yy<0||xx<0||yy>=gh||xx>=gw) continue; var v=bg[(yy*gw+xx)*3+ch]; if(v>m) m=v; s+=v; c++; }
+        o[(y*gw+x)*3+ch]=useMax?m:s/c; }
+      bg=o; }
+    pass(true); pass(false); pass(false);
+    var d=new Uint8ClampedArray(w*h*4);
+    for(var y=0;y<h;y++){ var gy=Math.min(gh-1,Math.max(0,(y+0.5)/B-0.5)), y0=Math.floor(gy), y1=Math.min(gh-1,y0+1), fy=gy-y0;
+      for(var x=0;x<w;x++){ var gx=Math.min(gw-1,Math.max(0,(x+0.5)/B-0.5)), x0=Math.floor(gx), x1=Math.min(gw-1,x0+1), fx=gx-x0, o=(y*w+x)*4;
+        for(var ch=0;ch<3;ch++){ var b=(bg[(y0*gw+x0)*3+ch]*(1-fx)+bg[(y0*gw+x1)*3+ch]*fx)*(1-fy)+(bg[(y1*gw+x0)*3+ch]*(1-fx)+bg[(y1*gw+x1)*3+ch]*fx)*fy;
+          d[o+ch]=src[o+ch]*255/Math.max(b,48); }
+        d[o+3]=255; } }
+    return d;
+  }
+  function autoEnhance(src0,d,w,h){
+    var src=flattenLight(src0,w,h);
     var n=w*h, hist=new Uint32Array(256);
     for(var i=0;i<n;i++){ var o=i*4; hist[(0.299*src[o]+0.587*src[o+1]+0.114*src[o+2])|0]++; }
-    var lo=percentileFromHist(hist,n,0.02), hi=percentileFromHist(hist,n,0.985);
-    if(hi<=lo){ lo=0; hi=255; } var range=hi-lo;
-    for(var i=0;i<n;i++){ var o=i*4;
-      for(var ch=0;ch<3;ch++){ var val=(src[o+ch]-lo)*255/range; val=Math.min(1,Math.max(0,val/255)); d[o+ch]=255*Math.pow(val,0.85); }
+    var lo=percentileFromHist(hist,n,0.02), hi=232; if(lo>=hi-40) lo=0; var range=hi-lo;
+    for(var i=0;i<n;i++){ var o=i*4, L=0.299*src[o]+0.587*src[o+1]+0.114*src[o+2], gray=L>170?Math.min(1,(L-170)/50):0;
+      for(var ch=0;ch<3;ch++){ var val=(src[o+ch]*(1-gray)+L*gray-lo)/range; val=Math.min(1,Math.max(0,val)); d[o+ch]=255*Math.pow(val,0.85); }
       d[o+3]=255;
     }
     unsharpRGB(d,w,h,0.9);   // sharpen after the contrast stretch — the key fix for soft/blurry scans
