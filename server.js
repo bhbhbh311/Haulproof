@@ -29,6 +29,15 @@ const { router: trashRouter } = require('./trash');
 const app = express();
 // Same-origin portal + credentialed cookies: reflect the request origin and allow credentials.
 app.use(cors({ origin: true, credentials: true }));
+// Search engines: only the public marketing/help pages may be indexed, and only on haulproofepod.com. Everything else
+// (portal /app, /prepare, driver links, API) and every page on the haulproof.onrender.com copy gets "noindex", so Google
+// drops them from results instead of showing the sign-in screen. (robots.txt lets Google fetch /app and /prepare so it sees this.)
+const INDEXABLE = new Set(['/', '/request', '/help', '/sms', '/sms-terms', '/privacy']);
+app.use((req, res, next) => {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+  if (!INDEXABLE.has(req.path) || host.endsWith('.onrender.com')) res.set('X-Robots-Tag', 'noindex');
+  next();
+});
 app.use(cookieParser());
 // Normal JSON endpoints stay capped small (2mb) to limit memory/DoS. The photo-upload routes — pickup and
 // delivery photos — carry base64 images and legitimately need a much larger body, so route them to a 28mb parser
@@ -580,11 +589,13 @@ app.get('/help', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.send
 
 // --- for Google Search Console: only the public pages are listed; the portal, driver links and API stay out ---
 const SITE = 'https://haulproofepod.com';
-const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms'];
+const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy'];
 app.get('/robots.txt', (_req, res) => {
   res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`),
     // Google also checks robots.txt before reading the sitemap itself (12/9: "blocked by robots.txt"), and the icons the pages show
-    'Allow: /sitemap.xml$', 'Allow: /icons/', 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
+    'Allow: /sitemap.xml$', 'Allow: /icons/',
+    // /app and /prepare may be fetched only so Google sees their noindex header and drops them from results
+    'Allow: /app$', 'Allow: /prepare$', 'Disallow: /', '', `Sitemap: ${SITE}/sitemap.xml`, ''].join('\n'));
 });
 app.get('/sitemap.xml', (_req, res) => {
   res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

@@ -1754,10 +1754,14 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   assert.match(robots, /^Disallow: \/$/m); assert.match(robots, /^Allow: \/\$$/m); assert.match(robots, /^Allow: \/request\$$/m);
   assert.match(robots, /^Sitemap: https:\/\/haulproofepod\.com\/sitemap\.xml$/m);
   assert.match(robots, /^Allow: \/sitemap\.xml\$$/m);   // Google won't read a sitemap that robots.txt blocks
-  assert.doesNotMatch(robots, /Allow: \/(app|driver|prepare|api)/);
+  assert.doesNotMatch(robots, /Allow: \/(driver|api)/);
+  // /app and /prepare may be fetched (exact path only) so Google sees their noindex header and drops them from results
+  assert.match(robots, /^Allow: \/app\$$/m); assert.match(robots, /^Allow: \/prepare\$$/m);
+  for (const p of ['/app', '/prepare', '/api/health']) assert.equal((await fetch(B + p)).headers.get('x-robots-tag'), 'noindex', p);
+  for (const p of ['/', '/help', '/request', '/privacy']) assert.equal((await fetch(B + p)).headers.get('x-robots-tag'), null, p);
   const r = await fetch(B + '/sitemap.xml'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /xml/);
   const xml = await r.text();
-  for (const p of ['/', '/request', '/help', '/sms', '/sms-terms']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
+  for (const p of ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
   for (const p of ['/sms', '/sms-terms', '/request', '/help']) assert.equal((await fetch(B + p)).status, 200, p);
 });
 
