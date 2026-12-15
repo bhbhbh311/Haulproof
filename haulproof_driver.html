@@ -172,9 +172,19 @@
   .ldbody .btn.sm{width:100%;}
   .ldsec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:8px 0 4px;}
   /* Multi-stop loads: one box per stop, spaced apart. */
-  .nextTag{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ok);margin:2px 0 4px;}
-  button.nextStep{display:block;width:100%;padding:18px 16px !important;font-size:18px !important;font-weight:800;border-radius:14px;box-shadow:0 6px 18px rgba(15,111,63,.28);}
+  .nextTag{font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ok);margin:4px 0 6px;}
+  /* The one step to tap now: a big bright button that can't be missed (12/15: On my way looked like a dark slab). Its own
+     colors (Check in's navy, Pickup complete's green) are overridden so every next step looks the same. */
+  button.nextStep{display:block;width:100%;padding:22px 16px !important;font-size:21px !important;font-weight:800;border-radius:16px;
+    background:linear-gradient(180deg,#3b8bff,#1655d1) !important;color:#fff !important;border:2px solid #9cc2ff !important;
+    box-shadow:0 0 0 4px rgba(77,141,255,.22),0 10px 26px rgba(22,85,209,.45);animation:nextGlow 2.4s ease-in-out infinite;}
+  @keyframes nextGlow{0%,100%{box-shadow:0 0 0 4px rgba(77,141,255,.22),0 10px 26px rgba(22,85,209,.45);}50%{box-shadow:0 0 0 9px rgba(77,141,255,.10),0 10px 26px rgba(22,85,209,.45);}}
+  @media (prefers-reduced-motion:reduce){button.nextStep{animation:none;}}
   button.laterStep{opacity:.55;}
+  /* The steps after it step back: each one a little narrower, smaller and fainter than the one before */
+  button.laterStep.later1{display:block;width:90%;margin:0 auto;padding:10px 12px !important;font-size:14px !important;opacity:.6;}
+  button.laterStep.later2{display:block;width:80%;margin:0 auto;padding:8px 10px !important;font-size:13px !important;opacity:.42;}
+  button.laterStep.later3{display:block;width:70%;margin:0 auto;padding:7px 10px !important;font-size:12px !important;opacity:.32;}
   .ldstopbox{border:1px solid var(--line-strong);border-left:4px solid var(--primary);border-radius:10px;padding:10px 10px 10px 12px;margin:4px 0 14px;background:var(--surface-2);}
   .ldstophead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;}
   .ldstopnum{font-weight:800;font-size:15px;}
@@ -2155,7 +2165,10 @@ window.__startApp=function(){
       if(!btns.length) return;
       var nb=btns[0]; nb.classList.add("nextStep"); nb.classList.remove("sm");
       var tag=document.createElement("div"); tag.className="nextTag"; tag.textContent="Next step"; nb.parentNode.insertBefore(tag, nb);
-      btns.slice(1).forEach(function(b){ b.classList.add("laterStep"); });
+      // the trip steps after it (Check in, Pickup complete…) recede one size per step; paperwork buttons only fade
+      var depth=0;
+      btns.slice(1).forEach(function(b){ b.classList.add("laterStep");
+        if(/\b(myLoadEnRoute|stIn|myLoadPickup)\b/.test(b.className) || /b42318/.test(b.getAttribute("style")||"")){ depth++; b.classList.add("later"+Math.min(depth,3)); b.classList.remove("sm"); } });
     }catch(e){}
   }
   function blockedNote(container, text){ container.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700;">⏳ '+esc(text)+'</div>'; }
