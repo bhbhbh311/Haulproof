@@ -169,9 +169,54 @@ function pickupPoIsSecondNumber(orgId, load, b) {
   else if (lChanged && !pChanged && !isLoadNo(v(b.loadNumber))) b.pickupPo = v(b.loadNumber) || '';
 }
 
+// A carrier entering a load FOR a broker/customer that has it on its approved carriers (Show Me entering a Callahan
+// load): the companies it may do that for. Only active brokers/customers whose approved list includes this carrier.
+function createForOrgs(carrierOrgId) {
+  if (!carrierOrgId) return [];
+  return db.prepare(`SELECT o.id, o.name, o.kind, o.mcNumber, o.dotNumber FROM broker_carriers bc JOIN orgs o ON o.id = bc.brokerId
+     WHERE bc.carrierId = ? AND o.active = 1 AND o.kind IN ('broker','customer') ORDER BY o.name`).all(carrierOrgId);
+}
+router.get('/create-for', requireAuth, (req, res) => {
+  if (!isCarrier(req)) return res.json({ companies: [] });
+  res.json({ companies: createForOrgs(req.user.orgId).map(o => ({ id: o.id, name: o.name, kind: o.kind, mcNumber: o.mcNumber || null, dotNumber: o.dotNumber || null })) });
+});
+// The same load # written with or without the "-0" a company like Callahan puts on its main number (125890 / 125890-0).
+// Only for companies whose second number is the "PO #" (their main number is the load #, so "-0" is their convention).
+function samePoVariants(orgId, po) {
+  po = String(po || '').trim();
+  if (!po) return [];
+  let dashZero = false; try { dashZero = require('./loadfields').labels(orgId).loadNumber === 'PO #'; } catch (e) {}
+  if (!dashZero) return [po];
+  if (/^\d+$/.test(po)) return [po, po + '-0'];
+  const m = po.match(/^(\d+)-0$/); if (m) return [po, m[1]];
+  return [po];
+}
+
 // Create/name a load (PO# is the primary identifier, unique per customer).
 router.post('/', requireAuth, (req, res) => {
-  const orgId = myOrg(req);
+  let orgId = myOrg(req);
+  // A carrier entering the load for a broker that approved it: the load is created in the BROKER's account, exactly as
+  // if the broker made it, with this carrier already on it. Then the broker's own rules, numbers and lists apply.
+  const forId = String((req.body || {}).forOrgId || '').trim();
+  let forOrg = null;
+  if (forId && !(req.user.role === 'superadmin')) {
+    if (!isCarrier(req)) return res.status(403).json({ error: 'Only a carrier can enter a load for a broker' });
+    forOrg = createForOrgs(req.user.orgId).find(o => o.id === forId) || null;
+    if (!forOrg) { const o = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(forId);
+      return res.status(403).json({ error: (o ? o.name : 'That company') + ' hasn’t added your company to its approved carriers in HaulProof, so you can’t enter loads for it. Ask them to add you.' }); }
+    orgId = forOrg.id;
+    const b = req.body;
+    if (b.poNumber) {
+      const vs = samePoVariants(orgId, b.poNumber);
+      const ex = db.prepare(`SELECT * FROM loads WHERE orgId = ? AND poNumber IN (${vs.map(() => '?').join(',')})`).get(orgId, ...vs);
+      if (ex) {
+        if ((ex.carrierId || null) === req.user.orgId) return res.json({ load: loadOut(ex, req), existed: true });
+        return res.status(409).json({ error: forOrg.name + ' already has load ' + ex.poNumber + ' in HaulProof. Ask them to put your company on it.' });
+      }
+      // A bare 125890 for a company that numbers its loads 125890-0: use their form, so their own system matches it later.
+      if (vs.length === 2 && /^\d+$/.test(String(b.poNumber).trim())) b.poNumber = vs[1];
+    }
+  }
   if (req.body) pickupPoIsSecondNumber(orgId, null, req.body);
   const { loadNumber, poNumber, customer, consignee, origin, destination } = req.body || {};
   const instructions = String((req.body || {}).instructions || '').trim().slice(0, 4000) || null;
@@ -180,7 +225,9 @@ router.post('/', requireAuth, (req, res) => {
   const paperStops = podMode === 'paper' ? (stopsIn((req.body || {}).deliveryStops) || 1) : null;
   if (!poNumber && !loadNumber) return res.status(400).json({ error: 'Provide a PO number or a load number' });
   if (poNumber) {
-    const existing = db.prepare(`SELECT * FROM loads WHERE orgId IS ? AND poNumber = ?`).get(orgId, poNumber);
+    const vs = samePoVariants(orgId, poNumber);
+    const existing = db.prepare(`SELECT * FROM loads WHERE orgId IS ? AND poNumber = ?`).get(orgId, poNumber)
+      || (vs.length > 1 ? db.prepare(`SELECT * FROM loads WHERE orgId IS ? AND poNumber = ?`).get(orgId, vs[1]) : null);
     if (existing) {
       if (chosen && chosen !== existing.podMode) db.prepare(`UPDATE loads SET podMode = ?, paperStops = ?, podModeAuto = 0 WHERE id = ?`).run(chosen, paperStops, existing.id);
       try { require('./checkon').applyPickup(existing, req.body || {}, actorOf(req)); } catch (e) {}   // a resend can fill in the pickup time
@@ -191,16 +238,24 @@ router.post('/', requireAuth, (req, res) => {
   const id = crypto.randomUUID();
   // A carrier creating its own load IS the carrier — default it to their company (they can change it later).
   let carrierId = null, carrierName = null;
-  if (isCarrier(req) && orgId) { carrierId = orgId; const o = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(orgId); carrierName = o ? o.name : null; }
-  db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, customer, consignee, origin, destination, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, status, createdBy, createdAt)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?)`)
-    .run(id, orgId, loadNumber || null, poNumber || null, customer || null, consignee || null, origin || null, destination || null, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, req.user.email, Date.now());
+  if (isCarrier(req) && req.user.orgId && (forOrg || orgId === req.user.orgId)) { carrierId = req.user.orgId; const o = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(carrierId); carrierName = o ? o.name : null; }
+  // Entered for a broker: link the customer to the broker's own customer list when the name matches one there.
+  let customerId = null;
+  if (forOrg && customer) { const c = db.prepare(`SELECT id, name FROM customers WHERE ownerOrgId = ? AND TRIM(name) = TRIM(?) COLLATE NOCASE`).get(forOrg.id, customer); if (c) customerId = c.id; }
+  db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, customer, customerId, consignee, origin, destination, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, status, createdBy, createdAt)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?, ?, ?)`)
+    .run(id, orgId, loadNumber || null, poNumber || null, customer || null, customerId, consignee || null, origin || null, destination || null, carrierId, carrierName, instructions, podMode, paperStops, podModeAuto, forOrg ? 'assigned' : 'open', req.user.email, Date.now());
   { const b = req.body || {}, cut = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 80) || null;
     if (b.pickupPo || b.deliveryPo) db.prepare(`UPDATE loads SET pickupPo = ?, deliveryPo = ? WHERE id = ?`).run(cut(b.pickupPo), cut(b.deliveryPo), id);
     const dd = dateIn(b.deliveryDate); if (dd) db.prepare(`UPDATE loads SET deliveryDate = ? WHERE id = ?`).run(dd, id);
     if (b.loadInfo) loadinfo.save(id, { ...b.loadInfo, source: b.loadInfo.source || 'booking', by: actorOf(req) }); }
   let load = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(id);
-  logEvent({ orgId, loadId: id, poNumber: poNumber || null, type: 'created', detail: 'Load created' + (poNumber ? ' for PO ' + poNumber : '') + (podMode ? ' · ' + POD_MODES[podMode] : ''), actor: actorOf(req) });
+  logEvent({ orgId, loadId: id, poNumber: poNumber || null, type: 'created', detail: 'Load created' + (poNumber ? ' for PO ' + poNumber : '') + (podMode ? ' · ' + POD_MODES[podMode] : '')
+    + (forOrg ? ' · entered by the carrier ' + (carrierName || '') + ' for ' + forOrg.name : ''), actor: actorOf(req) });
+  if (forOrg) {
+    logEvent({ orgId, loadId: id, poNumber: poNumber || null, type: 'carrier_assigned', detail: 'Carrier ' + (carrierName || '') + ' (entered the load themselves)', actor: actorOf(req) });
+    try { applyRegularDriver(load, orgId); } catch (e) {}   // the broker's "always this driver" for this carrier
+  }
   // Pickup appointment: never blocks creating the load. A time it can't read falls back to just the date.
   const CO = require('./checkon'), pb = req.body || {};
   try { CO.applyPickup(load, pb, actorOf(req)); }

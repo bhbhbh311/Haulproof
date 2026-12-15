@@ -1604,6 +1604,11 @@
         <button class="ghost" id="upToggle" type="button">＋ New load</button>
       </div>
       <div id="upForm" class="hide" style="margin-top:16px;">
+        <div id="uForWrap" class="hide" style="margin-bottom:12px;max-width:420px;">
+          <label>Load for</label>
+          <select id="uFor"><option value="">My company (our own load)</option></select>
+          <p class="sub" style="margin:4px 0 0;font-size:12px;">Pick the broker you’re hauling it for: the load goes into their HaulProof as theirs, with your company already on it as the carrier.</p>
+        </div>
         <div class="row" style="grid-template-columns:1fr 1fr 1fr;">
           <div><label>Customer PO # <span style="color:var(--bad);">*required</span></label><input id="uPo" placeholder="e.g. 4501-88"></div>
           <div id="uLoadWrap"><label><span data-lbl="loadNumber">Load #</span> <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="uLoad" placeholder="e.g. 123508"></div>
@@ -9363,7 +9368,20 @@
 
   // --- Upload & file a document ---
   function uMsg(t, kind) { const el = $('uMsg'); el.textContent = t || ''; el.className = kind ? ('umsg-' + kind) : ''; }
-  $('upToggle').onclick = () => { applyUploadFieldVisibility(); $('upForm').classList.toggle('hide'); if (!$('upForm').classList.contains('hide')) { $('uPo').focus(); uPodModeLabel(); } };
+  $('upToggle').onclick = () => { applyUploadFieldVisibility(); $('upForm').classList.toggle('hide'); if (!$('upForm').classList.contains('hide')) { $('uPo').focus(); uPodModeLabel(); uForLoad(); } };
+  // A carrier can enter a load FOR a broker that has it on its approved carriers (it lands in the broker's account).
+  async function uForLoad() {
+    const w = $('uForWrap'), s = $('uFor'); if (!w || !s) return;
+    if (!isCarrierUser()) { w.classList.add('hide'); s.value = ''; return; }
+    try {
+      const d = await api('/api/loads/create-for'), list = (d && d.companies) || [];
+      const keep = s.value;
+      s.innerHTML = '<option value="">My company (our own load)</option>' + list.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('');
+      if (list.some(c => c.id === keep)) s.value = keep;
+      w.classList.toggle('hide', !list.length);
+    } catch (e) { w.classList.add('hide'); }
+  }
+  const uForId = () => ($('uFor') && !$('uForWrap').classList.contains('hide')) ? $('uFor').value : '';
   // Delivery on the New load form: "Account setting" names what that is right now; Paper BOL asks how many stops
   async function uPodModeLabel() {
     // ePOD required on this account: no choice to make (every load is ePOD)
@@ -9396,17 +9414,25 @@
     return await out.save();
   }
   $('uBtn').onclick = async () => {
-    const po = $('uPo').value.trim();
+    let po = $('uPo').value.trim();
     const load = $('uLoad').value.trim();
     const files = Array.from($('uFile').files || []);
     if (!po) { uMsg('Customer PO # is required', 'err'); $('uPo').focus(); return; }
+    const forId = uForId();
+    // For a broker with a document: make the load in the broker's account first; the upload then files onto it.
+    if (forId && !($('uNoDoc') && $('uNoDoc').checked) && files.length) {
+      uMsg('Creating the load…');
+      try { const r0 = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim(), forOrgId: forId }, uPodBody())) });
+        if (r0 && r0.load && r0.load.poNumber) po = r0.load.poNumber; }
+      catch (e) { uMsg(e.message || 'Could not create the load', 'err'); return; }
+    }
     // "No document yet" path: create an empty load from the PO and open it, so the carrier/driver can be set
     // and the BOL added later (here, or by the driver from their phone).
     if ($('uNoDoc') && $('uNoDoc').checked) {
       uMsg('Creating load…');
       try {
-        const r = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim() }, uPodBody())) });
-        uMsg('Load created ✓', 'ok');
+        const r = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim() }, forId ? { forOrgId: forId } : {}, uPodBody())) });
+        uMsg(r && r.existed ? 'That load was already in HaulProof — opened it' : 'Load created ✓', 'ok');
         ['uPo','uLoad','uCons'].forEach(id => { if ($(id)) $(id).value = ''; }); uPodReset();
         if ($('uNoDoc')) { $('uNoDoc').checked = false; $('uNoDoc').dispatchEvent(new Event('change')); }
         $('upForm').classList.add('hide');

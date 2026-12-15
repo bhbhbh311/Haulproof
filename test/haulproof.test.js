@@ -1843,3 +1843,57 @@ test('a broker never gets drivers on its own list: they go under the carrier', a
   // a shipper or carrier still adds its own drivers
   assert.equal((await (await login('ship@test.example'))('POST', '/api/drivers', { name: 'Own Fleet Olga' })).status, 201);
 });
+
+test('a carrier enters a load for a broker that approved it: it lands in the broker’s account as the broker’s own load', async () => {
+  const brk = org('Relay Broker Inc', 'broker'), car = org('Hauls For Brokers LLC', 'carrier'), stranger = org('Never Approved LLC', 'broker');
+  createUser({ email: 'rb@test.example', name: 'RB Admin', role: 'admin', password: PW, orgId: brk });
+  createUser({ email: 'hfb@test.example', name: 'HFB Dispatch', role: 'admin', password: PW, orgId: car });
+  const LF = require('../loadfields');
+  LF.setLabel(brk, 'poNumber', 'Load #', 'test'); LF.setLabel(brk, 'loadNumber', 'PO #', 'test');   // Callahan-style numbering
+  const cust = id(); db.prepare('INSERT INTO customers (id, ownerOrgId, name, createdAt) VALUES (?,?,?,?)').run(cust, brk, 'Relay Broker Inc', Date.now());
+  const carApi = await login('hfb@test.example'), brkApi = await login('rb@test.example');
+  assert.deepEqual((await carApi('GET', '/api/loads/create-for')).body.companies, [], 'nobody approved it yet');
+  assert.equal((await carApi('POST', '/api/loads', { poNumber: '125890', forOrgId: brk })).status, 403, 'not on the approved list');
+  db.prepare('INSERT INTO broker_carriers (brokerId, carrierId, createdAt) VALUES (?,?,?)').run(brk, car, Date.now());
+  assert.deepEqual((await carApi('GET', '/api/loads/create-for')).body.companies.map(c => c.name), ['Relay Broker Inc']);
+  assert.equal((await carApi('POST', '/api/loads', { poNumber: '1', forOrgId: stranger })).status, 403, 'only brokers that approved it');
+  assert.equal((await brkApi('POST', '/api/loads', { poNumber: '2', forOrgId: brk })).status, 403, 'only carriers use it');
+
+  const c = await carApi('POST', '/api/loads', { poNumber: '125890', loadNumber: '8442780 / 2088831', customer: 'relay broker inc', forOrgId: brk, podMode: 'paper', origin: 'Plumerville, AR', destination: 'Pacific, MO' });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const row = db.prepare('SELECT * FROM loads WHERE id = ?').get(c.body.load.id);
+  assert.deepEqual([row.orgId, row.carrierId, row.carrierName, row.status, row.poNumber, row.customerId, row.podMode],
+    [brk, car, 'Hauls For Brokers LLC', 'assigned', '125890-0', cust, 'paper'], 'the broker’s load, its "-0" numbering, its customer');
+  assert.equal(row.pickupPo, '8442780 / 2088831', 'the broker’s "PO #" is the pickup PO');
+  const ev = db.prepare('SELECT type, detail FROM load_events WHERE loadId = ? ORDER BY createdAt').all(row.id);
+  assert.ok(ev.some(e => e.type === 'created' && /entered by the carrier Hauls For Brokers LLC for Relay Broker Inc/.test(e.detail)), JSON.stringify(ev));
+  // Both see it; the broker owns it (can edit), the carrier sees it as its hauled load
+  assert.ok((await brkApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the broker’s list');
+  assert.ok((await carApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the carrier’s list');
+  assert.equal((await brkApi('PUT', '/api/loads/' + row.id, { consignee: 'Pacific DC' })).status, 200, 'broker edits it as its own');
+  // No duplicates: the carrier again (either form), or the broker/its system sending 125890-0, gets the same load
+  const again = await carApi('POST', '/api/loads', { poNumber: '125890-0', forOrgId: brk });
+  assert.deepEqual([again.body.existed, again.body.load.id], [true, row.id]);
+  const fms = await brkApi('POST', '/api/loads', { poNumber: '125890-0' });
+  assert.deepEqual([fms.body.existed, fms.body.load.id], [true, row.id], 'the broker’s own create finds it');
+  const bare = await brkApi('POST', '/api/loads', { poNumber: '125890' });
+  assert.deepEqual([bare.body.existed, bare.body.load.id], [true, row.id], 'with or without -0');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM loads WHERE orgId = ? AND poNumber LIKE ?').get(brk, '125890%').n, 1);
+  // A load the broker already has with nobody (or someone else) on it can't be claimed by typing its number
+  const own = await brkApi('POST', '/api/loads', { poNumber: '125891-0' });
+  const claim = await carApi('POST', '/api/loads', { poNumber: '125891', forOrgId: brk });
+  assert.equal(claim.status, 409); assert.match(claim.body.error, /already has load 125891-0/);
+  assert.equal(db.prepare('SELECT carrierId FROM loads WHERE id = ?').get(own.body.load.id).carrierId, null, 'untouched');
+  // The carrier's own loads still work as before
+  const mine = await carApi('POST', '/api/loads', { poNumber: 'OWN-1' });
+  assert.deepEqual([db.prepare('SELECT orgId, carrierId FROM loads WHERE id = ?').get(mine.body.load.id)].map(r => [r.orgId, r.carrierId])[0], [car, car]);
+  // Connector: for_company by name or MC #
+  db.prepare('UPDATE orgs SET mcNumber = ? WHERE id = ?').run('MC555123', brk);
+  const call = mcpToken('hfb@test.example');
+  const t = await call('create_load', { po_number: '125892', for_company: 'MC 555123', customer: 'Relay Broker Inc', delivery: 'paper' });
+  assert.equal(t.err, false, JSON.stringify(t.out));
+  const r2 = db.prepare('SELECT orgId, carrierId, poNumber, customerId FROM loads WHERE poNumber = ?').get('125892-0');
+  assert.deepEqual([r2.orgId, r2.carrierId, r2.customerId], [brk, car, cust]);
+  const bad = await call('create_load', { po_number: '125893', for_company: 'Nobody Freight' });
+  assert.equal(bad.err, true); assert.match(JSON.stringify(bad.out), /Relay Broker Inc/);
+});

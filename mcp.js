@@ -1061,9 +1061,10 @@ const TOOLS = [
     run: async (user, a, base) => loadDetail(await resolveLoad(user, a.load), base) },
 
   { name: 'create_load', title: 'Create a load',
-    description: 'Creates a load identified by its customer PO #. Optionally sets the load #, the customer (must already be on the customer list — use add_customer first if needed) and the driver (sends the load to their phone). If a load with that PO # already exists, it is returned unchanged.',
+    description: 'Creates a load identified by its customer PO #. Optionally sets the load #, the customer (must already be on the customer list — use add_customer first if needed) and the driver (sends the load to their phone). If a load with that PO # already exists, it is returned unchanged. A CARRIER hauling for a broker that approved it (e.g. Callahan) passes for_company: the load is created in that broker’s account as the broker’s own load, with the carrier already on it; customer is then just the name on the load.',
     inputSchema: { type: 'object', properties: {
       po_number: str('Customer PO # (required, unique per account)'), load_number: str('Your load #'),
+      for_company: str('Carriers only: the broker/customer you are hauling it for (name, MC #, DOT # or id), when it has your company on its approved carriers. The load goes into their account.'),
       customer: str('Customer name or id from list_customers'),
       carrier: str('Carrier hauling it: name, MC #, DOT # or id (a broker picks from its approved carriers)'),
       driver: str('Driver name, phone, or id — your own driver, or the carrier’s driver when carrier is set'),
@@ -1076,10 +1077,20 @@ const TOOLS = [
       const po = String(a.po_number || '').trim(); if (!po) throw new ToolError('po_number is required.');
       if (a.pickup && !require('./checkon').parsePickup(a.pickup)) throw new ToolError('Couldn’t read the pickup time "' + a.pickup + '". Use e.g. 11/20 8:00 AM, 11/20 7-3, or 2026-11-20T08:00 (Central).');
       // Resolve names first so a typo fails before anything is created.
-      const cust = a.customer ? await resolveCustomer(user, a.customer) : null;
-      const car = a.carrier ? await resolveCarrier(user, a.carrier) : null;
+      let forOrg = null;
+      if (a.for_company) {
+        const fc = String(a.for_company).trim(), digits = fc.replace(/^(MC|DOT)[\s#-]*/i, '').replace(/\D/g, '');
+        const list = ((await api(user, 'GET', '/api/loads/create-for')).companies) || [];
+        if (!list.length) throw new ToolError('No broker has your company on its approved carriers in HaulProof yet, so there is no one to enter a load for. Ask the broker to add you.');
+        const hits = list.filter(o => o.id === fc || (digits && (String(o.mcNumber || '').replace(/\D/g, '') === digits || String(o.dotNumber || '').replace(/\D/g, '') === digits)) || o.name.toLowerCase().includes(fc.toLowerCase()));
+        if (hits.length !== 1) throw new ToolError((hits.length ? 'More than one company matches "' : 'No company matches "') + fc + '". You can enter loads for: ' + list.map(o => o.name).join(', ') + '.');
+        forOrg = hits[0];
+      }
+      const cust = a.customer && !forOrg ? await resolveCustomer(user, a.customer) : null;
+      const car = a.carrier && !forOrg ? await resolveCarrier(user, a.carrier) : null;
       const drv = a.driver && !car ? await resolveDriver(user, a.driver) : null;
       const c = await api(user, 'POST', '/api/loads', { json: { poNumber: po, loadNumber: String(a.load_number || '').trim() || undefined,
+        forOrgId: forOrg ? forOrg.id : undefined, customer: forOrg && a.customer ? String(a.customer).trim() : undefined,
         podMode: a.delivery === 'paper' || a.delivery === 'epod' ? a.delivery : undefined, deliveryStops: a.delivery_stops || undefined, pickup: a.pickup || undefined,
         origin: a.pickup_city || undefined, destination: a.delivery_city || undefined, pickupPo: a.pickup_po || undefined, deliveryPo: a.delivery_po || undefined, deliveryDate: a.delivery_date || undefined } });
       if (c.existed) return Object.assign({ already_existed: true, note: 'A load with this PO # already exists; nothing was changed. Use update_load or assign_driver to change it.' }, loadDetail(await api(user, 'GET', '/api/loads/' + c.load.id), base));
