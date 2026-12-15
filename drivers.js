@@ -1026,10 +1026,26 @@ router.get('/', requireAuth, requireDriverManager, (req, res) => {
   res.json({ drivers: rows.map(d => driverOut(req, d)) });
 });
 
+// RULE: a broker's drivers are its carriers' drivers. A broker (Callahan) never gets drivers on its own roster: a
+// driver added there has no carrier, never sees the carrier's loads, and gets a link that opens to "No loads
+// assigned" (Raul of RTW Logistics on load 125817, 12/15). Carrier drivers are added under the carrier
+// (POST /api/drivers/for-carrier/:carrierId, the load screen's "Add a driver for them", the connector's carrier=).
+// Only the master admin can still add a broker's own driver, deliberately, with ownDriver: true.
+const BROKER_OWN_DRIVER = 'BROKER_OWN_DRIVER: Drivers go under their carrier, not your company. Put the carrier on the load, then use “Add a driver for them” (or Approved carriers → the carrier → Drivers).';
+function brokerOwnDriverBlocked(req, orgId) {
+  const o = orgId && db.prepare(`SELECT kind, roles FROM orgs WHERE id = ?`).get(orgId);
+  if (!o) return false;
+  let roles = []; try { roles = o.roles ? JSON.parse(o.roles) : []; } catch (e) {}
+  const broker = o.kind === 'broker' || (roles.includes('broker') && !roles.includes('carrier') && o.kind !== 'carrier');
+  if (!broker) return false;
+  return !(req.user.role === 'superadmin' && req.body && req.body.ownDriver === true);
+}
+
 // Add a driver.
 router.post('/', requireAuth, requireDriverManager, (req, res) => {
   const orgId = scopeOrgId(req);
   if (!orgId) return res.status(400).json({ error: 'No customer specified' });
+  if (brokerOwnDriverBlocked(req, orgId)) return res.status(409).json({ error: BROKER_OWN_DRIVER, code: 'broker_own_driver' });
   const name = (req.body && req.body.name || '').trim();
   const phone = (req.body && req.body.phone || '').trim();
   const email = (req.body && req.body.email || '').trim();
@@ -1057,6 +1073,7 @@ router.post('/', requireAuth, requireDriverManager, (req, res) => {
 router.post('/import', requireAuth, requireDriverManager, (req, res) => {
   const orgId = scopeOrgId(req);
   if (!orgId) return res.status(400).json({ error: 'No customer specified' });
+  if (brokerOwnDriverBlocked(req, orgId)) return res.status(409).json({ error: BROKER_OWN_DRIVER, code: 'broker_own_driver' });
   const records = Array.isArray(req.body && req.body.records) ? req.body.records : [];
   if (!records.length) return res.status(400).json({ error: 'No records to import' });
   const insert = db.prepare(`INSERT INTO drivers (id, orgId, name, phone, email, pinHash, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,?,?,?,1,1,?)`);
@@ -1187,3 +1204,5 @@ module.exports = router;
 module.exports.driverForLogin = driverForLogin;
 module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
+module.exports.brokerOwnDriverBlocked = brokerOwnDriverBlocked;
+module.exports.BROKER_OWN_DRIVER = BROKER_OWN_DRIVER;

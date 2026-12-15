@@ -8279,6 +8279,7 @@
         const r = await api('/api/drivers' + (scope ? ('?orgId=' + encodeURIComponent(scope)) : ''));
         drivers = r.drivers || [];
       }
+      if ($('ldDriverAdd')) $('ldDriverAdd').textContent = isBrokerUser() ? '＋ Add a driver for ' + ((curLoad && curLoad.carrierName) || 'the carrier') : '＋ Add / create driver';
       if (hint) hint.textContent = fromCarrier ? ('pick from ' + (curLoad.carrierName || 'the carrier') + '’s drivers — routes the load to their phone') : 'pick from your drivers — routes the load to their phone';
       drivers.filter(d => d.active !== false).forEach(d => {
         const o = document.createElement('option'); o.value = d.id; o.textContent = d.name + (d.phone ? ' · ' + d.phone : (d.email ? ' · ' + d.email : ' · #' + String(d.id).slice(-4))); o.dataset.name = d.name;
@@ -10075,10 +10076,25 @@
     }
   };
   // "+ Add / create driver" on the load → create a driver, then select them for this load.
-  if ($('ldDriverAdd')) $('ldDriverAdd').onclick = () => openDriverModal({ onDone: async (id, name) => {
+  // A broker's drivers belong to its carriers, so for a broker this never makes a driver on the broker's own list:
+  // it opens "Add a driver for them" under the load's carrier (or says to put the carrier on first).
+  if ($('ldDriverAdd')) $('ldDriverAdd').onclick = () => isBrokerUser() ? ldBrokerAddDriver() : openDriverModal({ onDone: async (id, name) => {
     await populateLdDrivers();
     if (id && $('ldDrvSelect')) { $('ldDrvSelect').value = id; _ldSelectedDriverId = id; ssSync($('ldDrvSelect')); }
   } });
+  function ldBrokerAddDriver() {
+    if (!curLoad || !curLoad.carrierId) return alert('Put the carrier on this load first. Drivers are added under their carrier, not your company.');
+    const box = $('ldBrokerDrivers'), form = $('ldBrokerDriverForm');
+    if (box && form && !box.classList.contains('hide')) {
+      form.classList.remove('hide');
+      box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if ($('ldBdName')) setTimeout(() => $('ldBdName').focus(), 200);
+      return;
+    }
+    // The carrier keeps its own driver list: ask them who's driving instead
+    if ($('ldAskCarrier')) return $('ldAskCarrier').click();
+    alert((curLoad.carrierName || 'This carrier') + ' manages its own drivers. Ask them who’s driving.');
+  }
   // "Ask the carrier who's driving": email the carrier a form for the driver's name and cell #; the answer puts the
   // driver on this load and texts them the link. A carrier with no login yet gets one from this email.
   if ($('ldAskCarrier')) $('ldAskCarrier').onclick = async () => {

@@ -882,7 +882,7 @@ const TOOLS = [
     } },
 
   { name: 'add_drivers', title: 'Add drivers',
-    description: 'Adds one or more drivers to this account (same as the portal\'s Drivers → Import), or with carrier, to an approved carrier\'s account (same as Approved carriers → Drivers & logins). A driver whose name is already on the roster is skipped. Each new driver gets a personal link to open on their phone; they set their own PIN on first use. Confirm the list with the user before adding.',
+    description: 'Adds one or more drivers to this account (same as the portal\'s Drivers → Import), or with carrier, to an approved carrier\'s account (same as Approved carriers → Drivers & logins). A broker (like Callahan) must always pass carrier: its drivers go under the carrier they drive for, never on the broker\'s own list, and HaulProof refuses that. A driver whose name is already on the roster is skipped. Each new driver gets a personal link to open on their phone; they set their own PIN on first use. Confirm the list with the user before adding.',
     inputSchema: { type: 'object', properties: { drivers: { type: 'array', minItems: 1, maxItems: 200, description: 'Drivers to add',
       items: { type: 'object', properties: { name: str('Driver full name'), phone: str('Phone (optional)'), email: str('Email (optional) — lets dispatch email them their link') }, required: ['name'] } }, carrier: str(CARRIER_OPT) }, required: ['drivers'] },
     run: async (user, a) => { needCompany(user);
