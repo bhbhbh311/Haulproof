@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Electronic Proof of Delivery (ePOD) &amp; Signed BOL App for Trucking | HaulProof ePOD</title>
+<meta name="description" content="What electronic proof of delivery (ePOD) is, how a signed BOL and POD work, and how HaulProof ePOD gets the receiver's signature on the driver's phone and emails the signed bill of lading the moment a stop is complete.">
+<link rel="canonical" href="https://haulproofepod.com/electronic-proof-of-delivery">
+<link rel="icon" href="/icons/icon-192.png">
+<meta name="theme-color" content="#1a2f60">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="HaulProof ePOD">
+<meta property="og:url" content="https://haulproofepod.com/electronic-proof-of-delivery">
+<meta property="og:title" content="Electronic Proof of Delivery (ePOD) & Signed BOLs for Trucking">
+<meta property="og:description" content="Get signed BOLs and PODs on the driver's phone, time-stamped and location-checked, emailed the moment each stop is complete.">
+<meta property="og:image" content="https://haulproofepod.com/icons/share-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@700;800&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+ {"@type":"WebPage","@id":"https://haulproofepod.com/electronic-proof-of-delivery","url":"https://haulproofepod.com/electronic-proof-of-delivery","name":"Electronic Proof of Delivery (ePOD) & Signed BOL App for Trucking","isPartOf":{"@id":"https://haulproofepod.com/#site"},"about":{"@type":"Thing","name":"Electronic proof of delivery"},
+  "breadcrumb":{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"HaulProof ePOD","item":"https://haulproofepod.com/"},{"@type":"ListItem","position":2,"name":"Electronic proof of delivery","item":"https://haulproofepod.com/electronic-proof-of-delivery"}]}},
+ {"@type":"FAQPage","mainEntity":[
+  {"@type":"Question","name":"What is electronic proof of delivery (ePOD)?","acceptedAnswer":{"@type":"Answer","text":"Electronic proof of delivery (ePOD) is a digital record that a shipment reached its receiver: the receiver signs on a phone or tablet instead of paper, and the signed document is stored and sent electronically with the time and place it was signed."}},
+  {"@type":"Question","name":"What is the difference between a BOL and a POD?","acceptedAnswer":{"@type":"Answer","text":"The bill of lading (BOL) is the shipping document that travels with the freight and lists what was shipped, from whom and to whom. The proof of delivery (POD) is the confirmation that it arrived, usually the BOL signed by the receiver. In trucking, a signed BOL is often what the customer, broker and billing team mean by the POD."}},
+  {"@type":"Question","name":"Is an electronically signed BOL legally valid?","acceptedAnswer":{"@type":"Answer","text":"In the United States, the federal ESIGN Act and state UETA laws generally give electronic signatures the same legal effect as handwritten ones. Some shippers or customers have their own document rules, so check their requirements for your loads."}},
+  {"@type":"Question","name":"Do drivers need to download an app to sign BOLs with HaulProof?","acceptedAnswer":{"@type":"Answer","text":"No. Each driver gets a personal link that opens on any phone, with no app store and no driver login. It keeps working offline and uploads once the phone has signal."}},
+  {"@type":"Question","name":"Who receives the signed BOL or POD?","acceptedAnswer":{"@type":"Answer","text":"The signed document is emailed automatically the moment a stop is complete: to the customer's document recipients, the sales rep for that stop, anyone subscribed to the load, and your company's always-notify list. If an email bounces, HaulProof retries and flags it for dispatch to resend."}},
+  {"@type":"Question","name":"Can one load have multiple delivery stops?","acceptedAnswer":{"@type":"Answer","text":"Yes. One PO can have many stops. Each stop keeps its own document, receiver and signature, grouped under a single load."}}
+ ]}
+]}
+</script>
+<style>
+:root{color-scheme:dark;--bg:#172b58;--surface:#213662;--sunk:#1b2d56;--ink:#e8effc;--muted:#b4c4de;--line:#3b5487;--primary:#4d8dff;--primary-ink:#04112e;--ok:#4cc282}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 75% -10%,#26498f 0,transparent 60%),var(--bg);background-attachment:fixed;color:var(--ink);font:17px/1.65 "Public Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+a{color:#8fb6ff}
+h1,h2,h3{font-family:"Overpass","Public Sans",sans-serif;letter-spacing:-.015em;line-height:1.2}
+.wrap{max-width:860px;margin:0 auto;padding:0 22px}
+header{display:flex;justify-content:space-between;align-items:center;max-width:1100px;margin:0 auto;padding:18px 22px}
+header .brand{font-family:"Overpass",sans-serif;font-weight:800;font-size:20px;color:var(--ink);text-decoration:none}
+header nav a{margin-left:18px;color:var(--muted);text-decoration:none;font-weight:600;font-size:15px}
+header .brand,header nav a{white-space:nowrap}
+@media(max-width:520px){header nav a{margin-left:12px;font-size:14px}header nav .wide{display:none}}
+.btn{display:inline-block;background:var(--primary);color:var(--primary-ink)!important;font-weight:700;text-decoration:none;padding:12px 20px;border-radius:10px}
+.eyebrow{font-family:"Overpass",sans-serif;font-weight:700;font-size:13px;letter-spacing:.09em;text-transform:uppercase;color:var(--primary)}
+.hero{padding:36px 0 18px}
+.hero h1{font-size:clamp(30px,5vw,46px);margin:8px 0 16px}
+.lead{font-size:19px;color:var(--muted)}
+section{padding:22px 0}
+h2{font-size:28px;margin:0 0 12px}
+h3{font-size:20px;margin:18px 0 6px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.grid .card h3{margin-top:0}
+ol.steps{padding-left:22px}ol.steps li{margin:8px 0}
+ul.ticks{list-style:none;padding:0}ul.ticks li{padding-left:26px;position:relative;margin:8px 0}ul.ticks li:before{content:"✓";position:absolute;left:0;color:var(--ok);font-weight:700}
+details{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:10px 0}
+summary{cursor:pointer;font-weight:700}
+details p{margin:10px 0 2px;color:var(--muted)}
+.cta{text-align:center;padding:30px 22px}
+footer{color:var(--muted);font-size:14px;text-align:center;padding:30px 0 40px}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">HaulProof ePOD</a>
+  <nav><a class="wide" href="/#features">Features</a><a href="/help">Help</a><a href="/app">Sign in</a></nav>
+</header>
+<main class="wrap">
+  <div class="hero">
+    <div class="eyebrow">Electronic proof of delivery</div>
+    <h1>Electronic Proof of Delivery (ePOD) for trucking: signed BOLs &amp; PODs on any phone</h1>
+    <p class="lead">ePOD stands for <strong>electronic proof of delivery</strong>. Instead of a paper bill of lading that gets folded, lost or scanned days later, the receiver signs the BOL on the driver's phone, and the signed POD is in your inbox before the truck leaves the dock. HaulProof ePOD is built to do exactly that for carriers, brokers, shippers and 3PLs.</p>
+    <p><a class="btn" href="/request">Request a demo</a></p>
+  </div>
+
+  <section>
+    <h2>What is electronic proof of delivery?</h2>
+    <p>Electronic proof of delivery (ePOD, sometimes written e-POD or eProof of delivery) is a digital record that freight reached its receiver. The receiver signs on a screen instead of paper, and the signed document is stored and shared electronically, together with when and where it was signed. For trucking, that document is almost always the <strong>bill of lading</strong>: an ePOD system turns the paper BOL into a <strong>signed electronic BOL</strong> that serves as the POD.</p>
+  </section>
+
+  <section>
+    <h2>BOL vs. POD: what's the difference?</h2>
+    <div class="grid">
+      <div class="card"><h3>Bill of lading (BOL)</h3><p>The shipping document that travels with the load. It lists the shipper, the consignee, what was shipped and how much. The driver signs it at pickup.</p></div>
+      <div class="card"><h3>Proof of delivery (POD)</h3><p>The confirmation that the freight arrived. In practice it's usually the BOL signed by the receiver at delivery, and it's what the customer, the broker and your billing team need before an invoice gets paid.</p></div>
+    </div>
+    <p>A <strong>signed BOL</strong> and a <strong>POD</strong> are often the same piece of paper. Electronic proof of delivery gets that signed paperwork back to the office the moment it's signed, so you don't have to wait for the driver to scan it.</p>
+  </section>
+
+  <section>
+    <h2>How HaulProof captures a signed BOL and POD</h2>
+    <ol class="steps">
+      <li><strong>Upload the BOL.</strong> Drop in the customer's bill of lading or delivery paperwork. Remove the pages nobody signs (terms, mill certs, invoices), split a scan into stops, and place the signature, date and time boxes, or let AI and your saved layouts place them for you.</li>
+      <li><strong>Send it to the driver.</strong> Assign the load and it appears on the driver's phone under the PO #, every stop ready to sign. Drivers open a link, so there's no app store and no driver login.</li>
+      <li><strong>The receiver signs on the phone.</strong> The driver checks in, the receiver signs right on the real document, and the phone records the time and the location at check-in and signing.</li>
+      <li><strong>The signed POD emails itself.</strong> The moment the stop is complete, the signed BOL goes to the customer's recipients, the sales rep for that stop, anyone subscribed to the load, and your always-notify list.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>What you get with HaulProof ePOD</h2>
+    <ul class="ticks">
+      <li>Signed BOLs and PODs on any phone, with no app to install, that keep working offline and upload once there's signal</li>
+      <li>A time stamp on every signature and the signing location pinned on a map</li>
+      <li>Multi-stop loads: one PO, many stops, each with its own document, receiver and signature</li>
+      <li>Optional pickup and delivery photos, plus a signature audit-trail page on the signed document</li>
+      <li>A full timeline for every load (created, prepared, assigned, signed, emailed), so you can settle a delivery dispute in seconds</li>
+      <li>Bounced emails retried and flagged for dispatch with one-click Resend, so you never have to ask "did we get the signed BOL?"</li>
+      <li>Separate views for carriers, brokers, shippers and 3PLs, so each company sees only its own loads</li>
+      <li>Works with your AI assistant (Claude, ChatGPT or any app that supports MCP connectors) to build loads from a stack of BOLs</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Electronic proof of delivery FAQ</h2>
+    <details open><summary>What is electronic proof of delivery (ePOD)?</summary><p>Electronic proof of delivery (ePOD) is a digital record that a shipment reached its receiver: the receiver signs on a phone or tablet instead of paper, and the signed document is stored and sent electronically with the time and place it was signed.</p></details>
+    <details><summary>What is the difference between a BOL and a POD?</summary><p>The bill of lading (BOL) is the shipping document that travels with the freight and lists what was shipped, from whom and to whom. The proof of delivery (POD) is the confirmation that it arrived, usually the BOL signed by the receiver. In trucking, a signed BOL is often what the customer, broker and billing team mean by the POD.</p></details>
+    <details><summary>Is an electronically signed BOL legally valid?</summary><p>In the United States, the federal ESIGN Act and state UETA laws generally give electronic signatures the same legal effect as handwritten ones. Some shippers or customers have their own document rules, so check their requirements for your loads.</p></details>
+    <details><summary>Do drivers need to download an app to sign BOLs with HaulProof?</summary><p>No. Each driver gets a personal link that opens on any phone, with no app store and no driver login. It keeps working offline and uploads once the phone has signal.</p></details>
+    <details><summary>Who receives the signed BOL or POD?</summary><p>The signed document is emailed automatically the moment a stop is complete: to the customer's document recipients, the sales rep for that stop, anyone subscribed to the load, and your company's always-notify list. If an email bounces, HaulProof retries and flags it for dispatch to resend.</p></details>
+    <details><summary>Can one load have multiple delivery stops?</summary><p>Yes. One PO can have many stops. Each stop keeps its own document, receiver and signature, grouped under a single load.</p></details>
+  </section>
+
+  <section class="card cta">
+    <h2>See electronic proof of delivery on your own loads</h2>
+    <p class="lead">We'll walk you through the driver flow, multi-stop signatures and automatic POD emails.</p>
+    <p><a class="btn" href="/request">Request a demo</a></p>
+  </section>
+</main>
+<footer>© 2026 HaulProof ePOD · Electronic proof of delivery for trucking · <a href="/">Home</a> · <a href="/help">Help</a> · <a href="/privacy">Privacy</a></footer>
+</body>
+</html>

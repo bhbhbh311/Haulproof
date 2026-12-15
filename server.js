@@ -32,7 +32,7 @@ app.use(cors({ origin: true, credentials: true }));
 // Search engines: only the public marketing/help pages may be indexed, and only on haulproofepod.com. Everything else
 // (portal /app, /prepare, driver links, API) and every page on the haulproof.onrender.com copy gets "noindex", so Google
 // drops them from results instead of showing the sign-in screen. (robots.txt lets Google fetch /app and /prepare so it sees this.)
-const INDEXABLE = new Set(['/', '/request', '/help', '/sms', '/sms-terms', '/privacy']);
+const INDEXABLE = new Set(['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery']);
 app.use((req, res, next) => {
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
   if (!INDEXABLE.has(req.path) || host.endsWith('.onrender.com')) res.set('X-Robots-Tag', 'noindex');
@@ -586,10 +586,13 @@ app.get(['/sms', '/sms-terms', '/text-alerts'], (_req, res) => { res.set('Cache-
 app.get(['/privacy', '/privacy-policy'], (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'privacy.html')); });
 app.get('/login-info', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'login-info.html')); });
 app.get('/help', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'help.html')); });
+// "What is ePOD?" — the page that answers searches for electronic proof of delivery, signed BOLs and PODs
+app.get('/electronic-proof-of-delivery', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'epod.html')); });
+app.get(['/epod', '/proof-of-delivery', '/electronic-bol'], (_req, res) => res.redirect(301, '/electronic-proof-of-delivery'));
 
 // --- for Google Search Console: only the public pages are listed; the portal, driver links and API stay out ---
 const SITE = 'https://haulproofepod.com';
-const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy'];
+const PUBLIC_PAGES = ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery'];
 app.get('/robots.txt', (_req, res) => {
   res.type('text/plain').send(['User-agent: *', 'Allow: /$', ...PUBLIC_PAGES.filter(p => p !== '/').map(p => `Allow: ${p}$`),
     // Google also checks robots.txt before reading the sitemap itself (12/9: "blocked by robots.txt"), and the icons the pages show

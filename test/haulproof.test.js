@@ -1759,9 +1759,13 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   assert.match(robots, /^Allow: \/app\$$/m); assert.match(robots, /^Allow: \/prepare\$$/m);
   for (const p of ['/app', '/prepare', '/api/health']) assert.equal((await fetch(B + p)).headers.get('x-robots-tag'), 'noindex', p);
   for (const p of ['/', '/help', '/request', '/privacy']) assert.equal((await fetch(B + p)).headers.get('x-robots-tag'), null, p);
+  const ep = await fetch(B + '/electronic-proof-of-delivery'); assert.equal(ep.status, 200); assert.equal(ep.headers.get('x-robots-tag'), null);
+  assert.match(await ep.text(), /<h1>Electronic Proof of Delivery \(ePOD\)/);
+  assert.match(robots, /^Allow: \/electronic-proof-of-delivery\$$/m);
+  const rd = await fetch(B + '/epod', { redirect: 'manual' }); assert.equal(rd.status, 301); assert.equal(rd.headers.get('location'), '/electronic-proof-of-delivery');
   const r = await fetch(B + '/sitemap.xml'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /xml/);
   const xml = await r.text();
-  for (const p of ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
+  for (const p of ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
   for (const p of ['/sms', '/sms-terms', '/request', '/help']) assert.equal((await fetch(B + p)).status, 200, p);
 });
 
