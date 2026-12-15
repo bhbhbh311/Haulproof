@@ -357,6 +357,15 @@ router.post('/notices/:id/seen', (req, res) => {
   res.json({ ok: true });
 });
 
+// The company that gave this carrier the load (its broker, else the load's owner), when the driver's company is the
+// carrier on someone else's load; null when the driver's own company owns or brokers it.
+function dispatchedBy(loadId, driverOrgId) {
+  if (!loadId || !driverOrgId) return null;
+  const l = db.prepare(`SELECT orgId, carrierId, brokerId, brokerName FROM loads WHERE id = ?`).get(loadId);
+  if (!l || (l.carrierId || null) !== driverOrgId || (l.orgId || null) === driverOrgId || (l.brokerId || null) === driverOrgId) return null;
+  const by = l.brokerId || l.orgId;
+  return (by && (db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(by) || {}).name) || l.brokerName || null;
+}
 router.get('/my-loads', (req, res) => {
   const r = resolveKey(req);
   if (!r || !r.driver) return res.json({ loads: [] });
@@ -456,7 +465,10 @@ router.get('/my-loads', (req, res) => {
     pickupTimes: timesFor(p.loadId, 'pickup'), stopTimes: timesFor(p.loadId, 'delivery', p.stopNumber),
     // Paper-BOL loads have no document per stop, so send every stop's times (the app shows the next stop's check-in)
     deliveryTimes: p.noDoc ? (times[p.loadId] || []).filter(t => t.kind === 'delivery') : undefined,
-    customerId: p.loadCustomerId || null, customerName: p.loadCustomer || null, receiverName: p.receiverName, stopNumber: p.stopNumber, docType: p.docType,
+    // A carrier's driver on another company's load (Show Me on a Callahan load) sees that company as the customer,
+    // the same as the carrier's office does — not the shipper on the broker's side (Doman Lumber).
+    ...(() => { const by = dispatchedBy(p.loadId, org); return by ? { customerId: null, customerName: by } : { customerId: p.loadCustomerId || null, customerName: p.loadCustomer || null }; })(),
+    receiverName: p.receiverName, stopNumber: p.stopNumber, docType: p.docType,
     awaiting: p.status === 'awaiting_build',
     reupload: p.status === 'needs_reupload', rejectedPage: p.rejectedPage || null, rejectReason: p.rejectReason || null,
     loadSigned: (prog[p.loadId] || {}).signed || 0, loadTotal: (prog[p.loadId] || {}).total || 0,

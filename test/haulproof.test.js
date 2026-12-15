@@ -1871,6 +1871,15 @@ test('a carrier enters a load for a broker that approved it: it lands in the bro
   assert.ok((await brkApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the broker’s list');
   assert.ok((await carApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the carrier’s list');
   assert.equal((await brkApi('PUT', '/api/loads/' + row.id, { consignee: 'Pacific DC' })).status, 200, 'broker edits it as its own');
+  // Customer: the broker sees its shipper; the carrier's office and its driver see the broker
+  db.prepare('UPDATE loads SET customer = ? WHERE id = ?').run('DOMAN LUMBER', row.id);
+  assert.equal((await brkApi('GET', '/api/loads/' + row.id)).body.load.customer, 'DOMAN LUMBER');
+  assert.equal((await carApi('GET', '/api/loads/' + row.id)).body.load.customer, 'Relay Broker Inc');
+  const d = (await carApi('POST', '/api/drivers', { name: 'Hfb Driver' })).body.driver;
+  assert.equal((await carApi('POST', `/api/loads/${row.id}/assign-driver`, { driverId: d.id })).status, 200);
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const card = (await drv('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === row.id);
+  assert.deepEqual([card && card.customerName, card && card.customerId], ['Relay Broker Inc', null], 'driver’s phone shows the broker');
   // No duplicates: the carrier again (either form), or the broker/its system sending 125890-0, gets the same load
   const again = await carApi('POST', '/api/loads', { poNumber: '125890-0', forOrgId: brk });
   assert.deepEqual([again.body.existed, again.body.load.id], [true, row.id]);
