@@ -1906,3 +1906,34 @@ test('a carrier enters a load for a broker that approved it: it lands in the bro
   const bad = await call('create_load', { po_number: '125893', for_company: 'Nobody Freight' });
   assert.equal(bad.err, true); assert.match(JSON.stringify(bad.out), /Relay Broker Inc/);
 });
+
+test('driver PINs off: Claude’s tools say so, and a driver who tapped their link counts as having opened it', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Allan Nopin', phone: '816-555-0192' })).body.driver;
+  assert.deepEqual([d.pinsOn, d.openedLink], [false, false], 'not tapped yet');
+  const call = mcpToken('ship@test.example');
+  assert.equal((await call('list_drivers', { search: 'Allan Nopin' })).out.drivers[0].opened_link, false);
+  const go = await fetch(B + '/go/' + d.link.split('/go/')[1], { redirect: 'manual' });
+  await fetch(B + go.headers.get('location'));
+  const ld = (await call('list_drivers', { search: 'Allan Nopin' })).out.drivers[0];
+  assert.equal(ld.opened_link, true, 'a tap is an open: there is no PIN to make');
+  assert.ok(ld.link_first_tapped);
+  assert.equal((await api('GET', '/api/drivers')).body.drivers.find(x => x.id === d.id).openedLink, true);
+  // The tool text and server instructions tell Claude there is no PIN
+  const mcpSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'mcp.js'), 'utf8');
+  assert.ok(!/opened_link = they opened their link and made their PIN/.test(mcpSrc), 'old PIN wording gone');
+  const listed = await (async () => {
+    const u = db.prepare('SELECT id FROM users WHERE email = ?').get('ship@test.example');
+    const t = 'test_' + crypto.randomBytes(12).toString('hex');
+    db.prepare("INSERT INTO oauth_tokens (tokenHash, kind, clientId, userId, expiresAt, createdAt) VALUES (?, 'access', ?, ?, ?, ?)").run(crypto.createHash('sha256').update(t).digest('hex'), 'test-client-pins', u.id, Date.now() + 3600e3, Date.now());
+    const h = { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+    const init = await (await fetch(B + '/mcp', { method: 'POST', headers: h, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) })).json();
+    const tools = await (await fetch(B + '/mcp', { method: 'POST', headers: h, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) })).json();
+    return { instructions: init.result.instructions, tools: tools.result.tools };
+  })();
+  assert.match(listed.instructions, /Driver PINs are OFF/);
+  const desc = n => listed.tools.find(t => t.name === n).description;
+  assert.match(desc('list_drivers'), /PINs are OFF/); assert.match(desc('list_drivers'), /Never tell the user a driver is stuck on/);
+  assert.doesNotMatch(desc('add_drivers'), /set their own PIN/);
+  assert.doesNotMatch(desc('update_driver'), /reset their PIN \(own drivers only\)/);
+});

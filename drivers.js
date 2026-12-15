@@ -81,6 +81,9 @@ function driverOut(req, d) {
   return { id: d.id, name: d.name, phone: d.phone, email: d.email || '', hasPin: !!d.pinHash, active: !!d.active, createdAt: d.createdAt,
     noText: !!d.noText, noTextNote: d.noTextNote || null, noTextAt: d.noTextAt || null,
     linkOpenedAt: d.linkOpenedAt || null, linkLastOpenedAt: d.linkLastOpenedAt || null,   // when they tapped their link
+    // Whether driver PINs are on at all, and whether this driver has opened their link: with PINs off (the normal
+    // case since 12/9) tapping the link IS opening it; with PINs on it means they got past the PIN screen.
+    pinsOn: pinsOn(), openedLink: pinsOn() ? !!d.pinHash : !!(d.linkOpenedAt || d.pinHash),
     link: require('./driverlink').driverLink(req, d) };
 }
 
@@ -1214,6 +1217,7 @@ router.delete('/:id', requireAuth, requireDriverManager, (req, res) => {
 
 module.exports = router;
 module.exports.driverForLogin = driverForLogin;
+module.exports.pinsOn = pinsOn;
 module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
 module.exports.brokerOwnDriverBlocked = brokerOwnDriverBlocked;

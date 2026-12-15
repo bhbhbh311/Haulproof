@@ -21,6 +21,10 @@ const REFRESH_TTL = 60 * 24 * 60 * 60 * 1000;    // 60 days (rotated on every us
 const CODE_TTL = 10 * 60 * 1000;                 // 10 minutes
 const aidocs = require('./aidocs');
 const aiplace = require('./aiplace');
+// Driver PINs are off unless DRIVER_PINS=on (drivers.js); the tool text follows that, so Claude never says a driver
+// needs or is stuck on a PIN when there is none.
+const PINS_ON = String(process.env.DRIVER_PINS || '').toLowerCase() === 'on';
+const openedLink = d => d.openedLink !== undefined ? !!d.openedLink : (PINS_ON ? !!d.hasPin : !!(d.linkOpenedAt || d.hasPin));
 const MAX_DOC_BYTES = 20 * 1024 * 1024;   // base64 of 20 MB still fits the 28 MB /mcp body limit
 const UPLOAD_LINK_MS = 30 * 60 * 1000;   // get_upload_link links last 30 minutes and work once
 
@@ -814,20 +818,20 @@ const TOOLS = [
       return { removed: st.name }; } },
 
   { name: 'list_drivers', title: 'List drivers',
-    description: 'Lists this account’s active drivers, or (with carrier) an approved carrier’s drivers with each one’s personal link, so the user can text it from their own phone. opened_link = they opened their link and made their PIN; link_first_tapped / link_last_tapped = when they tapped their link (Central), even if they stopped before the PIN. Optionally filter by name or phone.',
+    description: 'Lists this account’s active drivers, or (with carrier) an approved carrier’s drivers with each one’s personal link, so the user can text it from their own phone. ' + (PINS_ON ? 'opened_link = they opened their link and got past the PIN screen; link_first_tapped / link_last_tapped = when they tapped their link (Central), even if they stopped at the PIN.' : 'Driver PINs are OFF: a link opens straight to the driver’s loads on any phone, with no PIN screen. opened_link = they have tapped their link at least once; link_first_tapped / link_last_tapped = when (Central). Never tell the user a driver is stuck on, needs or has to make a PIN.') + ' Optionally filter by name or phone.',
     inputSchema: { type: 'object', properties: { search: str('Part of a driver name or phone number'), carrier: str(CARRIER_OPT) } }, annotations: { readOnlyHint: true },
     run: async (user, a) => { const n = norm(a.search), dg = String(a.search || '').replace(/\D/g, '');
       const match = d => !n || norm(d.name).indexOf(n) >= 0 || (dg.length >= 3 && String(d.phone || '').replace(/\D/g, '').indexOf(dg) >= 0);
       if (a.carrier) { needCompany(user); const car = await resolveCarrier(user, a.carrier);
         return { carrier: car.name, drivers: (await carrierDrivers(user, car)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, active: !!d.active, link: d.link || null, added_by: d.addedByName || null,
-          opened_link: !!d.hasPin, ...tapped(d), ...noTxt(d) })),   // opened_link: they opened their link and made their PIN
+          opened_link: openedLink(d), ...tapped(d), ...noTxt(d) })),
           note: 'Each link is that driver’s own. Share it only with that driver. do_not_text = the driver asked not to be texted their link: don’t text it or make tap-to-text links unless the user says to anyway.' }; }
-      return { drivers: (await drivers(user)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, opened_link: !!d.hasPin, ...tapped(d), ...noTxt(d) })) }; } },
+      return { drivers: (await drivers(user)).filter(match).map(d => ({ id: d.id, name: d.name, phone: d.phone || null, email: d.email || null, opened_link: openedLink(d), ...tapped(d), ...noTxt(d) })) }; } },
 
   { name: 'update_driver', title: 'Change a driver',
-    description: 'Changes one of this account’s drivers (or, with carrier, an approved carrier’s driver): name, phone, email, turn them off/on (carrier only), or reset their PIN (own drivers only) so they pick a new one next time they open their link. Their link and loads stay the same. Confirm the change with the user first.',
+    description: 'Changes one of this account’s drivers (or, with carrier, an approved carrier’s driver): name, phone, email, turn them off/on (carrier only)' + (PINS_ON ? ', or reset their PIN (own drivers only) so they pick a new one next time they open their link.' : '. (Driver PINs are off, so there is no PIN to reset: links open on any phone.)') + ' Their link and loads stay the same. Confirm the change with the user first.',
     inputSchema: { type: 'object', properties: { driver: str('Current driver name, phone, or id from list_drivers'), name: str('New full name'), phone: str('New phone ("" clears it)'),
-      email: str('New email ("" clears it)'), reset_pin: { type: 'boolean', description: 'true = the driver picks a new PIN next time' },
+      email: str('New email ("" clears it)'), reset_pin: { type: 'boolean', description: PINS_ON ? 'true = the driver picks a new PIN next time' : 'Only matters if driver PINs are turned back on (they are off now)' },
       active: { type: 'boolean', description: 'Carrier drivers only: false turns the driver off, true back on' },
       do_not_text: { type: 'boolean', description: 'true = the driver asked not to be texted their link; every Text link then stops and asks first. false clears it.' },
       do_not_text_note: str('Why / who asked (e.g. "Michelle at Summertime asked 12/2")'), carrier: str(CARRIER_OPT) }, required: ['driver'] },
@@ -882,7 +886,7 @@ const TOOLS = [
     } },
 
   { name: 'add_drivers', title: 'Add drivers',
-    description: 'Adds one or more drivers to this account (same as the portal\'s Drivers → Import), or with carrier, to an approved carrier\'s account (same as Approved carriers → Drivers & logins). A broker (like Callahan) must always pass carrier: its drivers go under the carrier they drive for, never on the broker\'s own list, and HaulProof refuses that. A driver whose name is already on the roster is skipped. Each new driver gets a personal link to open on their phone; they set their own PIN on first use. Confirm the list with the user before adding.',
+    description: 'Adds one or more drivers to this account (same as the portal\'s Drivers → Import), or with carrier, to an approved carrier\'s account (same as Approved carriers → Drivers & logins). A broker (like Callahan) must always pass carrier: its drivers go under the carrier they drive for, never on the broker\'s own list, and HaulProof refuses that. A driver whose name is already on the roster is skipped. Each new driver gets a personal link to open on their phone' + (PINS_ON ? '; they set their own PIN on first use.' : ' (no PIN: it opens straight to their loads).') + ' Confirm the list with the user before adding.',
     inputSchema: { type: 'object', properties: { drivers: { type: 'array', minItems: 1, maxItems: 200, description: 'Drivers to add',
       items: { type: 'object', properties: { name: str('Driver full name'), phone: str('Phone (optional)'), email: str('Email (optional) — lets dispatch email them their link') }, required: ['name'] } }, carrier: str(CARRIER_OPT) }, required: ['drivers'] },
     run: async (user, a) => { needCompany(user);
@@ -1461,6 +1465,7 @@ const TOOL_BY_NAME = {}; TOOLS.forEach(t => { TOOL_BY_NAME[t.name] = t; });
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const INSTRUCTIONS = 'HaulProof is an electronic proof-of-delivery system for trucking. Loads are identified by the customer PO #. ' +
+  (PINS_ON ? '' : 'Driver PINs are OFF: a driver’s link opens straight to their loads on any phone, with no PIN screen, so never suggest a driver is stuck on or needs a PIN. ') +
   'Before creating a load, check list_customers and list_drivers so names match; add_customer only when the company truly is not on the list. ' +
   'To get a document ready for the driver: attach it, call review_pages and confirm the pages with the user, trim_document, then place_signatures. To attach a PDF you hold as a file, use get_upload_link and POST the file to the link (or give the link to the user). Documents attached with attach_document or an upload link still need their signature boxes placed in HaulProof (signature_setup_link) before a driver can sign. ' +
   'Assigning a driver sends the load to their phone, so confirm the driver with the user when unsure. A broker puts one of its approved carriers on a load with create_load or assign_carrier (carrier = name, MC # or DOT #); after that, assign_driver can pick that carrier’s drivers (list_carriers shows them). ' +

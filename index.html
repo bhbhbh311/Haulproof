@@ -2076,12 +2076,14 @@
     <label>Driver name</label><input id="edName" style="margin-bottom:10px;">
     <label>Phone <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="edPhone" placeholder="(555) 555-5555" style="margin-bottom:10px;">
     <label>Email <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="edEmail" type="email" placeholder="driver@email.com" style="margin-bottom:10px;">
+    <div id="edPinBox">
     <label>PIN <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">the driver picks their own</span></label>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
       <span id="edPinState" style="font-size:13.5px;"></span>
       <button class="ghost" id="edPinReset" type="button" style="font-size:13px;padding:6px 10px;">Reset PIN</button>
     </div>
     <div id="edPinNote" style="margin-top:6px;font-size:12.5px;color:var(--muted);"></div>
+    </div>
     <label style="margin-top:12px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" id="edNoText" style="width:auto;margin:0;"> Asked not to be texted the link (Text link asks first)</label>
     <input id="edNoTextNote" placeholder="Why / who asked (optional)" style="margin-top:6px;">
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
@@ -3881,7 +3883,7 @@
     const fmt = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const txt = d.textUrl ? drvTextHtml(d, d.textUrl, '3px 9px').replace('font-size:12px;', 'font-size:11.5px;margin-left:6px;vertical-align:middle;') : '';
     const seen = d.linkLastOpenedAt
-      ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
+      ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin || !d.pinsOn ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
       : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
     return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>';
   }
@@ -3908,10 +3910,13 @@
     setTimeout(function () { b.textContent = label; b.disabled = false; }, 2200);
   });
   // --- Drivers (shared: customer admin uses own org; super passes an orgId) ---
+  // Driver PINs are off unless the server turns them back on (DRIVER_PINS=on): then no PIN chips or PIN box show.
+  let drvPinsOn = false;
   function driverRowsHtml(drivers) {
+    if (drivers && drivers.length && drivers[0].pinsOn !== undefined) drvPinsOn = !!drivers[0].pinsOn;
     if (!drivers || !drivers.length) return '<tr><td colspan="5" class="empty">No drivers yet.</td></tr>';
     return drivers.map(d => `<tr>
-      <td><b>${esc(d.name)}</b>${noTextChip(d)}${d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
+      <td><b>${esc(d.name)}</b>${noTextChip(d)}${!d.pinsOn ? '' : d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
       <td>${esc(d.phone) || '—'}</td>
       <td><span class="chip ${d.active ? 'signed' : 'received'}">${d.active ? 'Active' : 'Off'}</span></td>
       <td><div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -4053,6 +4058,7 @@
   // A dispatcher never types a driver's PIN. "Reset PIN" clears it, and the driver picks a new one the next time they open their link.
   function edShowPin() {
     const st = edState || {};
+    if ($('edPinBox')) $('edPinBox').classList.toggle('hide', !drvPinsOn);
     $('edPinState').textContent = st.resetPin ? 'PIN will be cleared when you save' : (st.hasPin ? '🔒 PIN set' : 'No PIN yet');
     $('edPinReset').classList.toggle('hide', !st.hasPin || st.resetPin);
     $('edPinNote').textContent = st.resetPin ? 'They’ll pick a new PIN the next time they open their link.'
