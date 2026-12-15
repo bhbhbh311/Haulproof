@@ -249,7 +249,7 @@ function footer() {
   return `<footer class="wrap"><div class="cols">
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
-<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a></div>
+<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
 </div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
 }
 
