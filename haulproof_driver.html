@@ -176,15 +176,17 @@
   /* The one step to tap now: a big bright button that can't be missed (12/15: On my way looked like a dark slab). Its own
      colors (Check in's navy, Pickup complete's green) are overridden so every next step looks the same. */
   button.nextStep{display:block;width:100%;padding:32px 12px !important;font-size:23px !important;font-weight:800;border-radius:16px;
-    background:linear-gradient(180deg,#3b8bff,#1655d1) !important;color:#fff !important;border:2px solid #9cc2ff !important;
-    box-shadow:0 0 0 4px rgba(77,141,255,.22),0 10px 26px rgba(22,85,209,.45);animation:nextGlow 2.4s ease-in-out infinite;}
-  @keyframes nextGlow{0%,100%{box-shadow:0 0 0 4px rgba(77,141,255,.22),0 10px 26px rgba(22,85,209,.45);}50%{box-shadow:0 0 0 9px rgba(77,141,255,.10),0 10px 26px rgba(22,85,209,.45);}}
+    background:linear-gradient(180deg,#3b8bff,#1655d1) !important;color:#fff !important;border:3px solid #ffffff !important;
+    box-shadow:0 0 0 3px #4d8dff,0 0 0 7px rgba(77,141,255,.30),0 10px 26px rgba(22,85,209,.45);animation:nextGlow 2.4s ease-in-out infinite;}
+  @keyframes nextGlow{0%,100%{box-shadow:0 0 0 3px #4d8dff,0 0 0 7px rgba(77,141,255,.30),0 10px 26px rgba(22,85,209,.45);}50%{box-shadow:0 0 0 3px #4d8dff,0 0 0 12px rgba(77,141,255,.12),0 10px 26px rgba(22,85,209,.45);}}
   @media (prefers-reduced-motion:reduce){button.nextStep{animation:none;}}
   button.laterStep{opacity:.55;}
   /* The steps after it step back: each one a little narrower, smaller and fainter than the one before */
-  button.laterStep.later1{display:block;width:75%;margin:0 auto;padding:7px 10px !important;font-size:13px !important;opacity:.55;}
-  button.laterStep.later2{display:block;width:58%;margin:0 auto;padding:5px 8px !important;font-size:11px !important;opacity:.38;}
-  button.laterStep.later3{display:block;width:45%;margin:0 auto;padding:4px 8px !important;font-size:10px !important;opacity:.28;}
+  /* faded, but the outline stays crisp so each later step still reads as its own box */
+  button.laterStep.later1,button.laterStep.later2,button.laterStep.later3{border:2px solid #8fb3ff !important;}
+  button.laterStep.later1{display:block;width:75%;margin:0 auto;padding:7px 10px !important;font-size:13px !important;opacity:.7;}
+  button.laterStep.later2{display:block;width:58%;margin:0 auto;padding:5px 8px !important;font-size:11px !important;opacity:.55;}
+  button.laterStep.later3{display:block;width:45%;margin:0 auto;padding:4px 8px !important;font-size:10px !important;opacity:.45;}
   .ldstopbox{border:1px solid var(--line-strong);border-left:4px solid var(--primary);border-radius:10px;padding:10px 10px 10px 12px;margin:4px 0 14px;background:var(--surface-2);}
   .ldstophead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;}
   .ldstopnum{font-weight:800;font-size:15px;}
