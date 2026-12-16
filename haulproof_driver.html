@@ -1865,6 +1865,7 @@ window.__startApp=function(){
   }
   // Which load cards the driver has opened (by load key) — kept across the re-render after each check-in/pickup.
   var _openLoads={};
+  var _seenLoadKeys={}, _loadFinished=false;   // a load on the list went away this visit: don't auto-open the next one
   // Fetch loads dispatch assigned to THIS driver and show them at the top of the route.
   // "Your loads" never just vanishes: while it loads, when there are none, or when dispatch can't be reached, the card
   // says so (keeping the last list on screen if there was one).
@@ -1912,6 +1913,11 @@ window.__startApp=function(){
       var box=$("myLoadsList"); box.innerHTML="";
       // A load the driver can act on opens when tapped; with only one such load, open it straight away.
       var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt; }); });
+      // Once a load drops off the list (the driver just finished it), the next one stays closed until the driver opens
+      // it, so he doesn't take it for the load he just finished (Brian 12/15). A lone load still opens by itself on a fresh start.
+      var nowKeys={}; groups.forEach(function(g){ nowKeys[g.key]=1; });
+      Object.keys(_seenLoadKeys).forEach(function(k){ if(!nowKeys[k]) _loadFinished=true; });
+      _seenLoadKeys=nowKeys;
       groups.forEach(function(g){
         _renderReq = (g.docs.find(function(d){ return d.req; })||{}).req || null;
         var timesOn = drvFieldOn("stopTimes");
@@ -1953,7 +1959,7 @@ window.__startApp=function(){
         else { stat=""; }   // (no "New load — tap to start" line: drivers read it as "start a new load"; the Open button says what to tap)
         if(signed>0 && total>0) stat=(stat?stat+" · ":"")+"✓ "+signed+" of "+total+" signed";
         var cardEl=document.createElement("div"); cardEl.className="ldcard"+(reup.length?" reup":"");
-        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : actionable.length===1);
+        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : (actionable.length===1 && !_loadFinished));
         if(isOpen) cardEl.classList.add("open");
         var right = canOpen
           ? '<span class="ldchev" aria-hidden="true">'+(isOpen?'Close':'Open ›')+'</span>'
