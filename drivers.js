@@ -635,12 +635,17 @@ const ISSUE_KINDS = { breakdown: 'Breakdown', accident: 'Accident', delay: 'Runn
 function issueRecipients(load) {
   const out = new Set();
   const add = s => String(s || '').split(/[;,\s]+/).filter(e => /@/.test(e)).forEach(e => out.add(e.toLowerCase()));
-  for (const oid of [load.brokerId, load.orgId]) {
-    if (!oid) continue;
-    try { const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(oid); if (o) add(o.checkOnEmails); } catch (e) {}
+  // The office running the load is the broker when there is one, else the load's owner. A broker's customer (the
+  // shipper who handed the load to Callahan) is never told automatically: the broker decides what to tell them
+  // (Brian 12/15). The carrier's own dispatchers on the load still hear about their driver.
+  const office = load.brokerId || load.orgId;
+  if (office) {
+    try { const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(office); if (o) add(o.checkOnEmails); } catch (e) {}
   }
+  const orgsOk = [office, load.carrierId].filter(Boolean);
   try {
-    db.prepare(`SELECT u.email FROM load_dispatchers d JOIN users u ON u.id = d.userId WHERE d.loadId = ?`).all(load.id).forEach(u => add(u.email));
+    db.prepare(`SELECT u.email, d.orgId FROM load_dispatchers d JOIN users u ON u.id = d.userId WHERE d.loadId = ?`).all(load.id)
+      .forEach(u => { if (orgsOk.includes(u.orgId)) add(u.email); });
   } catch (e) {}
   return [...out];
 }
@@ -1223,3 +1228,4 @@ module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
 module.exports.brokerOwnDriverBlocked = brokerOwnDriverBlocked;
 module.exports.BROKER_OWN_DRIVER = BROKER_OWN_DRIVER;
+module.exports.issueRecipients = issueRecipients;

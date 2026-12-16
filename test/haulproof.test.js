@@ -2011,3 +2011,25 @@ test('a driver upload renamed to "PO.1" that still lands on the existing load (b
   assert.ok(rowsForLoad.length, JSON.stringify(mine).slice(0, 300));
   assert.ok(rowsForLoad.every(x => x.poNumber === 'LNUM-1'), JSON.stringify(rowsForLoad.map(x => x.poNumber)));
 });
+
+test('a driver issue on a broker’s load alerts the broker and the carrier’s dispatchers, never the broker’s customer', () => {
+  const { issueRecipients } = require('../drivers');
+  const cust = shipper, brk = broker, car = carrier;
+  if (!db.prepare('SELECT 1 FROM users WHERE email = ?').get('car-iss@test.example')) createUser({ email: 'car-iss@test.example', name: 'Carrier Dispatch', role: 'admin', password: PW, orgId: carrier });
+  const keep = db.prepare('SELECT id, checkOnEmails FROM orgs WHERE id IN (?,?,?)').all(cust, brk, car);
+  const setCO = (o, v) => db.prepare('UPDATE orgs SET checkOnEmails = ? WHERE id = ?').run(v, o);
+  setCO(cust, 'shipper-desk@cust.example'); setCO(brk, 'checkon@broker.example'); setCO(car, 'office@carrier.example');
+  const l = id();
+  db.prepare(`INSERT INTO loads (id, orgId, brokerId, carrierId, poNumber, status, createdAt) VALUES (?,?,?,?,?,'assigned',?)`).run(l, cust, brk, car, 'ISS-BRK-1', Date.now());
+  const addD = (org, email) => { const u = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+    db.prepare('INSERT INTO load_dispatchers (loadId, orgId, userId, setBy, setAt) VALUES (?,?,?,?,?)').run(l, org, u, 'test', Date.now()); };
+  addD(cust, 'ship@test.example'); addD(brk, 'brk@test.example'); addD(car, 'car-iss@test.example');
+  try {
+    const to = issueRecipients(db.prepare('SELECT * FROM loads WHERE id = ?').get(l)).sort();
+    assert.deepEqual(to, ['brk@test.example', 'car-iss@test.example', 'checkon@broker.example'].sort(), JSON.stringify(to));
+    // a company's own load (no broker): its own check-on contacts
+    const own = id();
+    db.prepare(`INSERT INTO loads (id, orgId, poNumber, status, createdAt) VALUES (?,?,?,'assigned',?)`).run(own, brk, 'ISS-OWN-1', Date.now());
+    assert.deepEqual(issueRecipients(db.prepare('SELECT * FROM loads WHERE id = ?').get(own)), ['checkon@broker.example']);
+  } finally { keep.forEach(k => setCO(k.id, k.checkOnEmails)); }
+});
