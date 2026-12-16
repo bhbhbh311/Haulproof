@@ -1235,6 +1235,7 @@
           <button type="button" class="ghost hide" id="homeAttn">Needs attention</button>
         </div>
       </div>
+      <div id="homeIssues" class="hide" role="alert"></div>
       <div id="homeSetup" class="hide"></div>
       <div class="htiles" id="homeTiles"></div>
       <div class="hpanels">
@@ -4721,7 +4722,26 @@
     const signedToday = loads.filter(l => l.lastSignedAt && l.lastSignedAt >= day0);
     loadSetupStatus();
     const carAlerts = _carAlerts.filter(a => a.type === 'flagged');
-    const attnN = setup.length + failed.length + nodrv.length + picks.length + carAlerts.length;
+    // A driver's open "Report an issue" (breakdown, accident…) is the most urgent thing on the page: a red alert at the
+    // top until someone resolves it on the load (Brian 12/15: "dashboard should show high alert when a driver reported an issue")
+    const issues = loads.filter(l => l.openIssue).sort((a, b) => (b.openIssue.createdAt || 0) - (a.openIssue.createdAt || 0));
+    const attnN = issues.length + setup.length + failed.length + nodrv.length + picks.length + carAlerts.length;
+    const ib = $('homeIssues');
+    if (ib) {
+      ib.classList.toggle('hide', !issues.length);
+      const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' hr ago' : new Date(t).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }); };
+      const when = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      ib.innerHTML = issues.length ? `<div style="background:#5c1f1b;border:2px solid #f04438;border-radius:14px;padding:14px 16px;margin:0 0 16px;box-shadow:0 0 0 4px rgba(240,68,56,.18);">`
+        + `<div style="color:#fff;font-weight:800;font-size:17px;margin:0 0 8px;">🚨 ${issues.length === 1 ? 'A driver reported a problem' : issues.length + ' drivers reported problems'}</div>`
+        + issues.map(l => { const i = l.openIssue;
+            return `<div style="display:flex;gap:12px;align-items:center;background:rgba(0,0,0,.18);border-radius:10px;padding:10px 12px;margin-top:8px;">`
+              + `<div style="flex:1;min-width:0;color:#ffe4e1;font-size:14px;line-height:1.4;"><b style="color:#fff;">⚠️ ${esc(ISSUE_LABELS[i.kind] || 'Issue')}</b> · PO ${esc(l.poNumber || l.loadNumber || '')} · ${esc(i.driverName || l.driverName || 'Driver')}`
+              + ` · <span title="${esc(new Date(i.createdAt).toLocaleString())}">${when(i.createdAt)} (${ago(i.createdAt)})</span>`
+              + (i.note ? `<div style="color:#fff;margin-top:2px;">“${esc(i.note)}”</div>` : '') + `</div>`
+              + `<button type="button" class="hIssueOpen" data-id="${esc(l.id)}" style="background:#f04438;color:#fff;border:0;font-weight:700;white-space:nowrap;">Open load</button></div>`; }).join('')
+        + `<div style="color:#ffc9c3;font-size:12.5px;margin-top:8px;">It stays here until someone marks it resolved on the load.</div></div>` : '';
+      ib.querySelectorAll('.hIssueOpen').forEach(b => b.onclick = () => { selectTab('documents'); openLoad(b.dataset.id); });
+    }
     loadCarrierAlerts(loads);
     const first = ((user && (user.name || '')) || '').trim().split(/\s+/)[0] || '';
     const h = now.getHours(), hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -4766,6 +4786,7 @@
       return ` · <span style="font-weight:600;${late ? 'color:var(--bad);' : ''}" title="Pickup (Central time)">Pickup ${esc(txt)}</span>`;
     };
     const items = [];
+    issues.forEach(l => items.push(['var(--bad)', `<b>🚨 ${esc(ISSUE_LABELS[l.openIssue.kind] || 'Issue')} reported</b> · ${po(l)}`, esc((l.openIssue.driverName || l.driverName || 'Driver') + (l.openIssue.note ? ': “' + l.openIssue.note + '”' : '')), 'Open', 'btn-danger', l.id]));
     picks.forEach(l => items.push(['var(--violet)', `<b>Pick the signed copy to keep</b> · ${po(l)}`, 'A stop was signed twice — the customer copy is on hold until you choose', 'Pick', '', l.id]));
     failed.forEach(l => items.push(['var(--bad)', `<b>Email failed</b> · ${po(l)}`, 'The signed copy didn\'t go out — pick who gets it and try again', 'Retry email', 'ghost btn-danger hRetry', l.id]));
     // Soonest pickup first; loads with no pickup set go last
