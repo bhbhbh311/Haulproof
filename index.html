@@ -4874,7 +4874,32 @@
     carrier: l => String(l.carrierName || '').toUpperCase(),
     driver: l => String(l.driverName || '').toUpperCase(),
     status: l => _ldStatusOrder[loadCat(l)],
+    added: l => (typeof l.createdAt === 'number' ? l.createdAt : _ldDay(l.createdAt)),
   };
+  // The "Sort" picker above the list: the date sorts people look for, plus whatever column header is on now,
+  // so it's always clear how the list is ordered and one pick gets back to newest first.
+  const LD_SORT_PICKS = [
+    ['', 1, 'Newest activity first'], ['added', -1, 'Newest added first'],
+    ['pickup', -1, 'Pickup date, newest first'], ['pickup', 1, 'Pickup date, oldest first'],
+    ['delivery', -1, 'Delivery date, newest first'],
+  ];
+  const LD_SORT_NAMES = { po: 'PO #', customer: 'Customer', pickup: 'Pickup', delivery: 'Delivery', carrier: 'Carrier', driver: 'Driver', status: 'Status', added: 'Date added' };
+  function ldSortPicker() {
+    const cur = (_ldSort.key || '') + ':' + (_ldSort.key ? (_ldSort.dir === -1 ? -1 : 1) : 1);
+    const opts = LD_SORT_PICKS.map(([k, d, t]) => [k + ':' + d, t]);
+    if (!opts.some(o => o[0] === cur)) opts.push([cur, (LD_SORT_NAMES[_ldSort.key] || _ldSort.key) + (_ldSort.dir === -1 ? ', Z to A' : ', A to Z')]);
+    return `<label style="display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;">Sort
+      <select id="ldSortPick" style="padding:4px 8px;font-size:13px;width:auto;">${opts.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  }
+  function wireLdSortPicker() {
+    const s = $('ldSortPick'); if (!s) return;
+    s.onchange = () => {
+      const [k, d] = s.value.split(':');
+      _ldSort = k ? { key: k, dir: Number(d) === -1 ? -1 : 1 } : { key: '', dir: 1 };
+      try { localStorage.setItem('hp_ld_sort', JSON.stringify(_ldSort)); } catch (e) {}
+      _loadsShown = 10; loadLoads();
+    };
+  }
   function sortLoads(list) {
     const f = LD_SORT[_ldSort.key]; if (!f) return list;
     const dir = _ldSort.dir === -1 ? -1 : 1;
@@ -4957,13 +4982,13 @@
         : (archCount ? `<a href="#" id="lArchShow" style="color:var(--muted);text-decoration:none;font-weight:600;">🗄 Archived (${archCount})</a>` : '');
       const trashLink = (!_showArchived && !q && isAdmin())
         ? `<a href="#" id="lTrashShow" style="color:var(--muted);text-decoration:none;font-weight:600;">🗑 Recovery bin</a>` : '';
-      const rightLinks = [archToggle, trashLink].filter(Boolean).map(x => '<span>' + x + '</span>').join('<span style="color:var(--divider);">·</span>');
+      const rightLinks = [ldSortPicker(), archToggle, trashLink].filter(Boolean).map(x => '<span>' + x + '</span>').join('<span style="color:var(--divider);">·</span>');
       const headText = _showArchived
         ? `${all.length} archived load${all.length === 1 ? '' : 's'} · hidden from your list only`
         : (q
           ? `${all.length} match${all.length === 1 ? '' : 'es'} for "${esc(q)}"`
           : _loadFilter === 'attn' ? `${showing.length} load${showing.length === 1 ? ' needs' : 's need'} attention — the same list as on the Dashboard`
-          : `${showing.length} load${showing.length === 1 ? '' : 's'}${needAction ? ' · ' + needAction + ' not finished yet' : ' · all signed ✓'}${all.length > showing.length ? ' · most recent shown — search above to find older ones' : ''}`);
+          : `${showing.length} load${showing.length === 1 ? '' : 's'}${needAction ? ' · ' + needAction + ' not finished yet' : ' · all signed ✓'}${all.length > showing.length ? (_ldSort.key ? ' · first ' + showing.length + ' in this order — Show more below, or search above' : ' · most recent shown — search above to find older ones') : ''}`);
       const heading = `<div class="sub" style="margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"><span>${headText}</span>${rightLinks ? '<span style="display:flex;gap:10px;align-items:center;">' + rightLinks + '</span>' : ''}</div>`;
       const isCB = r.viewerKind === 'carrier' || r.viewerKind === 'broker';
       // Tick boxes for deleting several loads at once (anyone allowed to delete loads).
@@ -4992,7 +5017,7 @@
         (all.length > showing.length ? `<div style="margin-top:10px;text-align:center;"><button class="ghost" id="lShowMore" type="button" style="padding:7px 14px;font-size:13px;">Show ${Math.min(10, all.length - showing.length)} more</button></div>` : '');
       const moreBtn = $('lShowMore'); if (moreBtn) moreBtn.onclick = () => { _loadsShown += 10; loadLoads(); };
       if (canBulk) wireLoadBulk(box, showing);
-      wireLdSort(box);
+      wireLdSort(box); wireLdSortPicker();
       box.querySelectorAll('.ldOpen').forEach(b => b.onclick = () => openLoad(b.dataset.id));
       // Guide the dispatcher to the single next action: pulse the FIRST load that's waiting to be set up.
       const firstSetup = box.querySelector('.ldOpen[data-needsetup="1"]'); if (firstSetup) firstSetup.classList.add('lead-cta');
