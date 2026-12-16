@@ -178,6 +178,8 @@ addColumn('orgs',  'includedDrivers', 'INTEGER');  // drivers included in the pr
 addColumn('orgs',  'extraDriverUsd', 'REAL');      // per active driver over the included number; NULL = the default
 addColumn('orgs',  'billingNote', 'TEXT');
 addColumn('orgs',  'paidSince', 'INTEGER');
+addColumn('orgs',  'taxExempt', 'INTEGER');      // 1 = customer gave us a sales-tax exemption certificate
+addColumn('orgs',  'taxRatePct', 'REAL');        // sales-tax rate on their HaulProof bill (see salestax.js); NULL = none
 // One bill for a company's locations: a location (orgs.parentId set) is billed through its parent unless billToParent = 0.
 // The parent can set a lower price per location after the first volumeFrom locations.
 addColumn('orgs',  'billToParent', 'INTEGER');

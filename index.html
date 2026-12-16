@@ -902,6 +902,7 @@
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="search" id="blSearch" placeholder="Search companies…" style="width:220px;font-size:14px;padding:8px 10px;"><button class="ghost" id="blRefresh" type="button">Refresh</button></div>
       </div>
       <div id="blSummary" style="margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;"></div>
+      <div id="blNexus" style="margin-top:12px;"></div>
       <style>#blTable th,#blTable td{padding:10px 7px;} #blTable th{font-size:11px;} #blTable td:first-child{min-width:170px;}</style><div id="blTable" style="margin-top:14px;overflow-x:auto;"><div class="empty">Loading…</div></div>
       <p class="sub" style="margin:10px 0 0;font-size:12.5px;">HaulProof keeps track of plans here; it doesn't charge cards. Send invoices (or set up a card processor) for the <b>Bills this month</b> amounts. AI charges come from the AI usage &amp; cost card.</p>
     </div>
@@ -3012,13 +3013,19 @@
     const tile = (v, l, c) => '<div style="background:var(--card2,var(--sunk));border:1px solid var(--line);border-radius:12px;padding:12px 14px;"><div style="font-size:22px;font-weight:800;line-height:1;' + (c ? 'color:' + c + ';' : '') + '">' + v + '</div><div style="font-size:12px;color:var(--muted);margin-top:6px;text-transform:uppercase;letter-spacing:.03em;">' + l + '</div></div>';
     $('blSummary').innerHTML = tile(money(sm.monthlyUsd || 0), 'Billed this month', 'var(--ok)') + tile(sm.paying || 0, 'Paying') + tile(sm.onTrial || 0, 'On free trial') + tile(sm.sponsored || 0, 'Sponsored carriers')
       + tile((sm.endingSoon || []).length, 'Trials ending ≤ 14 days', (sm.endingSoon || []).length ? 'var(--warn)' : null) + tile((sm.ended || []).length, 'Trials ended', (sm.ended || []).length ? 'var(--danger)' : null);
+    // Sales tax: which states we collect in, and paying customers by state against the economic-nexus line.
+    const nx = (sm.nexusWatch || []), taxSt = (sm.taxStates || []);
+    $('blNexus').innerHTML = '<div style="font-size:12.5px;color:var(--muted);">Sales tax: collecting in <b>' + (taxSt.length ? esc(taxSt.join(', ')) : 'no states yet') + '</b>'
+      + (sm.taxUsd ? ' · ' + money(sm.taxUsd) + ' tax on this month’s bills' : '') + '. Most states require registering once a year’s sales there pass $100,000 (some also count 200 sales).</div>'
+      + (nx.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">' + nx.map(n => '<span title="' + esc((n.note || (n.taxable ? 'SaaS taxable' : 'SaaS not taxable')) + ' · ' + n.companies + ' paying · ' + money(n.yearUsd) + '/yr') + '" style="font-size:12px;padding:4px 9px;border-radius:999px;border:1px solid ' + (n.warn ? 'var(--warn)' : 'var(--line)') + ';color:' + (n.warn ? 'var(--warn)' : 'var(--muted)') + ';">'
+          + esc(n.state) + ' · ' + money(n.yearUsd) + '/yr · ' + n.nexusPct + '% of nexus' + (n.registered ? ' · collecting' : n.taxable ? ' · taxable' : '') + '</span>').join('') + '</div>' : '');
     if (!rows.length) { box.innerHTML = '<div class="empty">No companies yet.</div>'; return; }
     const ymd = ts => { if (!ts) return ''; const x = new Date(ts); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
     const inp = (cls, v, w, step, ph) => '<input class="' + cls + '" type="number" min="0" step="' + step + '" value="' + (v != null ? v : '') + '"' + (ph ? ' placeholder="' + ph + '"' : '') + ' style="width:' + w + 'px;font-size:13px;padding:6px 8px;">';
     // Locations billed through a parent sit right under it.
     const ordered = []; rows.filter(o => !o.billedToId).forEach(o => { ordered.push(o); rows.filter(k => k.billedToId === o.orgId).forEach(k => ordered.push(k)); });
     const others = id => rows.filter(x => x.orgId !== id);
-    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers this month</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Bills this month</th></tr></thead><tbody>'
+    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers this month</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Sales tax</th><th>Bills this month</th></tr></thead><tbody>'
       + ordered.map(o => {
         const kid = !!o.billedToId;
         const trialTxt = o.plan === 'trial' ? (o.trialDaysLeft < 0 ? '<div style="color:var(--danger);font-size:11.5px;font-weight:700;margin-top:3px;">Ended ' + (-o.trialDaysLeft) + 'd ago</div>' : '<div style="color:' + (o.trialDaysLeft <= 14 ? 'var(--warn)' : 'var(--muted)') + ';font-size:11.5px;margin-top:3px;">' + o.trialDaysLeft + ' days left</div>') : '';
@@ -3037,8 +3044,16 @@
           + '<td>' + (o.customPrice ? inp('blIncl', o.includedDrivers, 64, '1') : '<span style="color:var(--muted);">' + o.includedDrivers + '</span>') + '</td>'
           + '<td>' + (o.customPrice ? inp('blExtra', o.extraDriverUsd, 72, '0.5') : '<span style="color:var(--muted);">—</span>') + '</td>'
           + '<td>' + money(o.aiChargeUsd) + '</td>'
+          + '<td style="min-width:150px;">' + (kid ? '<span style="color:var(--muted);font-size:12px;">On ' + esc(o.billedTo) + '’s bill</span>'
+            : '<div style="display:flex;gap:4px;align-items:center;"><input class="blState" type="text" maxlength="2" value="' + esc(o.state || '') + '" placeholder="ST" style="width:44px;font-size:13px;padding:6px;text-transform:uppercase;">'
+              + inp('blTaxRate', o.taxRatePct, 58, '0.001', o.taxSuggestRatePct != null ? String(o.taxSuggestRatePct) : '%') + '<span style="color:var(--muted);font-size:12px;">%</span></div>'
+              + '<label style="display:flex;gap:5px;align-items:center;margin:4px 0 0;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);"><input type="checkbox" class="blTaxEx"' + (o.taxExempt ? ' checked' : '') + ' style="width:auto;"> Exempt (certificate on file)</label>'
+              + (o.taxUsd ? '<div style="color:var(--warn);font-size:11.5px;font-weight:700;margin-top:3px;">+' + money(o.taxUsd) + ' tax</div>' : '<div style="color:var(--muted);font-size:11.5px;margin-top:3px;">' + esc(o.taxReason || 'No tax') + '</div>')
+              + (o.taxNote ? '<div style="color:' + (o.taxable ? 'var(--warn)' : 'var(--muted)') + ';font-size:11px;margin-top:2px;">' + (o.taxUnsure ? '⚠ ' : '') + esc(o.taxNote) + '</div>' : ''))
+            + '</td>'
           + '<td style="font-weight:800;color:' + (o.monthUsd > 0 ? 'var(--ok)' : 'var(--muted)') + ';">'
             + (o.locations ? '<div style="font-size:15px;">' + money(o.groupUsd) + '</div><div style="color:var(--muted);font-size:11.5px;font-weight:400;">' + o.locations.length + ' locations on one bill</div>' : money(o.monthUsd))
+            + (o.taxUsd ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">+ ' + money(o.taxUsd) + ' tax = <b>' + money(o.totalUsd) + '</b></div>' : '')
             + (kid ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">on ' + esc(o.billedTo) + '’s bill' + (o.volumePrice ? ' · volume price' : '') + '</div>' : '')
             + (o.referralCredit ? '<div style="color:var(--ok);font-size:11.5px;font-weight:700;">🎁 Free month (referral)</div>' : '') + (!o.locations && !kid && o.plan !== 'paid' && o.plan !== 'free' && o.plan !== 'paused' ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">' + money(o.priceUsd + o.overDrivers * o.extraDriverUsd) + ' once paid</div>' : '')
             + (o.locations ? '<div style="display:flex;gap:4px;align-items:center;margin-top:6px;font-size:11.5px;font-weight:400;color:var(--muted);">After ' + inp('blVolFrom', o.volumeFrom, 46, '1', '—') + ' locations</div>'
@@ -3052,7 +3067,8 @@
     box.querySelectorAll('tr[data-org]').forEach(tr => {
       const on = (cls, key) => { const el = tr.querySelector('.' + cls); if (el) el.onchange = () => save(tr, { [key]: el.value }); };
       on('blPlan', 'plan'); on('blTrial', 'trialEndsAt'); on('blPrice', 'priceUsd'); on('blIncl', 'includedDrivers'); on('blExtra', 'extraDriverUsd'); on('blNote', 'note');
-      on('blParent', 'parentId'); on('blVolFrom', 'volumeFrom'); on('blVolPrice', 'volumePriceUsd');
+      on('blParent', 'parentId'); on('blVolFrom', 'volumeFrom'); on('blVolPrice', 'volumePriceUsd'); on('blState', 'state'); on('blTaxRate', 'taxRatePct');
+      const tx = tr.querySelector('.blTaxEx'); if (tx) tx.onchange = () => save(tr, { taxExempt: tx.checked });
       const bp = tr.querySelector('.blBillParent'); if (bp) bp.onchange = () => save(tr, { billToParent: bp.checked });
       const inv = tr.querySelector('.blInvoice'); if (inv) inv.onclick = () => openInvoice(tr.dataset.org);
     });
@@ -3075,7 +3091,7 @@
       + '<div class="top"><div><h1>Haul<span style="color:#2F6FE0">Proof</span></h1><div class="s">HaulProof LLC · 3708 NW 52nd Terrace, Kansas City, MO 64151 · brian@haulproofepod.com</div></div>'
       + '<div style="text-align:right"><b>Invoice</b><div class="s">' + esc(r.month) + '</div><div class="s">Issued ' + today + '</div></div></div>'
       + '<div style="margin-top:28px"><div class="s">Bill to</div><b>' + esc(r.billTo.name) + '</b>' + (r.billTo.contactName ? '<div>' + esc(r.billTo.contactName) + '</div>' : '') + (r.billTo.contactEmail ? '<div class="s">' + esc(r.billTo.contactEmail) + '</div>' : '') + '</div>'
-      + '<table><thead><tr><th>Location</th><th>Charges</th><th class="r">Amount</th></tr></thead><tbody>' + lines + '<tr class="tot"><td></td><td class="r">Total</td><td class="r">' + m(r.totalUsd) + '</td></tr></tbody></table>'
+      + '<table><thead><tr><th>Location</th><th>Charges</th><th class="r">Amount</th></tr></thead><tbody>' + lines + (r.taxUsd ? '<tr><td></td><td class="r">Subtotal</td><td class="r">' + m(r.subtotalUsd) + '</td></tr><tr><td></td><td class="r">Sales tax (' + esc(r.taxState || '') + ' ' + r.taxRatePct + '%)</td><td class="r">' + m(r.taxUsd) + '</td></tr>' : '') + '<tr class="tot"><td></td><td class="r">Total</td><td class="r">' + m(r.totalUsd) + '</td></tr></tbody></table>'
       + '<p class="s" style="margin-top:24px">' + r.lines.length + ' location' + (r.lines.length === 1 ? '' : 's') + ' on one bill. Thank you for using HaulProof.</p>'
       + '<p class="noprint" style="margin-top:20px"><button onclick="window.print()" style="padding:9px 16px;font-size:14px;">Print or save as PDF</button></p></body></html>');
     w.document.close();

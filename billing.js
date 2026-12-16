@@ -4,6 +4,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { requireAuth, requireSuper } = require('./auth');
 const { db } = require('./db');
+const salestax = require('./salestax');
 
 // Standard price (Dec 2026): $19.99 a month for up to 5 drivers who ran one of the company's OWN loads that month, then
 // $20 more for every 5 more drivers (5 → $19.99, 10 → $39.99, 15 → $59.99, 20 → $79.99 …). Dispatchers, admins and AI are included. A price typed on a company in
@@ -120,7 +121,7 @@ function listBilling() {
   const from = monthStart(), key = monthKey();
   processReferrals(); applyCredits();
   const raw = db.prepare(`SELECT o.id, o.name, o.kind, o.createdAt, o.billingPlan, o.trialEndsAt, o.priceUsd, o.includedDrivers, o.extraDriverUsd, o.billingNote,
-      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail,
+      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.state, o.taxExempt, o.taxRatePct, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail,
       (SELECT COUNT(*) FROM drivers d WHERE d.orgId = o.id AND d.active = 1) AS drivers,
       (SELECT COUNT(DISTINCT LOWER(TRIM(l.driverName))) FROM loads l WHERE l.orgId = o.id AND l.createdAt >= @from AND TRIM(COALESCE(l.driverName,'')) <> '') AS activeDrivers,
       (SELECT MIN(l.createdAt) FROM loads l WHERE l.orgId = o.id) AS firstOwnLoadAt,
@@ -156,6 +157,15 @@ function listBilling() {
     r.locations = members.map(m => ({ orgId: m.orgId, name: m.name, monthUsd: m.monthUsd, volumePrice: !!m.volumePrice, referralCredit: !!m.referralCredit }));
     r.groupUsd = members.reduce((a, m) => a + m.monthUsd, 0);
   });
+  // Sales tax goes on the bill that's sent: a company's own, or its parent's for the whole group.
+  rows.forEach(r => {
+    const src = byId[r.orgId] || {};
+    r.state = src.state ? String(src.state).toUpperCase() : null; r.taxExempt = !!src.taxExempt;
+    const t = salestax.taxOn(src, r.billedToId ? 0 : (r.groupUsd != null ? r.groupUsd : r.monthUsd));
+    Object.assign(r, { taxUsd: t.taxUsd, taxRatePct: t.taxRatePct, taxable: t.taxable, taxCollecting: t.collecting, taxReason: t.reason,
+      taxNote: t.note, taxSuggestRatePct: t.suggestRatePct, taxUnsure: t.unsure });
+    r.totalUsd = Math.round(((r.groupUsd != null ? r.groupUsd : r.monthUsd) + r.taxUsd) * 100) / 100;
+  });
   return rows;
 }
 function summary(rows) {
@@ -165,7 +175,8 @@ function summary(rows) {
   const paid = top.filter(r => r.plan === 'paid'), trial = top.filter(r => r.plan === 'trial');
   return { monthlyUsd: paid.reduce((a, r) => a + (r.groupUsd != null ? r.groupUsd : r.monthUsd), 0), paying: paid.length, onTrial: trial.length, sponsored: top.filter(r => r.plan === 'sponsored').length,
     endingSoon: trial.filter(r => r.trialDaysLeft >= 0 && r.trialDaysLeft <= 14).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })),
-    ended: trial.filter(r => r.trialDaysLeft < 0).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })) };
+    ended: trial.filter(r => r.trialDaysLeft < 0).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })),
+    taxUsd: paid.reduce((a, r) => a + (r.taxUsd || 0), 0), taxStates: salestax.registeredStates(), nexusWatch: salestax.nexusWatch(rows) };
 }
 
 const router = express.Router();
@@ -196,6 +207,17 @@ router.put('/org/:id', requireAuth, requireSuper, express.json(), (req, res) => 
     set('includedDrivers', v);
   }
   if (b.note !== undefined) set('billingNote', String(b.note || '').slice(0, 300) || null);
+  if (b.state !== undefined) {
+    const st = String(b.state || '').trim().toUpperCase();
+    if (st && !/^[A-Z]{2}$/.test(st)) return res.status(400).json({ error: 'State must be 2 letters, like MO' });
+    set('state', st || null);
+  }
+  if (b.taxExempt !== undefined) set('taxExempt', b.taxExempt ? 1 : 0);
+  if (b.taxRatePct !== undefined) {
+    const v = (b.taxRatePct === '' || b.taxRatePct == null) ? null : Number(b.taxRatePct);
+    if (v !== null && !(Number.isFinite(v) && v >= 0 && v <= 20)) return res.status(400).json({ error: 'Tax rate must be a percent between 0 and 20' });
+    set('taxRatePct', v);
+  }
   if (b.parentId !== undefined) {
     const pid = String(b.parentId || '').trim() || null;
     if (pid) {
@@ -231,7 +253,8 @@ router.get('/invoice/:id', requireAuth, requireSuper, (req, res) => {
       aiChargeUsd: x.aiChargeUsd || 0, referralCredit: !!x.referralCredit, amountUsd: x.monthUsd || 0, loads, signed };
   });
   res.json({ billTo: { orgId: r.orgId, name: r.name, contactName: r.contactName, contactEmail: r.contactEmail }, plan: r.plan,
-    month: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }), monthKey: monthKey(d), lines, totalUsd: lines.reduce((a, l) => a + l.amountUsd, 0) });
+    month: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }), monthKey: monthKey(d), lines, subtotalUsd: lines.reduce((a, l) => a + l.amountUsd, 0), taxUsd: r.taxUsd || 0, taxRatePct: r.taxUsd ? r.taxRatePct : null, taxState: r.taxUsd ? r.state : null,
+    totalUsd: lines.reduce((a, l) => a + l.amountUsd, 0) + (r.taxUsd || 0) });
 });
 
 // Company side: their invite link and what it has earned. Any login in the company can see and share it.

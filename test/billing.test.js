@@ -92,3 +92,45 @@ test('listBilling: broker loads never count toward the carrier; its own loads do
   assert.strictEqual(r.sponsoredLoads, 1);
   assert.strictEqual(summary(rows).sponsored >= 1, true);
 });
+
+// ---- Sales tax ----
+const salestax = require('../salestax');
+
+test('sales tax: only in a taxable state we are registered in, with a rate, and not exempt', () => {
+  process.env.HAULPROOF_TAX_STATES = 'TX, OH';
+  try {
+    assert.strictEqual(salestax.taxOn({ state: 'MO', taxRatePct: 8 }, 100).reason, 'Not taxable in MO');
+    assert.strictEqual(salestax.taxOn({ state: 'PA', taxRatePct: 6 }, 100).reason, 'Not registered in PA');
+    assert.strictEqual(salestax.taxOn({ state: 'OH', taxRatePct: null }, 100).reason, 'No tax rate set');
+    assert.strictEqual(salestax.taxOn({ state: 'OH', taxRatePct: 7.25, taxExempt: 1 }, 100).taxUsd, 0);
+    assert.strictEqual(salestax.taxOn({ state: 'oh', taxRatePct: 7.25 }, 100).taxUsd, 7.25);
+    // Texas taxes 80% of a data-processing charge: 8.25% of $80 = $6.60.
+    assert.strictEqual(salestax.taxOn({ state: 'TX', taxRatePct: 8.25 }, 100).taxUsd, 6.6);
+  } finally { delete process.env.HAULPROOF_TAX_STATES; }
+});
+
+test('sales tax: nexus watch warns as a taxable state nears $100,000 a year', () => {
+  const rows = [
+    ...Array.from({ length: 20 }, (_, i) => ({ orgId: 'tx' + i, plan: 'paid', state: 'TX', monthUsd: 399.99 })),   // ~$96k/yr
+    { orgId: 'mo', plan: 'paid', state: 'MO', monthUsd: 19.99 },
+    { orgId: 'kid', plan: 'paid', state: 'TX', monthUsd: 50, billedToId: 'tx0' },   // counted on its parent's bill
+    { orgId: 'trial', plan: 'trial', state: 'TX', monthUsd: 0 },
+  ];
+  const w = salestax.nexusWatch(rows), tx = w.find(x => x.state === 'TX'), mo = w.find(x => x.state === 'MO');
+  assert.strictEqual(tx.companies, 20);
+  assert.strictEqual(tx.warn, true);
+  assert.strictEqual(tx.nexusPct, 120);   // 20 companies × 12 months = 240 sales ≥ 200
+  assert.strictEqual(mo.warn, false);      // Missouri doesn't tax SaaS
+});
+
+test('sales tax lands on the bill and the invoice total', () => {
+  process.env.HAULPROOF_TAX_STATES = 'OH';
+  try {
+    const oh = org('BUCKEYE CARTAGE', 'customer', { billingPlan: 'paid', state: 'OH', taxRatePct: 7.5 });
+    load(oh, null, 'Ann'); load(oh, null, 'Bob');
+    const r = row(listBilling(), oh);
+    assert.strictEqual(r.monthUsd, 19.99);
+    assert.strictEqual(r.taxUsd, 1.5);
+    assert.strictEqual(r.totalUsd, 21.49);
+  } finally { delete process.env.HAULPROOF_TAX_STATES; }
+});
