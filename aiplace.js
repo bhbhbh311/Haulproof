@@ -160,6 +160,7 @@ function monthSpend(orgId) {
   return r ? r.s : 0;
 }
 const DEFAULT_FREE_CREDIT = Number(process.env.AI_FREE_CREDIT_USD || 10);
+const INCLUDED_AI_CAP_USD = Number(process.env.AI_INCLUDED_CAP_USD || 15);   // fair-use AI per month on a paid HaulProof plan
 function lifetimeSpend(orgId) {
   const r = db.prepare(`SELECT COALESCE(SUM(costUsd),0) s FROM ai_usage WHERE orgId IS ?`).get(orgId || null);
   return r ? r.s : 0;
@@ -171,12 +172,19 @@ try { db.prepare(`UPDATE orgs SET aiPlan = 'unlimited' WHERE aiPlan IS NULL AND 
 
 // May this company use AI right now? { ok, plan, reason: 'not_configured' | 'off' | 'trial_used' | 'cap', message, … }
 function aiAccess(orgId) {
-  const org = orgId ? db.prepare(`SELECT name, aiEnabled, aiPlan, aiMonthlyCapUsd, aiFreeCreditUsd FROM orgs WHERE id = ?`).get(orgId) : null;
+  const org = orgId ? db.prepare(`SELECT name, aiEnabled, aiPlan, aiMonthlyCapUsd, aiFreeCreditUsd, billingPlan FROM orgs WHERE id = ?`).get(orgId) : null;
   if (!client()) return { ok: false, reason: 'not_configured', message: 'AI isn’t set up on this server.' };
   if (!org) return { ok: false, reason: 'off', message: 'AI features aren’t available for this login.' };
   const plan = planOf(org);
   if (plan === 'unlimited') return { ok: true, plan };
   if (plan === 'off') return { ok: false, plan, reason: 'off', message: 'AI features are turned off for this company — ask HaulProof to turn them on.' };
+  // AI comes with every paid HaulProof plan ("unlimited AI" on the pricing page) under a quiet fair-use cap per month,
+  // so a paying company is never stopped by the one-time trial credit.
+  if (plan === 'trial' && org.billingPlan === 'paid') {
+    const cap = Number(org.aiMonthlyCapUsd) || INCLUDED_AI_CAP_USD, spent = monthSpend(orgId);
+    if (spent >= cap) return { ok: false, plan: 'included', reason: 'cap', message: 'This company has reached its AI limit for the month — ask HaulProof to raise it. Saved layouts keep working.', spent, cap };
+    return { ok: true, plan: 'included', spent, cap };
+  }
   if (plan === 'trial') {
     const credit = creditOf(org), used = lifetimeSpend(orgId);
     if (used >= credit) return { ok: false, plan, reason: 'trial_used', message: 'Your free AI credit ($' + credit.toFixed(2) + ') is used up — request more from Settings. Saved layouts keep working for free.', credit, used, left: 0 };

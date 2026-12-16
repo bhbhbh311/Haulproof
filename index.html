@@ -3007,10 +3007,10 @@
     const box = $('blTable'); if (!box) return;
     let r; try { r = await api('/api/billing'); } catch (e) { box.innerHTML = '<div class="empty">' + esc(e.message || 'Could not load plans') + '</div>'; return; }
     const d = r.defaults || {}, sm = r.summary || {}, rows = r.orgs || [];
-    $('blDefaults').innerHTML = 'New companies start on a <b>' + d.trialDays + '-day free trial</b>, then <b>' + money(d.priceUsd) + '/month</b> for up to ' + d.includedDrivers + ' drivers'
-      + (d.extraDriverUsd ? ' plus ' + money(d.extraDriverUsd) + ' per extra driver' : '') + '. Change any company below.';
+    $('blDefaults').innerHTML = 'New companies get a <b>' + d.trialDays + '-day free trial</b>, then <b>' + money(d.tierUsd) + '/month for up to ' + d.tierDrivers + ' drivers</b> who ran their own loads that month, plus ' + money(d.stepUsd) + ' for every ' + d.tierDrivers + ' more. '
+      + 'Carriers are <b>Sponsored</b> (free) on loads a broker or shipper gives them; their trial starts with their first own load. Type a price to give a company its own deal.';
     const tile = (v, l, c) => '<div style="background:var(--card2,var(--sunk));border:1px solid var(--line);border-radius:12px;padding:12px 14px;"><div style="font-size:22px;font-weight:800;line-height:1;' + (c ? 'color:' + c + ';' : '') + '">' + v + '</div><div style="font-size:12px;color:var(--muted);margin-top:6px;text-transform:uppercase;letter-spacing:.03em;">' + l + '</div></div>';
-    $('blSummary').innerHTML = tile(money(sm.monthlyUsd || 0), 'Billed this month', 'var(--ok)') + tile(sm.paying || 0, 'Paying') + tile(sm.onTrial || 0, 'On free trial')
+    $('blSummary').innerHTML = tile(money(sm.monthlyUsd || 0), 'Billed this month', 'var(--ok)') + tile(sm.paying || 0, 'Paying') + tile(sm.onTrial || 0, 'On free trial') + tile(sm.sponsored || 0, 'Sponsored carriers')
       + tile((sm.endingSoon || []).length, 'Trials ending ≤ 14 days', (sm.endingSoon || []).length ? 'var(--warn)' : null) + tile((sm.ended || []).length, 'Trials ended', (sm.ended || []).length ? 'var(--danger)' : null);
     if (!rows.length) { box.innerHTML = '<div class="empty">No companies yet.</div>'; return; }
     const ymd = ts => { if (!ts) return ''; const x = new Date(ts); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
@@ -3018,7 +3018,7 @@
     // Locations billed through a parent sit right under it.
     const ordered = []; rows.filter(o => !o.billedToId).forEach(o => { ordered.push(o); rows.filter(k => k.billedToId === o.orgId).forEach(k => ordered.push(k)); });
     const others = id => rows.filter(x => x.orgId !== id);
-    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Bills this month</th></tr></thead><tbody>'
+    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers this month</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Bills this month</th></tr></thead><tbody>'
       + ordered.map(o => {
         const kid = !!o.billedToId;
         const trialTxt = o.plan === 'trial' ? (o.trialDaysLeft < 0 ? '<div style="color:var(--danger);font-size:11.5px;font-weight:700;margin-top:3px;">Ended ' + (-o.trialDaysLeft) + 'd ago</div>' : '<div style="color:' + (o.trialDaysLeft <= 14 ? 'var(--warn)' : 'var(--muted)') + ';font-size:11.5px;margin-top:3px;">' + o.trialDaysLeft + ' days left</div>') : '';
@@ -3030,12 +3030,12 @@
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--muted);">Location of <select class="blParent" style="flex:1;min-width:0;font-size:12px;padding:4px 6px;"><option value="">— none —</option>' + others(o.orgId).map(x => '<option value="' + esc(x.orgId) + '"' + (o.parentId === x.orgId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></div>'
           + (o.parentId ? '<label style="display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);"><input type="checkbox" class="blBillParent"' + (o.billToParent ? ' checked' : '') + ' style="width:auto;"> Billed through ' + esc(o.parentName || 'parent') + '</label>' : '')
           + '</td>'
-          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>') + '</td>'
+          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : (o.plan === 'sponsored' ? '<div style="color:var(--ok);font-size:12.5px;font-weight:700;margin-bottom:4px;">Sponsored · free</div><div style="color:var(--muted);font-size:11.5px;margin-bottom:4px;">' + o.sponsoredLoads + ' broker/shipper load' + (o.sponsoredLoads === 1 ? '' : 's') + ' this month · no own loads yet</div>' : '') + '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>') + '</td>'
           + '<td>' + (!kid && o.plan === 'trial' ? '<input class="blTrial" type="date" value="' + ymd(o.trialEndsAt) + '" style="width:auto;font-size:13px;padding:6px 8px;">' + trialTxt : '<span style="color:var(--muted);">—</span>') + '</td>'
-          + '<td>' + inp('blPrice', o.priceUsd, 80, '1') + '</td>'
-          + '<td>' + o.drivers + (o.overDrivers ? '<div style="color:var(--warn);font-size:11.5px;">+' + o.overDrivers + ' over</div>' : '') + '</td>'
-          + '<td>' + inp('blIncl', o.includedDrivers, 64, '1') + '</td>'
-          + '<td>' + inp('blExtra', o.extraDriverUsd, 72, '0.5') + '</td>'
+          + '<td>' + inp('blPrice', o.customPriceUsd, 80, '0.01', String(o.standardPriceUsd)) + '<div style="color:var(--muted);font-size:11.5px;margin-top:3px;">' + (o.customPrice ? 'Own deal' : 'Standard') + '</div></td>'
+          + '<td>' + o.drivers + (o.customPrice ? '<div style="color:var(--muted);font-size:11.5px;">on their list</div>' : '<div style="color:var(--muted);font-size:11.5px;">ran own loads · ' + o.rosterDrivers + ' on list</div>') + (o.overDrivers ? '<div style="color:var(--warn);font-size:11.5px;">+' + o.overDrivers + ' over</div>' : '') + '</td>'
+          + '<td>' + (o.customPrice ? inp('blIncl', o.includedDrivers, 64, '1') : '<span style="color:var(--muted);">' + o.includedDrivers + '</span>') + '</td>'
+          + '<td>' + (o.customPrice ? inp('blExtra', o.extraDriverUsd, 72, '0.5') : '<span style="color:var(--muted);">—</span>') + '</td>'
           + '<td>' + money(o.aiChargeUsd) + '</td>'
           + '<td style="font-weight:800;color:' + (o.monthUsd > 0 ? 'var(--ok)' : 'var(--muted)') + ';">'
             + (o.locations ? '<div style="font-size:15px;">' + money(o.groupUsd) + '</div><div style="color:var(--muted);font-size:11.5px;font-weight:400;">' + o.locations.length + ' locations on one bill</div>' : money(o.monthUsd))

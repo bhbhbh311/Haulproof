@@ -216,7 +216,17 @@ const HELP_TOPICS = [
     h1: 'Troubleshooting HaulProof ePOD' },
 ];
 
-const PATHS = [...AUDIENCES, PAPER, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
+// ---------- pricing ----------
+// Keep in step with billing.js (DEFAULTS: $19.99 per 5 drivers who ran the company's own loads, 30-day trial,
+// sponsored carrier loads free) and aiplace.js (AI included on paid plans under a fair-use cap).
+const PRICING = {
+  path: '/pricing', short: 'Pricing',
+  title: 'HaulProof ePOD Pricing: $19.99/month per 5 Drivers, Unlimited AI | HaulProof ePOD',
+  description: 'Simple ePOD pricing: $19.99 a month for up to 5 drivers, $39.99 for 10, $59.99 for 15. Unlimited loads, AI, dispatchers and admins. 30 days free. Loads from your broker or shipper are always free.',
+  tiers: [[5, 19.99], [10, 39.99], [15, 59.99]],
+};
+
+const PATHS = [...AUDIENCES, PAPER, PRICING, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
 
 // ---------- shared template ----------
 const CSS = `:root{color-scheme:dark;--bg:#172b58;--surface:#213662;--ink:#e8effc;--muted:#b4c4de;--line:#3b5487;--primary:#4d8dff;--primary-ink:#04112e;--ok:#4cc282}
@@ -241,6 +251,15 @@ section{padding:14px 0}h2{font-size:26px;margin:22px 0 10px}h3{font-size:19px;ma
 .card h2{font-size:20px;margin:0 0 6px}.card p{margin:0;color:var(--muted)}
 a.card{text-decoration:none;color:var(--ink);display:block}a.card:hover{border-color:var(--primary)}
 .cta{text-align:center;margin:26px 0;padding:26px 22px}.cta p{margin:10px 0}
+.tiers{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin:18px 0}
+.tier{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px;text-align:center}
+.tier.pop{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.tier .n{font-family:"Overpass",sans-serif;font-weight:800;font-size:15px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tier .p{font-family:"Overpass",sans-serif;font-weight:800;font-size:40px;margin:6px 0 0}.tier .p small{font-size:16px;color:var(--muted);font-weight:700}
+.tier p{color:var(--muted);margin:6px 0 14px;font-size:15px}
+ul.checks{list-style:none;padding:0;margin:8px 0;columns:2 260px}ul.checks li{padding:4px 0 4px 26px;position:relative;break-inside:avoid}
+ul.checks li:before{content:"\\2713";position:absolute;left:0;color:var(--ok);font-weight:800}
+.faq h3{margin-top:20px}.faq p{margin:4px 0;color:var(--muted)}
 footer{color:var(--muted);font-size:14px;padding:30px 0 40px;border-top:1px solid var(--line);margin-top:30px}
 footer .cols{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}footer b{color:var(--ink)}footer a{display:block;color:var(--muted);text-decoration:none;margin:4px 0}`;
 
@@ -264,14 +283,14 @@ function crumbsLd(items) {
   return { '@type': 'BreadcrumbList', itemListElement: items.map(([name, p], i) => ({ '@type': 'ListItem', position: i + 1, name, item: SITE + p })) };
 }
 
-const HEADER = `<header><a class="brand" href="/">HaulProof ePOD</a><nav><a class="wide" href="/electronic-proof-of-delivery">What is ePOD?</a><a class="wide" href="/guides">Guides</a><a href="/help">Help</a><a href="/app">Sign in</a></nav></header>`;
+const HEADER = `<header><a class="brand" href="/">HaulProof ePOD</a><nav><a class="wide" href="/electronic-proof-of-delivery">What is ePOD?</a><a href="/pricing">Pricing</a><a class="wide" href="/guides">Guides</a><a href="/help">Help</a><a href="/app">Sign in</a></nav></header>`;
 
 function footer() {
   const col = (t, list) => `<div><b>${t}</b>${list.map(x => `<a href="${x.path}">${esc(x.short)}</a>`).join('')}</div>`;
   return `<footer class="wrap"><div class="cols">
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
-<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
+<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
 </div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
 }
 
@@ -291,6 +310,38 @@ function audiencePage(a) {
 ${twoWays}
 <section><h2>How electronic proof of delivery works</h2><p>Upload the BOL, assign the load to a driver, and the receiver signs on the driver's phone. The signed POD emails itself to everyone who needs it. <a href="/electronic-proof-of-delivery">Read how HaulProof captures a signed BOL and POD</a>.</p></section>
 <section><h2>${a === PAPER ? 'Built for' : 'Also built for'}</h2><div class="grid">${others.map(o => `<a class="card" href="${o.path}"><h2>${esc(o.short)}</h2><p>${esc(o.eyebrow)}</p></a>`).join('')}</div></section>
+${CTA}</main>${footer()}</body></html>`;
+}
+
+function pricingPage() {
+  const P = PRICING, $ = v => '$' + v.toFixed(2);
+  const ld = { '@context': 'https://schema.org', '@graph': [
+    { '@type': 'WebPage', '@id': SITE + P.path, url: SITE + P.path, name: P.title, description: P.description, isPartOf: { '@id': SITE + '/#site' } },
+    { '@type': 'SoftwareApplication', name: 'HaulProof ePOD', applicationCategory: 'BusinessApplication', operatingSystem: 'Web, iOS, Android', url: SITE + '/',
+      offers: P.tiers.map(([d, usd]) => ({ '@type': 'Offer', name: 'Up to ' + d + ' drivers', price: usd.toFixed(2), priceCurrency: 'USD',
+        priceSpecification: { '@type': 'UnitPriceSpecification', price: usd.toFixed(2), priceCurrency: 'USD', unitText: 'MONTH' } })) },
+    crumbsLd([['HaulProof ePOD', '/'], [P.short, P.path]]) ] };
+  const tier = ([d, usd], i) => `<div class="tier${i === 1 ? ' pop' : ''}"><div class="n">Up to ${d} drivers</div><div class="p">${$(usd)}<small>/month</small></div><p>${i === 0 ? 'Small fleets and owner-operators' : i === 1 ? 'Growing fleets' : 'Mid-size fleets'}</p><a class="btn" href="/request">Start 30 days free</a></div>`;
+  return head({ title: P.title, description: P.description, path: P.path, ld }) + `<style>${CSS}</style></head><body>${HEADER}<main class="wrap">
+<div class="crumbs"><a href="/">HaulProof ePOD</a> › Pricing</div>
+<div class="hero"><div class="eyebrow">Pricing</div><h1>Simple pricing: pay for drivers, not for seats</h1><p class="lead">One price for every 5 drivers. Your dispatchers, admins and AI are included, and every plan starts with 30 days free.</p></div>
+<section class="tiers">${P.tiers.map(tier).join('')}<div class="tier"><div class="n">More drivers</div><div class="p">+$20<small>/month</small></div><p>for every 5 more drivers: 20 drivers is $79.99, 25 is $99.99, and so on</p><a class="btn" href="/request">Talk to us</a></div></section>
+<section class="card"><h2>Every plan includes</h2><ul class="checks">
+<li>Unlimited loads and documents</li><li>Unlimited AI: signature boxes placed for you, rate cons read</li><li>Unlimited dispatcher and admin logins</li>
+<li>ePOD (signed on the driver's phone) or Paper BOL photos</li><li>Signed PODs emailed the moment a stop is done</li><li>Driver links by text: no app to download</li>
+<li>Pickup and delivery photos, check-ins and time stamps</li><li>Dashboard alerts for late pickups and loads with no driver</li></ul></section>
+<section class="card" style="margin-top:18px"><h2>Hauling for a broker or shipper on HaulProof? Their loads are free.</h2>
+<p>When a broker or shipper puts you on a load in HaulProof, you and your drivers use it free on their loads. No sign-up fee, no trial clock.</p>
+<p>Want it for your own customers too? Run your own loads free for 30 days. After that, the plan above covers only the drivers who ran your own loads that month.</p></section>
+<section class="card" style="margin-top:18px"><h2>Brokers and shippers: cover your carriers</h2>
+<p>Give every carrier you use HaulProof at no cost to them, so you get signed PODs from every load. We price it on how many drivers or documents you run each month.</p>
+<p style="margin-top:12px"><a class="btn" href="/request">Get a sponsor quote</a></p></section>
+<section class="faq"><h2>Questions</h2>
+<h3>Who counts as a driver?</h3><p>A driver who ran at least one of your own loads that month. Drivers who sit on your list without a load don't count, and loads a broker or shipper gives you never count.</p>
+<h3>Do dispatchers, admins or customers cost extra?</h3><p>No. Add as many office logins as you need. Receivers and customers who get signed PODs never need an account.</p>
+<h3>Is AI really unlimited?</h3><p>Yes, for normal use. AI places signature boxes and reads documents for you. A saved layout sets up repeat loads from the same customer for free, so most fleets never come close to a limit.</p>
+<h3>What happens after the 30-day trial?</h3><p>We'll reach out before it ends. You only pay once you decide to keep using HaulProof for your own loads.</p>
+<h3>Can I cancel?</h3><p>Yes, any time. There's no contract.</p></section>
 ${CTA}</main>${footer()}</body></html>`;
 }
 
@@ -366,8 +417,9 @@ const router = express.Router();
 const send = (render) => (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(render()); };
 for (const a of AUDIENCES) router.get(a.path, send(() => audiencePage(a)));
 router.get(PAPER.path, send(() => audiencePage(PAPER)));
+router.get(PRICING.path, send(pricingPage));
 for (const g of GUIDES) router.get(g.path, send(() => guidePage(g)));
 for (const t of HELP_TOPICS) router.get(t.path, send(() => helpTopicPage(t)));
 router.get('/guides', send(guidesIndex));
 
-module.exports = { router, PATHS, AUDIENCES, PAPER, GUIDES, HELP_TOPICS };
+module.exports = { router, PATHS, AUDIENCES, PAPER, PRICING, GUIDES, HELP_TOPICS };
