@@ -29,11 +29,13 @@ function statusFooterHtml(email) {
 
 // Small footer appended to every emailed document: a one-click unsubscribe and a "view/join" invite.
 function footerText(email) {
-  return `\n\n— — —\nView and manage your delivery documents anytime — join HaulProof (free to view): ${portalUrl()}\n\nDon't want these emails? Unsubscribe: ${unsubUrl(email)}`;
+  return `\n\n— — —\nSigned with HaulProof ePOD. Get signed BOLs and PODs like this on your own loads: https://haulproofepod.com\n\nView and manage your delivery documents anytime — join HaulProof (free to view): ${portalUrl()}\n\nDon't want these emails? Unsubscribe: ${unsubUrl(email)}`;
 }
 function footerHtml(email) {
   const base = portalUrl();
   return `<hr style="border:none;border-top:1px solid #dde3ec;margin:22px 0 14px">`
+    + `<p style="font:13px system-ui,Arial,sans-serif;color:#5a6577;margin:0 0 8px">`
+    + `Signed with <a href="https://haulproofepod.com" style="color:#1f6feb;font-weight:600;text-decoration:none">HaulProof ePOD</a>. Get signed BOLs and PODs like this on your own loads.</p>`
     + `<p style="font:13px system-ui,Arial,sans-serif;color:#5a6577;margin:0 0 8px">`
     + `View and manage your delivery documents anytime — <a href="${base}" style="color:#1f6feb;font-weight:600;text-decoration:none">join HaulProof</a> (free to view).</p>`
     + `<p style="font:12px system-ui,Arial,sans-serif;color:#8a94a6;margin:0">`
@@ -99,7 +101,7 @@ async function emailPodCopy({ to, pod, filePath, contentBytes }) {
   const escA = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const trackText = track ? `\n\nTruck tracking for this load: ${track}` : '';
   const trackHtml = track ? `<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Truck tracking for this load: <a href="${escA(track)}" style="color:#1f6feb;font-weight:600">open the tracking map</a></p>` : '';
-  const body = `Attached is the signed proof of delivery for ${pod.consignee || 'your shipment'}.${trackText}\n\nThank you,\nHaulProof`;
+  const body = `Attached is the signed proof of delivery for ${pod.consignee || 'your shipment'}.${trackText}\n\nThank you,\nHaulProof ePOD`;
 
   if (!mailConfigured()) {
     console.log(`[mailer:simulated] would email POD ${pod.id} to ${allowed.join(', ')}` + (blocked.length ? ` (skipped opted-out: ${blocked.join(', ')})` : ''));
@@ -114,7 +116,7 @@ async function emailPodCopy({ to, pod, filePath, contentBytes }) {
         to: rcpt,
         subject,
         text: body + footerText(rcpt),
-        html: `<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Attached is the signed proof of delivery for ${pod.consignee || 'your shipment'}.</p>${trackHtml}<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof</p>` + footerHtml(rcpt),
+        html: `<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Attached is the signed proof of delivery for ${pod.consignee || 'your shipment'}.</p>${trackHtml}<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof ePOD</p>` + footerHtml(rcpt),
         attachments: [{ filename: (pod.filename || 'POD') + '.pdf', ...(contentBytes ? { content: Buffer.from(contentBytes) } : { path: filePath }) }],
         headers: {
           'List-Unsubscribe': `<${unsubUrl(rcpt)}>`,
@@ -130,8 +132,8 @@ async function emailPodCopy({ to, pod, filePath, contentBytes }) {
           const jwt = require('jsonwebtoken'), { JWT_SECRET } = require('./auth');
           const link = portalUrl() + '/d/' + jwt.sign({ k: 'dl', p: pod.id }, JWT_SECRET, { expiresIn: '30d' });
           const info = await getTransport().sendMail({ from, to: rcpt, subject,
-            text: `The signed proof of delivery for ${pod.consignee || 'your shipment'} is too large to attach. Download it here (link works for 30 days):\n${link}${trackText}\n\nThank you,\nHaulProof` + footerText(rcpt),
-            html: `<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">The signed proof of delivery for ${pod.consignee || 'your shipment'} is too large to attach.</p><p style="font:15px system-ui,Arial,sans-serif"><a href="${link}" style="display:inline-block;background:#1655d1;color:#fff;font-weight:700;text-decoration:none;padding:10px 18px;border-radius:9px">Download the signed POD (PDF)</a></p><p style="font:13px system-ui,Arial,sans-serif;color:#5a6577">The link works for 30 days.</p>${trackHtml}<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof</p>` + footerHtml(rcpt),
+            text: `The signed proof of delivery for ${pod.consignee || 'your shipment'} is too large to attach. Download it here (link works for 30 days):\n${link}${trackText}\n\nThank you,\nHaulProof ePOD` + footerText(rcpt),
+            html: `<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">The signed proof of delivery for ${pod.consignee || 'your shipment'} is too large to attach.</p><p style="font:15px system-ui,Arial,sans-serif"><a href="${link}" style="display:inline-block;background:#1655d1;color:#fff;font-weight:700;text-decoration:none;padding:10px 18px;border-radius:9px">Download the signed POD (PDF)</a></p><p style="font:13px system-ui,Arial,sans-serif;color:#5a6577">The link works for 30 days.</p>${trackHtml}<p style="font:15px system-ui,Arial,sans-serif;color:#1f2733">Thank you,<br>HaulProof ePOD</p>` + footerHtml(rcpt),
             headers: { 'List-Unsubscribe': `<${unsubUrl(rcpt)}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
           console.log('[mailer] POD ' + pod.id + ' too large to attach; sent ' + rcpt + ' a download link instead');
           results.push({ to: rcpt, messageId: info.messageId, asLink: true });
@@ -209,4 +211,4 @@ function loginInviteMail(intro, link) {
   return { text, html };
 }
 
-module.exports = { emailPodCopy, sendMail, sendStatusNotice, helpEmail, portalUrl, mailConfigured, loginInviteMail };
+module.exports = { emailPodCopy, sendMail, sendStatusNotice, helpEmail, portalUrl, mailConfigured, loginInviteMail, footerText, footerHtml };
