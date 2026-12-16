@@ -3227,7 +3227,13 @@ window.__startApp=function(){
     if(scan.stage===1){
       if(quadArea(scan.corners) < scan.wW*scan.wH*0.03){ toast("Move the dots so they frame the document"); return; }
       toast("Scanning…"); setTimeout(goStage2, 20);
-    } else finalizeScan();
+    } else {
+      // "✓ Done scanning" on a new camera page already answers "any more pages?" — go straight on, without the
+      // page tray asking it again (Brian 12/15). Re-scanning a page already in the tray still returns to the tray.
+      var finished = !!(scan.reopen && scan.editIndex===-1);
+      finalizeScan();
+      if(finished && capturedPages.length) $("capDone").click();
+    }
   });
   if($("scMore")) $("scMore").addEventListener("click", function(){
     if(!scan || scan.stage!==2) return;
