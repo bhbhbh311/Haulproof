@@ -1209,6 +1209,7 @@ window.__startApp=function(){
           // Free the heavy PDF bytes now that it's safely on the server — this keeps the phone's storage
           // from filling up (which was silently dropping later saves). View re-fetches it from the server.
           freePodBytes(p);
+          if(p.fullIdb){ try{ var fb=await bytesGet(p.id+":full"); if(fb && p.serverId) await sendFullPhoto(p.serverId, p.id, fb); }catch(_){} try{ bytesDel(p.id+":full"); }catch(_){} delete p.fullIdb; }
         }
         else { await new Promise(function(r){setTimeout(r,500);}); } // simulated upload
         p.status="uploaded"; p.uploadedAt=Date.now(); p.error=null; p.pinNeeded=false; changed=true;
@@ -2837,7 +2838,7 @@ window.__startApp=function(){
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
     if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
-    _lastCapture=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
+    _lastCapture=null; _fullPdf=null; _pendingFull=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -3030,14 +3031,17 @@ window.__startApp=function(){
     try{
       // Group the pages by stop (in stop order, keeping page order within each stop) into ONE document,
       // and build a parallel list of which stop each page ends up on so the doc can label them.
-      var order=[], pageStops=[];
+      var order=[], pageStops=[], fullOrder=[];
       for(var s=1;s<=capStopCount;s++){
         for(var i=0;i<capturedPages.length;i++){
           var ps=capturedStops[i]||1; if(ps>capStopCount) ps=capStopCount;
-          if(ps===s){ order.push(capturedPages[i]); pageStops.push(s); }
+          if(ps===s){ order.push(capturedPages[i]); pageStops.push(s); fullOrder.push((capturedMeta[i]&&capturedMeta[i].orig)||null); }
         }
       }
-      if(!order.length){ order=capturedPages.slice(); pageStops=order.map(function(){return 1;}); }
+      if(!order.length){ order=capturedPages.slice(); pageStops=order.map(function(){return 1;}); fullOrder=capturedMeta.map(function(m){ return (m&&m.orig)||null; }); }
+      // The whole camera picture of each page (before the trim to the page), shrunk: sent along after the document so
+      // dispatch can look at it when the trim cut something off (125688: the receiver's signature). Drivers never see it.
+      _pendingFull=null; try{ if(fullOrder.some(Boolean)) _pendingFull=await fullPhotosPdf(fullOrder.filter(Boolean)); }catch(e){ _pendingFull=null; }
       var usedStops = pageStops.filter(function(v,ix,a){return a.indexOf(v)===ix;}).length;
       var bytes=await imagesToPdf(order);
       var fromScanner=_doneFromScanner; _doneFromScanner=false;
@@ -3794,11 +3798,40 @@ window.__startApp=function(){
     if(doc.getPageCount()===0) throw new Error("no pages");
     return new Uint8Array(await doc.save());
   }
+  // The driver's whole camera pictures as one PDF, shrunk (2500 px long side, lighter JPEG ≈ 0.5 MB a page): enough to
+  // read a signature the page trim cut off. Sent after the document; kept 60 days on the server, never shown to drivers.
+  var _fullPdf=null, _pendingFull=null;   // _fullPdf belongs to the document on screen (set when capDone opens it)
+  async function fullPhotosPdf(urls){
+    var doc=await PDFLib.PDFDocument.create();
+    for(var i=0;i<urls.length;i++){
+      var u=await new Promise(function(res,rej){ var im=new Image(); im.onload=function(){
+        var w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, 2500/Math.max(w,h));
+        var c=document.createElement("canvas"); c.width=Math.max(1,Math.round(w*s)); c.height=Math.max(1,Math.round(h*s));
+        var g=c.getContext("2d"); g.imageSmoothingQuality="high"; g.drawImage(im,0,0,c.width,c.height); res(c.toDataURL("image/jpeg",0.6)); };
+        im.onerror=function(){ rej(new Error("decode")); }; im.src=urls[i]; }).catch(function(){ return null; });
+      if(!u) continue;
+      var img=await doc.embedJpg(await (await fetch(u)).arrayBuffer());
+      doc.addPage([img.width,img.height]).drawImage(img,{x:0,y:0,width:img.width,height:img.height});
+    }
+    return doc.getPageCount() ? new Uint8Array(await doc.save()) : null;
+  }
+  // Send it after the document is on the server (one upload at a time). Best effort: a miss never bothers the driver.
+  async function sendFullPhoto(podId, cid, bytes){
+    if(!podId || !cid || !bytes) return false;
+    try{
+      var cfg=loadCfg(), ep=(cfg.endpoint||"").trim(), key=(cfg.apikey||"").trim(); if(!ep) return false;
+      var url=ep.replace(/\/ingest\/?$/, "/"+encodeURIComponent(podId)+"/full-photo");
+      var h={ "Content-Type":"application/pdf", "X-POD-ClientId":encodeURIComponent(cid) }; if(key) h["X-Api-Key"]=key;
+      var r=await fetch(url,{method:"POST",headers:h,body:new Blob([bytes],{type:"application/pdf"})});
+      return r.ok;
+    }catch(e){ return false; }
+  }
   // Kept for compatibility: single image → single-page PDF.
   async function imageToPdf(dataUrl){ return imagesToPdf([dataUrl]); }
 
   async function startDoc(bytes, pageStops){
     if(!ready){ toast("Engine not loaded"); return; }
+    _fullPdf=_pendingFull; _pendingFull=null;   // only a document built from the page tray has full photos
     origBytes=bytes.slice(0); fields=[]; pageRecs=[]; signedPdfBytes=null; curField=null; curRoleIdx=0; adoptedByRole={}; handoffPending=false;
     docPageStops = (pageStops && pageStops.length) ? pageStops : null;
     $("drop").classList.add("hide"); $("sampleDocBtn").parentElement.classList.add("hide"); if($("uploadTools")) $("uploadTools").classList.add("hide"); if($("capTray")) $("capTray").classList.add("hide"); $("pages").innerHTML=""; $("pages").classList.remove("hide"); $("doneActions").classList.add("hide");
@@ -4537,6 +4570,7 @@ window.__startApp=function(){
     var loadVal = ($("ldNum")&&$("ldNum").value.trim()) || (pulledMeta&&pulledMeta.loadNumber) || "";
     var custVal = ($("drvCustSel")&&$("drvCustSel").value) || (pulledMeta&&pulledMeta.customerId) || "";
     var bytes = origBytes;   // keep a reference; the doc is already in memory
+    var fullBytes = _fullPdf;   // the whole camera pictures of these pages (shrunk), if they were scanned on this phone
     // Stable id so a retried upload (direct now, or queued later) can't duplicate — and the SAME photo sent again
     // (the driver tapping Send a second time after an error) reuses it, so the server files it once, not twice.
     if(!_lastSaveId || _lastSaveId.bytes!==origBytes) _lastSaveId={ bytes:origBytes, cid:genId() };
@@ -4568,7 +4602,9 @@ window.__startApp=function(){
           var _ug=lastGps||bestGps(); if(_ug&&_ug.lat!=null){ hdrs["X-POD-Gps"]=_ug.lat+","+_ug.lng;
             if(_ug.source) hdrs["X-POD-Gps-Source"]=_ug.source; if(_ug.acc!=null) hdrs["X-POD-Gps-Acc"]=String(_ug.acc); }
           var res=await postRetrying(ep,{method:"POST",headers:hdrs,body:new Blob([bytes],{type:"application/pdf"})});
-          if(res.ok){ var okj=await res.json().catch(function(){return {};}); try{ loadMyLoads(); }catch(_){} showSavedConfirmation(okj.poNumber||poNum, okj.poRenamed?(okj.originalPo||poNum):null, paper); return; }
+          if(res.ok){ var okj=await res.json().catch(function(){return {};}); try{ loadMyLoads(); }catch(_){} showSavedConfirmation(okj.poNumber||poNum, okj.poRenamed?(okj.originalPo||poNum):null, paper);
+            if(fullBytes && okj.podId) sendFullPhoto(okj.podId, cid, fullBytes);   // after the document, in the background
+            return; }
           if(res.status>=500) throw new Error("server "+res.status);   // still down after the retries: queue it below, it sends on its own
           var eb=await res.json().catch(function(){return {};});
           if(isLinkError(res.status, eb.error)){ showLinkExpired(); toast("Driver link expired — reconnect to upload"); return; }
@@ -4581,6 +4617,7 @@ window.__startApp=function(){
       forDispatch:_dispatchUpload, driver:driverName(), stopId:currentStop?currentStop.id:null, prepId:(pulledMeta&&pulledMeta.id)||null, createdAt:Date.now(), signedAt:Date.now(),
       gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:(onLoadId||null), stopNum:paper?paper.stop:null };
     await stashPodBytes(pod, bytes);   // the file goes to IndexedDB (plenty of room); only this small entry goes in the list
+    if(fullBytes){ try{ if(await bytesPut(cid+":full", fullBytes)) pod.fullIdb=true; }catch(_){} }   // its full photos go up after it
     var arr=loadPods(); arr.unshift(pod);
     var kept=savePods(arr);
     if(!kept){ pruneUploadedBytes(); arr=loadPods(); arr.unshift(pod); kept=savePods(arr); }   // free space if storage is full

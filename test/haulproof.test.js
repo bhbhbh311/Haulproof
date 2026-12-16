@@ -2033,3 +2033,32 @@ test('a driver issue on a broker’s load alerts the broker and the carrier’s 
     assert.deepEqual(issueRecipients(db.prepare('SELECT * FROM loads WHERE id = ?').get(own)), ['checkon@broker.example']);
   } finally { keep.forEach(k => setCO(k.id, k.checkOnEmails)); }
 });
+
+test('the driver’s full photo: sent after the document with its client id, opened by dispatch, deleted after 60 days', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const mk = async () => { const d = await PDFDocument.create(); d.addPage([300, 400]); return Buffer.from(await d.save()); };
+  const pdf = await mk(), full = Buffer.concat([await mk(), Buffer.from('\n%full')]);
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Full Photo Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const up = await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'FULL-1', 'X-POD-Status': 'prepared', 'X-POD-ClientId': 'full-cid-1', 'X-POD-Name': 'PO FULL-1' } }).then(r => r.json());
+  const send = (cid, body = full) => fetch(B + '/api/pods/' + up.podId + '/full-photo', { method: 'POST', body, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf', 'X-POD-ClientId': cid } });
+  assert.equal((await send('someone-else')).status, 404, 'only the phone that sent the document');
+  assert.equal((await send('full-cid-1', Buffer.from('not a pdf at all, just text here for the check'))).status, 400);
+  assert.equal((await send('full-cid-1')).status, 200);
+  const row = db.prepare('SELECT photoFullFile, photoFullAt FROM pods WHERE id = ?').get(up.podId);
+  assert.ok(row.photoFullFile && fs.existsSync(row.photoFullFile));
+  // dispatch sees it on the load and can open it; a driver link can't
+  const one = (await api('GET', `/api/loads/${up.loadId}`)).body;
+  assert.equal(one.pods.find(p => p.id === up.podId).hasFullPhoto, 1);
+  const cookie = (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ship@test.example', password: PW }) })).headers.get('set-cookie');
+  const got = await fetch(B + '/api/pods/' + up.podId + '/full-photo', { headers: { cookie } });
+  assert.equal(got.status, 200); assert.ok(Buffer.from(await got.arrayBuffer()).equals(full));
+  assert.equal((await fetch(B + '/api/pods/' + up.podId + '/full-photo', { headers: { 'X-Api-Key': tok } })).status, 401);
+  // 60 days on: gone
+  const { purgeFullPhotos } = require('../pods');
+  assert.ok(purgeFullPhotos(Date.now() + 61 * 86400000) >= 1);
+  assert.equal(fs.existsSync(row.photoFullFile), false);
+  assert.equal(db.prepare('SELECT photoFullFile FROM pods WHERE id = ?').get(up.podId).photoFullFile, null);
+});
