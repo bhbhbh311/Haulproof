@@ -73,7 +73,9 @@ const FINAL = new Set(['delivered', 'undelivered', 'failed']);
 const WHY = {
   30032: 'the HaulProof texting number is still waiting on Twilio’s toll-free verification',
   30034: 'the HaulProof texting number isn’t registered for texting yet',
-  30003: 'the phone is off or can’t be reached', 30005: 'that number doesn’t exist or isn’t a cell phone',
+  // 30003 also comes back when the driver's phone company won't take texts from a toll-free number (Keith, 515-…, 12/16:
+  // six HaulProof texts refused while a text from Brian's own cell got through a minute later).
+  30003: 'their phone company didn’t accept it (the phone may be off, or their carrier blocks texts from toll-free numbers like HaulProof’s)', 30005: 'that number doesn’t exist or isn’t a cell phone',
   30006: 'that number can’t get texts (landline or blocked)', 30007: 'the phone company filtered it as spam',
   30008: 'unknown error from the phone company', 21610: 'the driver had replied STOP to our texts',
 };
@@ -84,6 +86,18 @@ function signatureOk(url, params, sig) {
   const want = crypto.createHmac('sha1', tok).update(Buffer.from(data, 'utf8')).digest('base64');
   const a = Buffer.from(want), b = Buffer.from(String(sig));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const whyFor = code => code ? (WHY[code] || 'Twilio error ' + code) : '';
+// The latest text HaulProof sent a driver and how it went (for the load screen and the Text link button).
+function textResult(row) {
+  if (!row) return null;
+  const st = String(row.status || '').toLowerCase();
+  return { sid: row.twilioSid || null, status: st, final: FINAL.has(st) || st === 'failed', delivered: st === 'delivered',
+    failed: st === 'undelivered' || st === 'failed', why: whyFor(row.errorCode) || (st === 'failed' && row.error ? row.error : ''), at: row.updatedAt || row.at };
+}
+function lastTextFor(driverId) {
+  if (!driverId) return null;
+  return textResult(db.prepare(`SELECT * FROM sms_log WHERE driverId = ? ORDER BY at DESC LIMIT 1`).get(driverId));
 }
 const fmtPhone = n => String(n || '').replace(/^\+1/, '').replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3');
 function statusRoute(originOf) {
@@ -100,7 +114,7 @@ function statusRoute(originOf) {
     db.prepare(`UPDATE sms_log SET status = ?, errorCode = COALESCE(?, errorCode), updatedAt = ? WHERE id = ?`).run(status || row.status, code, Date.now(), row.id);
     if (!FINAL.has(status) || wasFinal) return res.status(200).send('ok');   // still on its way, or already reported
     const who = row.driverName || 'the driver', ph = fmtPhone(row.toNumber);
-    const why = code ? (WHY[code] || 'Twilio error ' + code) : '';
+    const why = whyFor(code);
     const load = row.loadId ? db.prepare(`SELECT id, orgId, poNumber, loadNumber FROM loads WHERE id = ?`).get(row.loadId) : null;
     if (load) {
       try {
@@ -177,4 +191,4 @@ function statusRoute(originOf) {
   return router;
 }
 
-module.exports = { configured, toE164, sendText, SmsError, statusRoute, signatureOk, saveNumberLine };
+module.exports = { configured, toE164, sendText, SmsError, statusRoute, signatureOk, saveNumberLine, textResult, lastTextFor };

@@ -3884,7 +3884,7 @@
   function drvTextHtml(d, url, pad) {
     if (!d.link) return '';
     const nt = d.noText ? ' data-notext="' + esc(noTextAsk(d)) + '"' : '';
-    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : 'Texts ' + esc(d.phone) + ' their link from HaulProof') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</button>';
+    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '" data-sms="' + esc(drvSmsHref(d)) + '" data-who="' + esc(d.name || 'the driver') + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : 'Texts ' + esc(d.phone) + ' their link from HaulProof') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</button>';
     return '<a class="ghost btnlink drvSmsA" href="' + esc(drvSmsHref(d)) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : d.phone ? 'Opens Messages on your phone with their number and link filled in; you press send' : 'No phone # saved: Messages opens with the link filled in and you pick who to send it to') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</a>';
   }
   // The Messages-on-this-phone link: ask first for a driver who asked not to be texted.
@@ -3902,7 +3902,25 @@
     const seen = d.linkLastOpenedAt
       ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin || !d.pinsOn ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
       : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
-    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>';
+    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>' + lastTextHtml(d);
+  }
+  // Under the driver on the load screen: how HaulProof's last text to them went. A refused text (e.g. their phone company
+  // blocks texts from our toll-free number) used to show only in the load's history while the button said "Texted ✓".
+  function lastTextHtml(d) {
+    const t = d && d.lastText; if (!t || !t.at) return '';
+    const when = new Date(t.at).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    if (t.failed) return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--bad,#dc2626);font-weight:600;">✗ HaulProof’s text didn’t reach them (' + esc(when) + ')' + (t.why ? ': ' + esc(t.why) : '') + '.'
+      + (d.phone && d.link ? ' <a class="btnlink" href="' + esc(drvSmsHref(d)) + '" style="font-weight:600;">Text it from your phone</a>' : '') + '</div>';
+    if (t.delivered) return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--muted);">✓ Link text delivered ' + esc(when) + '</div>';
+    return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--muted);">Link texted ' + esc(when) + ', waiting to hear it was delivered</div>';
+  }
+  // After a server text: ask how it went for up to ~45 s (Twilio reports back in a few seconds).
+  async function waitForText(sid) {
+    for (let i = 0; i < 15; i++) {
+      await new Promise(r => setTimeout(r, 3000));
+      try { const t = await api('/api/drivers/text-status/' + encodeURIComponent(sid)); if (t && t.final) return t; } catch (e) { return null; }
+    }
+    return null;
   }
   // One handler for every server "Text link" button on the page.
   document.addEventListener('click', async function (e) {
@@ -3921,10 +3939,25 @@
         if (!confirm(err.message.replace(/^NO_TEXT:\s*/, '') + '\n\nText them anyway?')) { b.textContent = label; b.disabled = false; return; }
         r = await send(true);
       }
-      b.textContent = 'Texted ✓'; b.title = 'Sent to ' + (r.sentTo || '');
+      b.textContent = 'Sent, checking…'; b.title = 'Sent to ' + (r.sentTo || '');
+      const t = r.sid ? await waitForText(r.sid) : null;
+      if (t && t.failed) {
+        b.textContent = 'Not delivered';
+        const who = b.dataset.who || 'the driver';
+        if (b.dataset.sms && confirm('HaulProof’s text didn’t reach ' + who + (t.why ? ': ' + t.why : '') + '.\n\nOpen Messages to text them the link from your own phone instead?')) location.href = b.dataset.sms;
+        else if (!b.dataset.sms) alert('HaulProof’s text didn’t reach ' + who + (t.why ? ': ' + t.why : '') + '. Send them the link from your own phone.');
+      } else b.textContent = (t && t.delivered) ? 'Delivered ✓' : 'Texted ✓';
+      // the load screen's line under the driver shows the new result too
+      try {
+        if (t && _ldDriverInfo && b.dataset.url === _ldDriverInfo.textUrl) {
+          _ldDriverInfo.lastText = Object.assign({}, t, { at: Date.now() });
+          const old = $('ldDrvText'), html = lastTextHtml(_ldDriverInfo);
+          if (old) old.outerHTML = html; else if ($('ldDrvSeen')) $('ldDrvSeen').insertAdjacentHTML('afterend', html);
+        }
+      } catch (e) {}
     }
     catch (err) { b.textContent = 'Failed'; alert(err.message); }
-    setTimeout(function () { b.textContent = label; b.disabled = false; }, 2200);
+    setTimeout(function () { b.textContent = label; b.disabled = false; }, 4000);
   });
   // --- Drivers (shared: customer admin uses own org; super passes an orgId) ---
   // Driver PINs are off unless the server turns them back on (DRIVER_PINS=on): then no PIN chips or PIN box show.

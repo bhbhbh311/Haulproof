@@ -2074,3 +2074,31 @@ test('the driver’s full photo: sent after the document with its client id, ope
   assert.equal(fs.existsSync(row.photoFullFile), false);
   assert.equal(db.prepare('SELECT photoFullFile FROM pods WHERE id = ?').get(up.podId).photoFullFile, null);
 });
+
+test('Text link that the driver’s phone company refuses shows as not delivered: on the button (text-status) and under the driver on the load', async () => {
+  const brk = await login('brk@test.example');
+  const drv = id(), lid = id();
+  db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(drv, broker, 'Kip Refused', '515-555-0142', 'drv_' + id(), Date.now());
+  db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, status, assignedDriverId, driverName, createdAt) VALUES (?,?,?,?,'assigned',?,?,?)`)
+    .run(lid, broker, '125868T', '125868T-0', drv, 'Kip Refused', Date.now());
+  const r = await brk('POST', '/api/drivers/' + drv + '/text-link', {});
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.sid, 'the button gets the text id to check on');
+  const st = () => brk('GET', '/api/drivers/text-status/' + r.body.sid);
+  assert.deepEqual([(await st()).body.final, (await st()).body.failed], [false, false], 'still on its way');
+  // the load screen says it was texted and is waiting
+  assert.equal((await brk('GET', '/api/loads/' + lid)).body.driverInfo.lastText.status, 'queued');
+  // Twilio: their phone company refused it (30003)
+  const url = B + '/api/twilio/status', fields = { MessageSid: r.body.sid, MessageStatus: 'undelivered', ErrorCode: '30003' };
+  const sig = crypto.createHmac('sha1', 'tok-test').update(url + Object.keys(fields).sort().map(k => k + fields[k]).join('')).digest('base64');
+  assert.equal((await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Twilio-Signature': sig }, body: new URLSearchParams(fields).toString() })).status, 200);
+  const t = (await st()).body;
+  assert.equal(t.final, true); assert.equal(t.failed, true); assert.equal(t.delivered, false);
+  assert.match(t.why, /blocks texts from toll-free numbers/);
+  const lt = (await brk('GET', '/api/loads/' + lid)).body.driverInfo.lastText;
+  assert.equal(lt.failed, true); assert.match(lt.why, /phone company didn’t accept it/);
+  // the load history still gets the line
+  assert.match(db.prepare('SELECT detail FROM load_events WHERE loadId = ? ORDER BY createdAt DESC').get(lid).detail, /NOT delivered to Kip Refused \(515-555-0142\)/);
+  // another company can't read how our text went
+  assert.equal((await (await login('ship@test.example'))('GET', '/api/drivers/text-status/' + r.body.sid)).status, 404);
+  assert.equal((await brk('GET', '/api/drivers/text-status/SMnope')).status, 404);
+});
