@@ -1912,7 +1912,7 @@ window.__startApp=function(){
       $("myLoadsCount").textContent="("+groups.length+")";
       var box=$("myLoadsList"); box.innerHTML="";
       // A load the driver can act on opens when tapped; with only one such load, open it straight away.
-      var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt; }); });
+      var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt || d.loadId; }); });
       // Once a load drops off the list (the driver just finished it), the next one stays closed until the driver opens
       // it, so he doesn't take it for the load he just finished (Brian 12/15). A lone load still opens by itself on a fresh start.
       var nowKeys={}; groups.forEach(function(g){ nowKeys[g.key]=1; });
@@ -1943,7 +1943,10 @@ window.__startApp=function(){
         var puAt = g.docs.reduce(function(m,d){ return Math.max(m, d.pickedUpAt||0); }, 0);
         var puT=null; g.docs.forEach(function(d){ if(!puT && d.pickupTimes) puT=d.pickupTimes; });
         var erAt = g.docs.reduce(function(m,d){ return Math.max(m, d.enRouteAt||0); }, 0);
-        var canOpen = !!(reup.length || ready.length || puAt || noDoc);
+        // An ePOD load whose BOL is still with dispatch opens too, like a Paper BOL load: On my way, check-in, Pickup
+        // complete, Load info and Report an issue are all there while dispatch gets the BOL ready (Brian 12/15: "mirror Paper")
+        var withDispatch = !!(loadId && waiting.length && !ready.length && !noDoc);
+        var canOpen = !!(reup.length || ready.length || puAt || noDoc || withDispatch);
         var sub = ready.length>1 ? (ready.length+" stops to sign") : (g.consignee||"");
         // One-line status shown on the closed card, so the driver can tell the loads apart at a glance.
         var stat, statColor;
@@ -1957,9 +1960,10 @@ window.__startApp=function(){
         else if(erAt){ stat="🚚 On the way to pickup since "+timeStr(new Date(erAt)); statColor="var(--primary)"; }
         else if(ready.length){ stat="✍ Ready to sign"; statColor="var(--primary)"; }
         else { stat=""; }   // (no "New load — tap to start" line: drivers read it as "start a new load"; the Open button says what to tap)
+        if(withDispatch && !stat && !puAt){ stat="⏳ BOL is with dispatch"; statColor="var(--warn)"; }
         if(signed>0 && total>0) stat=(stat?stat+" · ":"")+"✓ "+signed+" of "+total+" signed";
         var cardEl=document.createElement("div"); cardEl.className="ldcard"+(reup.length?" reup":"");
-        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : (actionable.length===1 && !_loadFinished));
+        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : (actionable.length===1 && actionable[0]===g && !_loadFinished));
         if(isOpen) cardEl.classList.add("open");
         var right = canOpen
           ? '<span class="ldchev" aria-hidden="true">'+(isOpen?'Close':'Open ›')+'</span>'
@@ -1996,7 +2000,7 @@ window.__startApp=function(){
         // Pickup complete (per load): one-tap GPS + time so dispatch sees the freight is picked up. No signature.
         // Only offered once dispatch has set the signature up (a "ready" stop) — not while the load is still
         // "waiting on dispatch". If it was already picked up, keep showing that status either way.
-        if(loadId && (ready.length || puAt || noDoc)){
+        if(loadId && (ready.length || puAt || noDoc || withDispatch)){
           var puGps = null; g.docs.forEach(function(d){ if(!puGps && d.pickedUpGps) puGps=d.pickedUpGps; });
           sec("Pickup");
           // "On my way to pickup": before the truck reaches the shipper (hidden once checked in at pickup or picked up).
@@ -2051,6 +2055,8 @@ window.__startApp=function(){
         } else if(waiting.length){
           // The BOL is with dispatch (they place the receiver's signature boxes) and nothing is ready to sign yet: say so,
           // instead of a card with nothing on it (Brian 12/15: "just shows picked up with nothing else for me to do")
+          // Arrived / Delivered at the receiver, same as a Paper BOL load, while the BOL is still with dispatch
+          if(timesOn && (puAt || drvFieldOn("requireStopTimes"))){ sec("Delivery"); var w0=waiting[0]; renderStopTimes(slot("2px 0 4px"), loadId, "delivery", w0.stopNumber||1, "delivery", w0.stopTimes); }
           sec("Paperwork");
           var wn=slot("2px 0 8px");
           wn.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700;line-height:1.4;">⏳ Your BOL is with dispatch. They’re getting it ready for the receiver to sign — it shows up here when it’s ready. Nothing to do until then: drive on to delivery.</div>';
