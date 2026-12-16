@@ -1990,3 +1990,24 @@ test('the shipper’s BOL scanned from a load’s card goes on that load, not a 
     'X-POD-PO': 'SBOL-1', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'sbol-3', 'X-POD-Name': 'PO SBOL-1' } }).then(x => x.json());
   assert.equal(r3.poRenamed, true);
 });
+
+test('a driver upload renamed to "PO.1" that still lands on the existing load (by load #) keeps that load’s PO, and the driver card shows the load’s PO', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const doc = await PDFDocument.create(); doc.addPage([612, 792]); const pdf = Buffer.from(await doc.save());
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Load Number Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'LNUM-1', loadNumber: 'LN-TEST-9' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const r = await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'LNUM-1', 'X-POD-Load': 'LN-TEST-9', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'lnum-1', 'X-POD-Name': 'PO LNUM-1' } }).then(x => x.json());
+  assert.equal(r.loadId, l.id, 'matched the existing load by its load #');
+  assert.deepEqual([r.poNumber, r.poRenamed], ['LNUM-1', false], 'on the existing load: its PO, not "renamed"');
+  assert.equal(db.prepare('SELECT poNumber FROM pods WHERE id = ?').get(r.podId).poNumber, 'LNUM-1');
+  // a document carrying another PO on the load: the card still shows the load's own PO
+  db.prepare('UPDATE pods SET poNumber = ? WHERE loadId = ?').run('LNUM-1.1', l.id);
+  const mine = await fetch(B + '/api/drivers/my-loads', { headers: { 'X-Api-Key': tok } }).then(x => x.json());
+  const rowsForLoad = (mine.loads || []).filter(x => x.loadId === l.id);
+  assert.ok(rowsForLoad.length, JSON.stringify(mine).slice(0, 300));
+  assert.ok(rowsForLoad.every(x => x.poNumber === 'LNUM-1'), JSON.stringify(rowsForLoad.map(x => x.poNumber)));
+});

@@ -457,9 +457,10 @@ router.get('/my-loads', (req, res) => {
   const instr = {}, mode = {};
   const lane = {};   // pickup and delivery city/state, shown next to the load # so drivers can tell loads apart
   const info = {};   // Load info from the rate con (stops, phones, hours) — no money, see loadinfo.js
-  if (loadIds.length) db.prepare(`SELECT id, instructions, podMode, paperStops, origin, destination, stopInfo FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
-    .forEach(l => { instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
-  const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
+  const loadPo = {}; // the LOAD's own PO #: a document filed on it can carry another (12/15: "PO.1" from a re-filed upload)
+  if (loadIds.length) db.prepare(`SELECT id, poNumber, instructions, podMode, paperStops, origin, destination, stopInfo FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
+    .forEach(l => { loadPo[l.id] = (l.poNumber || '').trim() || null; instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
+  const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: loadPo[p.loadId] || p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
     loadInfo: info[p.loadId] ? { stops: info[p.loadId].stops, equipment: info[p.loadId].equipment, commodity: info[p.loadId].commodity, weight: info[p.loadId].weight, miles: info[p.loadId].miles, notes: info[p.loadId].notes } : null,    origin: (lane[p.loadId] || {}).origin || null, destination: (lane[p.loadId] || {}).destination || null,
     // 'paper' = send a photo of the signed paper BOL; 'epod' = sign on the phone; null = not set
     podMode: (mode[p.loadId] || {}).podMode || null, paperStops: (mode[p.loadId] || {}).paperStops || null,

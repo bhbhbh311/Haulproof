@@ -461,6 +461,11 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     const filepath = path.join(DATA_DIR, 'pods', id + '.pdf');
     fs.writeFileSync(filepath, req.body);
     if (!load) load = findOrCreateLoad({ orgId, ...meta });
+    // Renamed to "PO.1" but it still matched an existing load (by its load #): it's on THAT load, so keep that load's PO
+    // and don't tell the driver it became a new load (12/15: TEST-COMMENTS-1116.1 landed on SMT-TEST-1116).
+    if (poRenamed && load && load.poNumber && String(load.poNumber).trim().toLowerCase() !== String(meta.poNumber).trim().toLowerCase()) {
+      meta.poNumber = load.poNumber; poRenamed = false;
+    }
     // Same document twice: the very same bytes already on this load in the last 30 minutes (a driver who tapped Send
     // again after an error, so the phone queued it twice under two ids). Keep the first; don't file a second copy.
     try {
