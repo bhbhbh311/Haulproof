@@ -700,7 +700,8 @@
       <button class="btn ghost sm hide" id="splitStopsBtn" type="button">✂️ Split into stops</button>
     </div>
     <!-- Tapped "Done scanning" by mistake? Back to the photographed pages to add or fix one (Brian 12/15) -->
-    <div class="rowbtns hide" id="backToPagesRow" style="justify-content:center;margin:-4px 0 12px;">
+    <div class="rowbtns hide" id="backToPagesRow" style="justify-content:center;flex-direction:column;align-items:center;gap:10px;margin:-4px 0 12px;">
+      <div id="autoSendMsg" class="hide" style="font-size:20px;font-weight:800;text-align:center;margin:18px 0 4px;"></div>
       <button class="btn ghost sm" id="backToPagesBtn" type="button">‹ Back — add or fix pages</button>
     </div>
     <div id="pages"></div>
@@ -2814,7 +2815,7 @@ window.__startApp=function(){
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
     if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
-    _lastCapture=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide");
+    _lastCapture=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -3022,9 +3023,11 @@ window.__startApp=function(){
       capturedPages=[]; capturedMeta=[]; capturedStops=[]; capStopCount=1; hideCapTray();
       _capJustBuilt=true;
       await startDoc(bytes, usedStops>1 ? pageStops : null);
-      // Paper BOL from the page tray: this one tap is also "Send POD". From the scanner's "Done scanning" it stops on
-      // the preview instead (Send POD + ‹ Back), so a wrong tap can still go back for another page.
+      // Paper BOL from the page tray: this one tap is also "Send POD".
       if(!fromScanner && _paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
+      // From the scanner's "Done scanning" on a load's BOL (shipper's BOL or the signed POD): no "Send" screen — it sends
+      // itself after a short countdown, with ‹ Back on screen in case "Done" was the wrong tap (Brian 12/15).
+      else if(fromScanner && (_paperUpload || (_dispatchUpload && _backToLoad)) && $("poNum") && $("poNum").value.trim() && !$("saveLaterRow").classList.contains("hide")) autoSendSoon();
     }
     catch(err){ console.error(err); toast("Couldn't build the document"); }
   });
@@ -3805,9 +3808,27 @@ window.__startApp=function(){
     window.scrollTo(0,0);
   }
   // "‹ Back — add or fix pages": undo "Done scanning" — the photographed pages go back in the tray, nothing is sent
-  var _lastCapture=null, _capJustBuilt=false, _doneFromScanner=false;
+  var _lastCapture=null, _capJustBuilt=false, _doneFromScanner=false, _autoSendTimer=null;
+  function stopAutoSend(){ if(_autoSendTimer){ clearInterval(_autoSendTimer); _autoSendTimer=null; } if($("autoSendMsg")) $("autoSendMsg").classList.add("hide"); }
+  function autoSendSoon(){
+    stopAutoSend();
+    // only the countdown and ‹ Back on screen: the preview and the Send button step aside
+    ["docMeta","pages","saveLaterRow"].forEach(function(id){ var el=$(id); if(el) el.classList.add("hide"); });
+    var left=3, msg=$("autoSendMsg");
+    var paint=function(){ msg.textContent = "Sending your BOL in "+left+"…"; };
+    msg.classList.remove("hide"); paint();
+    _autoSendTimer=setInterval(function(){
+      left--; if(left>0){ paint(); return; }
+      stopAutoSend(); msg.textContent="Sending…"; msg.classList.remove("hide");
+      // put the screen back as it was (if sending stops to ask something, the driver still has the Send button);
+      // the sent screen hides it all again a moment later
+      ["docMeta","pages","saveLaterRow"].forEach(function(id){ var el=$(id); if(el) el.classList.remove("hide"); });
+      $("saveLaterBtn").click();
+    }, 1000);
+  }
   if($("backToPagesBtn")) $("backToPagesBtn").addEventListener("click", function(){
     if(!_lastCapture) return;
+    stopAutoSend(); ["docMeta","pages"].forEach(function(id){ var el=$(id); if(el) el.classList.remove("hide"); });
     capturedPages=_lastCapture.pages; capturedMeta=_lastCapture.meta; capturedStops=_lastCapture.stops; capStopCount=_lastCapture.count; _lastCapture=null;
     origBytes=null; pageRecs=[]; $("pages").innerHTML="";
     $("backToPagesRow").classList.add("hide"); if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -4567,12 +4588,14 @@ window.__startApp=function(){
     // ONLY thing on screen — the "Go to Your loads" button can't be scrolled off or mistaken for the status banner.
     ["docMeta","pages","capTray","uploadTools","drop","saveLaterRow","splitStopsBtn"].forEach(function(id){ var el=$(id); if(el) el.classList.add("hide"); });
     if($("sampleDocBtn") && $("sampleDocBtn").parentElement) $("sampleDocBtn").parentElement.classList.add("hide");
-    if($("signCtx")) $("signCtx").textContent = paper ? "Signed BOL sent ✓" : "Sent to dispatch ✓";
+    var fromLoad = !paper && _dispatchUpload && !!_backToLoad;   // "Scan the shipper's BOL" on a load
+    if($("signCtx")) $("signCtx").textContent = paper ? (paper.stop ? "Signed BOL sent ✓ · Stop "+paper.stop+" done" : "Signed BOL sent ✓ · Load complete") : fromLoad ? "Shipper's BOL sent ✓" : "Sent to dispatch ✓";
     try{ if(typeof hideLocBar==="function") hideLocBar(); }catch(e){}   // clear the fixed bottom location bar so it can't sit over the buttons
     try{ window.scrollTo(0,0); }catch(e){}                              // render the confirmation + buttons at the top, nothing to scroll to
     var da=$("doneActions"); da.classList.remove("hide"); da.innerHTML="";
     var sb=document.createElement("div"); sb.className="connbanner "+(online()?"on":"off"); sb.style.marginBottom="12px";
-    if(paper) sb.textContent = online() ? ("✓ Signed BOL sent — PO "+poNum+(paper.stop?(" · Stop "+paper.stop):"")) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    if(paper) sb.textContent = online() ? ("✓ Signed BOL sent — "+(paper.stop?("Stop "+paper.stop+" done"):"load complete")+" · PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    else if(fromLoad) sb.textContent = online() ? ("✓ Shipper's BOL sent — PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
     else if(_dispatchUpload) sb.textContent = online() ? ("✓ Sent to dispatch — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
     else sb.textContent = online() ? ("✓ Saved to load — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will upload when you have signal");
     da.appendChild(sb);
