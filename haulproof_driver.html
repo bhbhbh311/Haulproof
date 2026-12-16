@@ -1651,6 +1651,8 @@ window.__startApp=function(){
   try{ if(/[?&]sample=1\b/.test(location.search)){ route={stops:SAMPLE.map(function(s,i){ return {id:genId(), n:i+1, name:s.name, addr:s.addr, status:"pending"}; })}; saveRoute(route);
     history.replaceState(null,"",location.pathname+location.search.replace(/([?&])sample=1&?/,"$1").replace(/[?&]$/,"")); setTimeout(function(){ try{ renderRoute(); }catch(e){} },0); } }catch(e){}
   var _dispatchUpload=false;   // true = driver is just handing the raw doc + PO# to dispatch to set up
+  // A phone or tablet (touch screen, or a mobile browser) gets the camera; a computer gets file upload only.
+  function isPhone(){ try{ return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia("(pointer:coarse)").matches) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent)); }catch(e){ return true; } }   // a function: enterSign runs at start-up, before a var here would be set
   var _paperUpload=null;       // {loadId, stop}: a photo of the paper BOL the receiver signed (the POD for that stop)
   $("oneoffBtn").addEventListener("click", function(){ _dispatchUpload=false; _paperUpload=null; pulledMeta=null; enterSign(null); });
   function startDispatchUpload(){ _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null); }
@@ -2779,14 +2781,16 @@ window.__startApp=function(){
     if(g.poNumber) setDetailsMode(false, false);
     // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
     // If they back out of the camera, the screen's own camera button is still there.
-    if(g.poNumber) startPhotoCapture();
+    if(g.poNumber) openCaptureNow();
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
     setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
-    if(g.poNumber) setDetailsMode(false, false);
+    if(g.poNumber){ setDetailsMode(false, false); openCaptureNow(); }   // 12/15 Brian: no "photo or file?" screen first
   }
+  // Straight to the right picker from the driver's tap: the camera on a phone, the file chooser on a computer.
+  function openCaptureNow(){ if(isPhone()) startPhotoCapture(); else $("file").click(); }
   // Started from a load card (paper BOL photo / shipper's BOL scan)? Then the top-left button says "‹ Back to load" and
   // returns to that load, opened — e.g. a driver who closes the camera without a photo (Brian 12/9). Otherwise "🏠 Home".
   var _backToLoad=null;
@@ -2804,6 +2808,7 @@ window.__startApp=function(){
     $("banner").classList.remove("on"); $("doneActions").classList.add("hide"); $("doneActions").innerHTML="";
     $("drop").classList.remove("hide"); $("sampleDocBtn").parentElement.classList.remove("hide");
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
+    if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
