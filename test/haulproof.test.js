@@ -1966,3 +1966,27 @@ test('driver PINs off: Claude’s tools say so, and a driver who tapped their li
   assert.doesNotMatch(desc('add_drivers'), /set their own PIN/);
   assert.doesNotMatch(desc('update_driver'), /reset their PIN \(own drivers only\)/);
 });
+
+test('the shipper’s BOL scanned from a load’s card goes on that load, not a new "PO.1" load; another company’s load is refused', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const doc = await PDFDocument.create(); doc.addPage([612, 792]); const pdf = Buffer.from(await doc.save());
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Shipper Bol Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'SBOL-1' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const send = (loadId, cid) => fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'SBOL-1', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-LoadId': loadId, 'X-POD-ClientId': cid, 'X-POD-Name': 'PO SBOL-1' } }).then(r => r.json());
+  const r = await send(l.id, 'sbol-1');
+  assert.deepEqual([r.loadId, r.poNumber, r.poRenamed], [l.id, 'SBOL-1', false], JSON.stringify(r));
+  assert.equal(db.prepare('SELECT status FROM pods WHERE id = ?').get(r.podId).status, 'awaiting_build');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM loads WHERE poNumber LIKE 'SBOL-1.%'").get().n, 0, 'no PO.1 load');
+  // a load id from a company this driver isn't on: falls back to the old new-load hand-off, never onto that load
+  const other = id(); db.prepare(`INSERT INTO loads (id, orgId, poNumber, status, createdAt) VALUES (?,?,?,'open',?)`).run(other, broker, 'SBOL-1', Date.now());
+  const r2 = await send(other, 'sbol-2');
+  assert.notEqual(r2.loadId, other);
+  // without a load id (Upload BOL for dispatch from the home screen) a taken PO still becomes its own load
+  const r3 = await fetch(B + '/api/pods/ingest', { method: 'POST', body: Buffer.concat([pdf, Buffer.from(' ')]), headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'SBOL-1', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'sbol-3', 'X-POD-Name': 'PO SBOL-1' } }).then(x => x.json());
+  assert.equal(r3.poRenamed, true);
+});

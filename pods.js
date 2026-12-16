@@ -418,10 +418,14 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     // finished POD for that stop, filed on exactly that load: only one the driver's company is on, or that was given to them.
     const paperSigned = /^(1|true)$/i.test(String(h['x-pod-paper'] || '').trim()) && !asPrepared && !forDispatch;
     const _loadId = (dec(h['x-pod-loadid']) || '').trim() || null;
-    if (!load && _loadId && !asPrepared && !forDispatch) {
+    // The shipper's BOL the driver scanned from a load's card ("Scan the shipper's BOL") is handed to dispatch too, but it
+    // belongs on THAT load: 12/15 it was filed as a new "PO.1" load because the PO was already taken (by that very load).
+    const _onLoadForDispatch = !!(_loadId && asPrepared && forDispatch);
+    let boundToLoad = false;
+    if (!load && _loadId && ((!asPrepared && !forDispatch) || _onLoadForDispatch)) {
       const byId = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(_loadId);
       const ok = byId && ((req.org && [byId.orgId, byId.carrierId, byId.brokerId].indexOf(req.org.id) >= 0) || (req.driver && byId.assignedDriverId === req.driver.id));
-      if (ok) { load = byId; orgId = byId.orgId; }
+      if (ok) { load = byId; orgId = byId.orgId; boundToLoad = true; if (_onLoadForDispatch) meta.poNumber = byId.poNumber || meta.poNumber; }
     }
     // A carrier's driver files a SIGNED / sign-later doc back onto the assigned load (match by PO/Load). But an
     // "upload for dispatch" is a brand-new hand-off — never merge it onto an existing load (see the PO uniquing below).
@@ -441,7 +445,7 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     let poRenamed = false; const originalPo = meta.poNumber;
     // A driver splitting ONE upload into per-stop documents sends X-POD-Stop on each — those intentionally
     // share the same PO on ONE load (separate stops), so don't rename the PO to a new load for them.
-    if (asPrepared && meta.poNumber && !meta.stopNumber) {
+    if (asPrepared && meta.poNumber && !meta.stopNumber && !boundToLoad) {
       const uniq = uniqueLoadPo(orgId, meta.poNumber);
       if (uniq !== meta.poNumber) { meta.poNumber = uniq; poRenamed = true; }
     }

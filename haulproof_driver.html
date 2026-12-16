@@ -1193,6 +1193,7 @@ window.__startApp=function(){
           hdrs["X-POD-App-Build"]=APP_BUILD;                 // which driver-app build sent this → shown in the load history
           if(p.stopNum) hdrs["X-POD-Stop"]=String(p.stopNum); // one upload split into per-stop docs on the same load
           if(p.paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(p.loadId||""); }   // photo of the signed paper BOL: the POD for that stop
+          else if(p.loadId) hdrs["X-POD-LoadId"]=he(p.loadId);   // shipper's BOL scanned from a load's card: goes on that load
           var body0=await podBlob(p);
           if(!body0){ p.error="This document's file isn't on this phone any more — scan it again"; p.errorAt=Date.now(); changed=true; continue; }
           var res=await fetch(ep,{method:"POST",headers:hdrs,body:body0});
@@ -1660,6 +1661,7 @@ window.__startApp=function(){
   function isPhone(){ try{ return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia("(pointer:coarse)").matches) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent)); }catch(e){ return true; } }   // a function: enterSign runs at start-up, before a var here would be set
   var _paperUpload=null;       // {loadId, stop}: a photo of the paper BOL the receiver signed (the POD for that stop)
   $("oneoffBtn").addEventListener("click", function(){ _dispatchUpload=false; _paperUpload=null; pulledMeta=null; enterSign(null); });
+  var _dispatchLoadId=null;   // set when the dispatch upload is the shipper's BOL for a load already on the driver's list
   function startDispatchUpload(){ _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null); }
   // A driver with loads assigned is asked first whether the paperwork belongs to one of them (see #whichLoadSheet).
   if($("dispatchBtn")) $("dispatchBtn").addEventListener("click", function(){ if(!openWhichLoad()) startDispatchUpload(); });
@@ -2790,6 +2792,7 @@ window.__startApp=function(){
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
+    _dispatchLoadId=(g.docs[0]&&g.docs[0].loadId)||null;   // file it on this load, not as a new one
     setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber){ setDetailsMode(false, false); openCaptureNow(); }   // 12/15 Brian: no "photo or file?" screen first
@@ -2805,6 +2808,7 @@ window.__startApp=function(){
   }
   function enterSign(stop){
     setBackToLoad(null);   // callers that start from a load set it again right after
+    _dispatchLoadId=null;
     _reup=null;   // leaving any re-shoot flow
     currentStop=stop;
     $("signCtx").textContent = stop ? ("Delivering · Stop "+stop.n+" — "+stop.name) : "One-off document";
@@ -4494,7 +4498,9 @@ window.__startApp=function(){
     // existing (maybe already completed) one. Skipped when signing a stop dispatch already prepared (pulledMeta),
     // since that legitimately belongs to the existing load.
     var paper=_paperUpload;   // a photo of the signed paper BOL: it files on its own load, so no "PO already in use" check
-    if(!pulledMeta && !paper && online() && serverOrigin()){
+    // The shipper's BOL scanned from a load's card goes on THAT load (12/15: it was filed as a new "PO.1" load)
+    var onLoadId = (!paper && _dispatchUpload && _dispatchLoadId) ? _dispatchLoadId : null;
+    if(!pulledMeta && !paper && !onLoadId && online() && serverOrigin()){
       try{
         var chk=await fetch(driverApi("/po-check?po="+encodeURIComponent(poNum)),{headers:drvHeaders()});
         if(chk.ok){ var ci=await chk.json();
@@ -4534,7 +4540,7 @@ window.__startApp=function(){
           var hdrs={ "Content-Type":"application/pdf","X-POD-Enc":"uri","X-POD-Name":he((paper?"Signed BOL - PO ":"PO ")+poNum+(paper&&paper.stop?(" stop "+paper.stop):"")),
             "X-POD-PO":he(poNum),"X-POD-Load":he(loadVal),"X-POD-Consignee":he(consVal),"X-POD-CustomerId":he(custVal),"X-POD-ClientId":he(cid) };
           if(paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(paper.loadId||""); hdrs["X-POD-SignedAt"]=String(Date.now()); if(paper.stop) hdrs["X-POD-Stop"]=String(paper.stop); }
-          else hdrs["X-POD-Status"]="prepared";
+          else { hdrs["X-POD-Status"]="prepared"; if(onLoadId) hdrs["X-POD-LoadId"]=he(onLoadId); }
           // Stamp WHO sent it so dispatch uploads from a shared device still land on this driver's "Your loads".
           if(driverName()) hdrs["X-POD-Driver"]=he(driverName());
           if(_dispatchUpload) hdrs["X-POD-Build"]="dispatch";
@@ -4555,7 +4561,7 @@ window.__startApp=function(){
     // OFFLINE (or no endpoint / upload hiccup): queue it in the outbox to upload when signal returns.
     var pod={ id:cid, name:(paper?"Signed BOL - PO ":"PO ")+poNum+(consVal?(" - "+consVal):""), poNumber:poNum, loadNumber:loadVal, consignee:consVal, customerId:custVal,
       forDispatch:_dispatchUpload, driver:driverName(), stopId:currentStop?currentStop.id:null, prepId:(pulledMeta&&pulledMeta.id)||null, createdAt:Date.now(), signedAt:Date.now(),
-      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:null, stopNum:paper?paper.stop:null };
+      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:(onLoadId||null), stopNum:paper?paper.stop:null };
     await stashPodBytes(pod, bytes);   // the file goes to IndexedDB (plenty of room); only this small entry goes in the list
     var arr=loadPods(); arr.unshift(pod);
     var kept=savePods(arr);
@@ -4608,13 +4614,14 @@ window.__startApp=function(){
     }
     var note=document.createElement("div"); note.style.cssText="font-size:14px;color:var(--muted);margin:0 0 16px;";
     note.textContent = paper ? "That's your POD — dispatch has it. You're done with "+(paper.stop?"this stop":"this load")+"."
+      : fromLoad ? "It's on this load — dispatch has it. Carry on with the load."
       : _dispatchUpload
       ? "Dispatch will set it up. It'll appear under “Your loads” as Ready to sign when they're done."
       : "It's under “Your loads.” Open it there to add signatures whenever you're ready.";
     da.appendChild(note);
     var b1=mkBtn("Go to Your loads","primary",function(){ try{ if(online()) syncOutbox(); }catch(e){} showView("route"); setTimeout(function(){ try{ loadMyLoads(); }catch(e){} },350); }); b1.classList.remove("sm"); b1.classList.add("block"); b1.style.marginBottom="10px";
     var b2=mkBtn("Save another document","ghost",function(){ enterSign(currentStop); }); b2.classList.remove("sm"); b2.classList.add("block");
-    da.appendChild(b1); if(!paper) da.appendChild(b2); da.scrollIntoView({behavior:"smooth"});   // a paper BOL's next stop starts from its card
+    da.appendChild(b1); if(!paper && !fromLoad) da.appendChild(b2); da.scrollIntoView({behavior:"smooth"});   // a paper BOL's next stop starts from its card
     if(paper) _paperUpload=null;
   }
   if($("saveLaterBtn")) $("saveLaterBtn").addEventListener("click", saveUnsigned);
