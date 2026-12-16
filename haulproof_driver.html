@@ -699,6 +699,10 @@
       <button class="btn ghost sm" id="saveLaterBtn" type="button">💾 Save to load — sign later</button>
       <button class="btn ghost sm hide" id="splitStopsBtn" type="button">✂️ Split into stops</button>
     </div>
+    <!-- Tapped "Done scanning" by mistake? Back to the photographed pages to add or fix one (Brian 12/15) -->
+    <div class="rowbtns hide" id="backToPagesRow" style="justify-content:center;margin:-4px 0 12px;">
+      <button class="btn ghost sm" id="backToPagesBtn" type="button">‹ Back — add or fix pages</button>
+    </div>
     <div id="pages"></div>
     <div id="doneActions" class="hide" style="margin-top:18px;"></div>
   </section>
@@ -2810,6 +2814,7 @@ window.__startApp=function(){
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
     if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
+    _lastCapture=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide");
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -3012,10 +3017,14 @@ window.__startApp=function(){
       if(!order.length){ order=capturedPages.slice(); pageStops=order.map(function(){return 1;}); }
       var usedStops = pageStops.filter(function(v,ix,a){return a.indexOf(v)===ix;}).length;
       var bytes=await imagesToPdf(order);
+      var fromScanner=_doneFromScanner; _doneFromScanner=false;
+      _lastCapture={ pages:capturedPages.slice(), meta:capturedMeta.slice(), stops:capturedStops.slice(), count:capStopCount };   // for "‹ Back"
       capturedPages=[]; capturedMeta=[]; capturedStops=[]; capStopCount=1; hideCapTray();
+      _capJustBuilt=true;
       await startDoc(bytes, usedStops>1 ? pageStops : null);
-      // Paper BOL: this one tap is also "Send POD" — no second screen to confirm what they just photographed.
-      if(_paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
+      // Paper BOL from the page tray: this one tap is also "Send POD". From the scanner's "Done scanning" it stops on
+      // the preview instead (Send POD + ‹ Back), so a wrong tap can still go back for another page.
+      if(!fromScanner && _paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
     }
     catch(err){ console.error(err); toast("Couldn't build the document"); }
   });
@@ -3232,7 +3241,7 @@ window.__startApp=function(){
       // page tray asking it again (Brian 12/15). Re-scanning a page already in the tray still returns to the tray.
       var finished = !!(scan.reopen && scan.editIndex===-1);
       finalizeScan();
-      if(finished && capturedPages.length) $("capDone").click();
+      if(finished && capturedPages.length){ _doneFromScanner=true; $("capDone").click(); }
     }
   });
   if($("scMore")) $("scMore").addEventListener("click", function(){
@@ -3791,8 +3800,21 @@ window.__startApp=function(){
     // Offer "Split into stops" only for a multi-page doc the driver is building for themselves (not a
     // send-to-dispatch upload) — each stop becomes its own document on the load, ready to sign.
     if($("splitStopsBtn")) $("splitStopsBtn").classList.toggle("hide", !(pageRecs.length>1 && !_dispatchUpload && !_paperUpload));
+    if($("backToPagesRow")) $("backToPagesRow").classList.toggle("hide", !(_capJustBuilt && _lastCapture));
+    _capJustBuilt=false;
     window.scrollTo(0,0);
   }
+  // "‹ Back — add or fix pages": undo "Done scanning" — the photographed pages go back in the tray, nothing is sent
+  var _lastCapture=null, _capJustBuilt=false, _doneFromScanner=false;
+  if($("backToPagesBtn")) $("backToPagesBtn").addEventListener("click", function(){
+    if(!_lastCapture) return;
+    capturedPages=_lastCapture.pages; capturedMeta=_lastCapture.meta; capturedStops=_lastCapture.stops; capStopCount=_lastCapture.count; _lastCapture=null;
+    origBytes=null; pageRecs=[]; $("pages").innerHTML="";
+    $("backToPagesRow").classList.add("hide"); if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
+    if($("uploadTools")) $("uploadTools").classList.remove("hide");
+    renderCapTray();
+    try{ $("capTray").scrollIntoView({block:"center"}); }catch(e){}
+  });
   var docPageStops = null;   // when a scanned packet is split across stops: stop number per page (1-based)
   var captureMode = false;   // true = review-and-save screen (no signing); false = signing a (re)opened load
 
@@ -4445,6 +4467,7 @@ window.__startApp=function(){
     }
     if($("poNum")) $("poNum").parentElement.classList.remove("missing");
     if(!origBytes || !origBytes.length){ toast("Photograph or choose a document first"); return; }
+    if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); _lastCapture=null;   // sending: no going back to the pages
     // New document (upload-for-dispatch OR save-to-sign-later): warn the driver BEFORE sending if this PO # is
     // already in use — it will be filed as a NEW, separate load (PO.1, PO.2 …) rather than merged onto the
     // existing (maybe already completed) one. Skipped when signing a stop dispatch already prepared (pulledMeta),
