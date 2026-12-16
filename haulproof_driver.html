@@ -2042,6 +2042,12 @@ window.__startApp=function(){
           else if(dMiss.length) blockedNote(os, "Before signing: "+dMiss.join(", "));
           else { os.innerHTML='<button class="btn primary sm" type="button">✍ Open, sign &amp; complete delivery</button>';
             os.querySelector("button").addEventListener("click", function(){ openPreparedDoc(ready[0]); }); }
+        } else if(waiting.length){
+          // The BOL is with dispatch (they place the receiver's signature boxes) and nothing is ready to sign yet: say so,
+          // instead of a card with nothing on it (Brian 12/15: "just shows picked up with nothing else for me to do")
+          sec("Paperwork");
+          var wn=slot("2px 0 8px");
+          wn.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700;line-height:1.4;">⏳ Your BOL is with dispatch. They’re getting it ready for the receiver to sign — it shows up here when it’s ready. Nothing to do until then: drive on to delivery.</div>';
         }
         if(noDoc && !ready.length && !waiting.length && podMode==="paper"){
           // Paper BOL: the receiver signs the paper BOL; the driver's photo of it is the POD and completes that stop
