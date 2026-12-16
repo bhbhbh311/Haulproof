@@ -1894,6 +1894,11 @@
 
     <!-- Settings tab: the account's toggles (Simplify + Brokers) relocate here from the Team card on load. -->
     <!-- Settings tab: this company's permanent invite link — a free month for every company that joins through it. -->
+    <!-- Settings tab: this company's HaulProof plan, and paying for it online (Stripe checkout and billing page; see stripe.js). -->
+    <div class="card hide" id="planCard">
+      <h1>💳 Your plan</h1>
+      <div id="planBox"><div class="empty">Loading…</div></div>
+    </div>
     <div class="card hide" id="referCard">
       <h1>🎁 Invite a company, get a free month</h1>
       <p class="sub" style="margin-bottom:10px;">Share your link with another trucking company, shipper or broker. When a company that joins through it has been on a paid plan for a month, you get a <b>free month</b> of HaulProof. There's no limit: every company you bring in earns another one, and your link never expires.</p>
@@ -2376,6 +2381,7 @@
       show('aiConnCard', u.role !== 'superadmin' && !!u.orgId);
       show('aiCreditCard', u.role !== 'superadmin' && !!u.orgId);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadReferral(); else show('referCard', false);
+      if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadPlan(); else show('planCard', false);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadHq(true);
       if (u.role !== 'superadmin' && !!u.orgId) loadAiPromo(); else show('aiPromoCard', false);
     } catch(e){}
@@ -2499,7 +2505,7 @@
     { key:'custcarriers', label:'Carriers / Brokers', cards:['custCarriersCard'] },
     { key:'approvedcarriers', label:'Approved carriers', cards:['brokerCarriersCard'] },
     { key:'team',      label:'Team logins', cards:['teamCard'] },
-    { key:'settings',  label:'Settings',   cards:['referCard','settingsCard','aiCreditCard','aiConnCard'] },
+    { key:'settings',  label:'Settings',   cards:['planCard','referCard','settingsCard','aiCreditCard','aiConnCard'] },
     { key:'mycustomers', label:'Customers', cards:['myCustomersCard'] },
     // Super-admin management: each company type is its own top tab (click straight to what you want),
     // and the drill-in "Manage" view (custManageCard) lives in whichever of them you opened it from.
@@ -2712,6 +2718,53 @@
   if ($('hqLoc')) $('hqLoc').onchange = loadHqLoads;
   if ($('hqQ')) $('hqQ').addEventListener('input', () => { clearTimeout(_hqTimer); _hqTimer = setTimeout(loadHqLoads, 350); });
 
+  // Your plan: what the company pays, its trial, and paying online. Stripe's own pages take the card; we never see it.
+  const _planBack = new URLSearchParams(location.search).get('billing');   // back from Stripe (read before the address is cleaned up)
+  async function loadPlan(){
+    const box = $('planBox'); if (!box) return;
+    let r; try { r = await api('/api/stripe/mine'); } catch (e) { $('planCard').classList.add('hide'); return; }
+    if (!r.applies) { $('planCard').classList.add('hide'); return; }
+    $('planCard').classList.remove('hide');
+    const m = v => '$' + Number(v || 0).toFixed(2), dt = ts => ts ? new Date(ts).toLocaleDateString() : '';
+    const back = _planBack;
+    const st = r.stripeStatus, onFile = ['trialing', 'active', 'past_due', 'unpaid'].indexOf(st) >= 0;
+    let html = '';
+    if (r.testMode) html += '<div class="aiwarn" style="margin-bottom:10px;">Test mode: payments use Stripe test cards (4242 4242 4242 4242) and no money moves.</div>';
+    if (back === 'done') html += '<div style="color:var(--ok);font-weight:700;margin-bottom:10px;">✓ Thanks! Your payment is set up. It can take a minute to show here.</div>';
+    if (back === 'cancel') html += '<div class="sub" style="margin-bottom:10px;">Payment wasn\'t finished. Nothing was charged.</div>';
+    const planTxt = r.billedThrough ? 'Billed through <b>' + esc(r.billedThrough) + '</b>'
+      : r.plan === 'sponsored' ? '<b>Free</b>: loads a broker or shipper gives you through HaulProof never cost you anything. Your 30-day free trial starts with your first load of your own.'
+      : r.plan === 'trial' ? '<b>Free trial</b>' + (r.trialDaysLeft != null ? (r.trialDaysLeft >= 0 ? ' · ' + r.trialDaysLeft + ' day' + (r.trialDaysLeft === 1 ? '' : 's') + ' left (ends ' + dt(r.trialEndsAt) + ')' : ' · ended ' + dt(r.trialEndsAt)) : '')
+      : r.plan === 'paid' ? '<b>Paid</b>' + (r.planDrivers ? ' · up to ' + r.planDrivers + ' drivers' : '') + ' · ' + m(r.monthUsd) + ' this month' + (r.taxUsd ? ' + ' + m(r.taxUsd) + ' tax' : '')
+      : r.plan === 'free' ? '<b>Free</b> (no charge)' : '<b>Paused</b>';
+    html += '<div style="font-size:15px;">' + planTxt + '</div>';
+    html += '<div class="sub" style="margin:6px 0 12px;">' + r.activeDrivers + ' driver' + (r.activeDrivers === 1 ? '' : 's') + ' ran your own loads this month. Dispatchers, admins and AI are included at no extra cost.</div>';
+    if (r.overPlan) html += '<div class="aiwarn" style="margin-bottom:10px;">' + r.activeDrivers + ' drivers ran your loads this month, more than your ' + r.planDrivers + '-driver plan. HaulProof will be in touch about moving you up a plan.</div>';
+    if (st === 'past_due' || st === 'unpaid') html += '<div class="aiwarn" style="margin-bottom:10px;">Your last payment didn\'t go through. Update your card with Manage billing.</div>';
+    if (onFile) html += '<div class="sub" style="margin:0 0 10px;">💳 Card on file' + (st === 'trialing' ? ' · first charge when your trial ends' : '') + (r.lastPaidAt ? ' · last paid ' + dt(r.lastPaidAt) : '') + '</div>';
+    if (!r.billedThrough) {
+      if (!r.configured) html += '<div class="sub" style="margin:0;">Paying online is coming soon. Until then HaulProof will send you a bill.</div>';
+      else if (!r.canManage) html += '<div class="sub" style="margin:0;">Your company\'s admin can set up payment here.</div>';
+      else if (onFile || r.hasCustomer) html += '<button type="button" id="planPortal">Manage billing</button> <span class="sub" style="margin:0 0 0 6px;">Change your card, see past bills, or cancel.</span>'
+        + (onFile ? '' : '<div style="margin-top:12px;"><button type="button" class="ghost" id="planStartAgain">Start a plan again</button></div>');
+      if (r.configured && r.canManage && !onFile) {
+        const want = Math.max(5, r.activeDrivers), pick = (r.tiers.find(t => t.drivers >= want) || r.tiers[r.tiers.length - 1]).drivers;
+        const opts = r.customPriceUsd != null ? '' : r.tiers.map(t => '<option value="' + t.drivers + '"' + (t.drivers === pick ? ' selected' : '') + '>Up to ' + t.drivers + ' drivers · ' + m(t.priceUsd) + '/month</option>').join('');
+        html += '<div id="planPick" style="margin-top:12px;display:' + (r.hasCustomer ? 'none' : 'flex') + ';gap:8px;flex-wrap:wrap;align-items:center;">'
+          + (r.customPriceUsd != null ? '<span>Your price: <b>' + m(r.customPriceUsd) + '/month</b></span>' : '<select id="planDrivers" style="width:auto;">' + opts + '</select>')
+          + '<button type="button" id="planPay">Pay online</button>'
+          + '<span class="sub" style="margin:0;">' + (r.plan === 'trial' && r.trialDaysLeft > 2 ? 'Your trial days are kept: the first charge is when it ends.' : 'Secure checkout by Stripe. Cancel anytime.') + '</span></div>';
+      }
+    }
+    html += '<div id="planMsg" class="sub" style="margin:8px 0 0;"></div>';
+    box.innerHTML = html;
+    const go = async (path, body, btn) => { if (btn) btn.disabled = true; $('planMsg').textContent = 'Opening Stripe…';
+      try { const x = await api(path, { method: 'POST', body: JSON.stringify(body || {}) }); location.href = x.url; }
+      catch (e) { $('planMsg').textContent = e.message || 'Could not open Stripe'; if (btn) btn.disabled = false; } };
+    if ($('planPay')) $('planPay').onclick = () => go('/api/stripe/checkout', { drivers: $('planDrivers') ? Number($('planDrivers').value) : 5 }, $('planPay'));
+    if ($('planPortal')) $('planPortal').onclick = () => go('/api/stripe/portal', {}, $('planPortal'));
+    if ($('planStartAgain')) $('planStartAgain').onclick = () => { $('planPick').style.display = 'flex'; $('planStartAgain').style.display = 'none'; };
+  }
   // Invite a company: this company's permanent referral link and what it has earned.
   async function loadReferral(){
     let r; try { r = await api('/api/billing/mine'); } catch (e) { $('referCard').classList.add('hide'); return; }
@@ -3025,6 +3078,11 @@
     // Locations billed through a parent sit right under it.
     const ordered = []; rows.filter(o => !o.billedToId).forEach(o => { ordered.push(o); rows.filter(k => k.billedToId === o.orgId).forEach(k => ordered.push(k)); });
     const others = id => rows.filter(x => x.orgId !== id);
+    // Paying online (Stripe): card on file, failed payment, cancelled. Set by Stripe's webhook, not edited here.
+    const stripeTag = o => { const st = o.stripeStatus; if (!st) return '';
+      const t = { active: ['💳 Paying by card', 'var(--ok)'], trialing: ['💳 Card on file · charged when trial ends', 'var(--ok)'], past_due: ['💳 Card payment failed', 'var(--danger)'], unpaid: ['💳 Card payment failed', 'var(--danger)'], canceled: ['💳 Cancelled online', 'var(--muted)'] }[st] || ['💳 Stripe: ' + st, 'var(--muted)'];
+      return '<div style="color:' + t[1] + ';font-size:11.5px;font-weight:700;margin-top:4px;">' + t[0] + (o.stripePlanDrivers ? ' · ' + o.stripePlanDrivers + '-driver plan' : '') + (o.stripeTest ? ' · test' : '') + '</div>'
+        + (o.stripeLastPaidAt ? '<div style="color:var(--muted);font-size:11px;">Last paid ' + new Date(o.stripeLastPaidAt).toLocaleDateString() + '</div>' : '') + (o.overPlan ? '<div style="color:var(--warn);font-size:11.5px;font-weight:700;">' + o.activeDrivers + ' drivers ran loads: over their ' + o.cardPlanDrivers + '-driver plan</div>' : ''); };
     box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers this month</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Sales tax</th><th>Bills this month</th></tr></thead><tbody>'
       + ordered.map(o => {
         const kid = !!o.billedToId;
@@ -3037,7 +3095,7 @@
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--muted);">Location of <select class="blParent" style="flex:1;min-width:0;font-size:12px;padding:4px 6px;"><option value="">— none —</option>' + others(o.orgId).map(x => '<option value="' + esc(x.orgId) + '"' + (o.parentId === x.orgId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></div>'
           + (o.parentId ? '<label style="display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);"><input type="checkbox" class="blBillParent"' + (o.billToParent ? ' checked' : '') + ' style="width:auto;"> Billed through ' + esc(o.parentName || 'parent') + '</label>' : '')
           + '</td>'
-          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : (o.plan === 'sponsored' ? '<div style="color:var(--ok);font-size:12.5px;font-weight:700;margin-bottom:4px;">Sponsored · free</div><div style="color:var(--muted);font-size:11.5px;margin-bottom:4px;">' + o.sponsoredLoads + ' broker/shipper load' + (o.sponsoredLoads === 1 ? '' : 's') + ' this month · no own loads yet</div>' : '') + '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>') + '</td>'
+          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : (o.plan === 'sponsored' ? '<div style="color:var(--ok);font-size:12.5px;font-weight:700;margin-bottom:4px;">Sponsored · free</div><div style="color:var(--muted);font-size:11.5px;margin-bottom:4px;">' + o.sponsoredLoads + ' broker/shipper load' + (o.sponsoredLoads === 1 ? '' : 's') + ' this month · no own loads yet</div>' : '') + '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' + stripeTag(o)) + '</td>'
           + '<td>' + (!kid && o.plan === 'trial' ? '<input class="blTrial" type="date" value="' + ymd(o.trialEndsAt) + '" style="width:auto;font-size:13px;padding:6px 8px;">' + trialTxt : '<span style="color:var(--muted);">—</span>') + '</td>'
           + '<td>' + inp('blPrice', o.customPriceUsd, 80, '0.01', String(o.standardPriceUsd)) + '<div style="color:var(--muted);font-size:11.5px;margin-top:3px;">' + (o.customPrice ? 'Own deal' : 'Standard') + '</div></td>'
           + '<td>' + o.drivers + (o.customPrice ? '<div style="color:var(--muted);font-size:11.5px;">on their list</div>' : '<div style="color:var(--muted);font-size:11.5px;">ran own loads · ' + o.rosterDrivers + ' on list</div>') + (o.overDrivers ? '<div style="color:var(--warn);font-size:11.5px;">+' + o.overDrivers + ' over</div>' : '') + '</td>'

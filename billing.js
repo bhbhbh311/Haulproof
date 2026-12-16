@@ -1,5 +1,5 @@
 // Plans & billing (master admin): each company's subscription — free trial, paid, or free — and what it would be billed
-// this month. HaulProof tracks it here; payment itself is collected outside the app (invoice / card processor).
+// this month. HaulProof tracks it here; companies can pay online with Stripe (stripe.js), or by invoice.
 const express = require('express');
 const crypto = require('crypto');
 const { requireAuth, requireSuper } = require('./auth');
@@ -102,7 +102,10 @@ function billingOf(o, now) {
   }
   const custom = o.priceUsd != null;
   const activeDrivers = Number(o.activeDrivers) || 0;
-  const tier = tierPrice(activeDrivers);
+  // Paying by card (Stripe): the bill is the plan they picked, which is what Stripe charges. Running more drivers than
+  // that plan covers is flagged (overPlan) so we can move them up; it does not change the card charge by itself.
+  const cardPlan = !custom && o.stripePlanDrivers && ['trialing', 'active', 'past_due', 'unpaid'].indexOf(o.stripeStatus) >= 0 ? Number(o.stripePlanDrivers) : 0;
+  const tier = tierPrice(cardPlan || activeDrivers);
   const price = custom ? Number(o.priceUsd) : tier.priceUsd;
   const included = custom ? (o.includedDrivers != null ? Number(o.includedDrivers) : DEFAULTS.includedDrivers) : tier.includedDrivers;
   const extra = custom && o.extraDriverUsd != null ? Number(o.extraDriverUsd) : DEFAULTS.extraDriverUsd;
@@ -114,6 +117,7 @@ function billingOf(o, now) {
   const daysLeft = plan === 'trial' ? Math.ceil((trialEndsAt - now) / DAY) : null;
   return { plan, trialEndsAt: plan === 'trial' ? trialEndsAt : (o.trialEndsAt || null), trialDaysLeft: daysLeft, priceUsd: price, includedDrivers: included, extraDriverUsd: extra,
     customPrice: custom, customPriceUsd: custom ? Number(o.priceUsd) : null, standardPriceUsd: tier.priceUsd, activeDrivers, rosterDrivers: Number(o.drivers) || 0,
+    cardPlanDrivers: cardPlan || null, overPlan: !!cardPlan && activeDrivers > cardPlan,
     sponsoredLoads: Number(o.sponsoredLoads) || 0, firstOwnLoadAt: o.firstOwnLoadAt || null,
     drivers, overDrivers: over, referralCredit: credited, freeMonthsLeft: Number(o.creditsLeft) || 0, invitedBy: o.inviterName || null, invitedCount: Number(o.invitedCount) || 0, aiChargeUsd: plan === 'free' ? 0 : aiCharge, monthUsd: base + (plan === 'free' ? 0 : aiCharge), note: o.billingNote || '' };
 }
@@ -121,7 +125,7 @@ function listBilling() {
   const from = monthStart(), key = monthKey();
   processReferrals(); applyCredits();
   const raw = db.prepare(`SELECT o.id, o.name, o.kind, o.createdAt, o.billingPlan, o.trialEndsAt, o.priceUsd, o.includedDrivers, o.extraDriverUsd, o.billingNote,
-      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.state, o.taxExempt, o.taxRatePct, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail,
+      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.state, o.taxExempt, o.taxRatePct, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail, o.stripeStatus, o.stripePlanDrivers, o.stripeTest, o.stripeLastPaidAt,
       (SELECT COUNT(*) FROM drivers d WHERE d.orgId = o.id AND d.active = 1) AS drivers,
       (SELECT COUNT(DISTINCT LOWER(TRIM(l.driverName))) FROM loads l WHERE l.orgId = o.id AND l.createdAt >= @from AND TRIM(COALESCE(l.driverName,'')) <> '') AS activeDrivers,
       (SELECT MIN(l.createdAt) FROM loads l WHERE l.orgId = o.id) AS firstOwnLoadAt,
@@ -143,7 +147,8 @@ function listBilling() {
       parentId: o.parentId || null, parentName: o.parentId && byId[o.parentId] ? byId[o.parentId].name : null,
       billToParent: o.billToParent !== 0, billedToId: p ? p.id : null, billedTo: p ? p.name : null,
       volumeFrom: o.volumeFrom != null ? o.volumeFrom : null, volumePriceUsd: o.volumePriceUsd != null ? o.volumePriceUsd : null,
-      contactName: o.contactName || null, contactEmail: o.contactEmail || null }, b);
+      contactName: o.contactName || null, contactEmail: o.contactEmail || null,
+      stripeStatus: o.stripeStatus || null, stripePlanDrivers: o.stripePlanDrivers || null, stripeTest: !!o.stripeTest, stripeLastPaidAt: o.stripeLastPaidAt || null }, b);
   });
   const rowById = {}; rows.forEach(r => { rowById[r.orgId] = r; });
   rows.forEach(r => {

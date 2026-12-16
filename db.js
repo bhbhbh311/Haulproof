@@ -195,6 +195,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS referral_credits (
   id TEXT PRIMARY KEY, orgId TEXT NOT NULL, fromOrgId TEXT, earnedAt INTEGER NOT NULL, usedMonth TEXT
 )`);
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orgs_refcode ON orgs(referralCode)`);
+// Paying online with Stripe (stripe.js): the company's Stripe customer and subscription, and its status.
+addColumn('orgs',  'stripeCustomerId', 'TEXT');
+addColumn('orgs',  'stripeSubscriptionId', 'TEXT');
+addColumn('orgs',  'stripeStatus', 'TEXT');        // trialing, active, past_due, unpaid, canceled …
+addColumn('orgs',  'stripePlanDrivers', 'INTEGER'); // the plan they picked: up to this many drivers
+addColumn('orgs',  'stripeLastPaidAt', 'INTEGER');
+addColumn('orgs',  'stripeTest', 'INTEGER');        // 1 = set up with Stripe test keys (fake card)
 addColumn('orgs',  'aiRequestedAt', 'INTEGER');        // when the company admin last asked for more AI
 addColumn('pods',  'emailStatus', 'TEXT');
 addColumn('pods',  'emailError', 'TEXT');
