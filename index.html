@@ -1235,6 +1235,7 @@
           <button type="button" class="ghost hide" id="homeAttn">Needs attention</button>
         </div>
       </div>
+      <div id="homeIssues" class="hide" role="alert"></div>
       <div id="homeSetup" class="hide"></div>
       <div class="htiles" id="homeTiles"></div>
       <div class="hpanels">
@@ -1604,6 +1605,11 @@
         <button class="ghost" id="upToggle" type="button">＋ New load</button>
       </div>
       <div id="upForm" class="hide" style="margin-top:16px;">
+        <div id="uForWrap" class="hide" style="margin-bottom:12px;max-width:420px;">
+          <label>Load for</label>
+          <select id="uFor"><option value="">My company (our own load)</option></select>
+          <p class="sub" style="margin:4px 0 0;font-size:12px;">Pick the broker you’re hauling it for: the load goes into their HaulProof as theirs, with your company already on it as the carrier.</p>
+        </div>
         <div class="row" style="grid-template-columns:1fr 1fr 1fr;">
           <div><label>Customer PO # <span style="color:var(--bad);">*required</span></label><input id="uPo" placeholder="e.g. 4501-88"></div>
           <div id="uLoadWrap"><label><span data-lbl="loadNumber">Load #</span> <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="uLoad" placeholder="e.g. 123508"></div>
@@ -2071,12 +2077,14 @@
     <label>Driver name</label><input id="edName" style="margin-bottom:10px;">
     <label>Phone <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="edPhone" placeholder="(555) 555-5555" style="margin-bottom:10px;">
     <label>Email <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">optional</span></label><input id="edEmail" type="email" placeholder="driver@email.com" style="margin-bottom:10px;">
+    <div id="edPinBox">
     <label>PIN <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0;">the driver picks their own</span></label>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
       <span id="edPinState" style="font-size:13.5px;"></span>
       <button class="ghost" id="edPinReset" type="button" style="font-size:13px;padding:6px 10px;">Reset PIN</button>
     </div>
     <div id="edPinNote" style="margin-top:6px;font-size:12.5px;color:var(--muted);"></div>
+    </div>
     <label style="margin-top:12px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" id="edNoText" style="width:auto;margin:0;"> Asked not to be texted the link (Text link asks first)</label>
     <input id="edNoTextNote" placeholder="Why / who asked (optional)" style="margin-top:6px;">
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
@@ -3876,7 +3884,7 @@
     const fmt = t => new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const txt = d.textUrl ? drvTextHtml(d, d.textUrl, '3px 9px').replace('font-size:12px;', 'font-size:11.5px;margin-left:6px;vertical-align:middle;') : '';
     const seen = d.linkLastOpenedAt
-      ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
+      ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin || !d.pinsOn ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
       : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
     return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>';
   }
@@ -3903,10 +3911,13 @@
     setTimeout(function () { b.textContent = label; b.disabled = false; }, 2200);
   });
   // --- Drivers (shared: customer admin uses own org; super passes an orgId) ---
+  // Driver PINs are off unless the server turns them back on (DRIVER_PINS=on): then no PIN chips or PIN box show.
+  let drvPinsOn = false;
   function driverRowsHtml(drivers) {
+    if (drivers && drivers.length && drivers[0].pinsOn !== undefined) drvPinsOn = !!drivers[0].pinsOn;
     if (!drivers || !drivers.length) return '<tr><td colspan="5" class="empty">No drivers yet.</td></tr>';
     return drivers.map(d => `<tr>
-      <td><b>${esc(d.name)}</b>${noTextChip(d)}${d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
+      <td><b>${esc(d.name)}</b>${noTextChip(d)}${!d.pinsOn ? '' : d.hasPin ? ' <span class="chip signed" style="font-size:10px;" title="Link locked with a PIN">🔒 PIN</span>' : ' <span class="chip received" style="font-size:10px;" title="They pick their own PIN the first time they open their link">No PIN yet</span>'}${d.linkLastOpenedAt ? `<div style="color:var(--muted);font-size:12px;" title="${d.linkOpenedAt ? 'First opened ' + esc(new Date(d.linkOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago' })) + ' CT' : ''}">Opened link ${esc(new Date(d.linkLastOpenedAt).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</div>` : (d.hasPin ? '' : '<div style="color:var(--muted);font-size:12px;">Hasn’t opened their link yet</div>')}${d.email ? `<div style="color:var(--muted);font-size:12px;">${esc(d.email)}</div>` : ''}</td>
       <td>${esc(d.phone) || '—'}</td>
       <td><span class="chip ${d.active ? 'signed' : 'received'}">${d.active ? 'Active' : 'Off'}</span></td>
       <td><div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -4048,6 +4059,7 @@
   // A dispatcher never types a driver's PIN. "Reset PIN" clears it, and the driver picks a new one the next time they open their link.
   function edShowPin() {
     const st = edState || {};
+    if ($('edPinBox')) $('edPinBox').classList.toggle('hide', !drvPinsOn);
     $('edPinState').textContent = st.resetPin ? 'PIN will be cleared when you save' : (st.hasPin ? '🔒 PIN set' : 'No PIN yet');
     $('edPinReset').classList.toggle('hide', !st.hasPin || st.resetPin);
     $('edPinNote').textContent = st.resetPin ? 'They’ll pick a new PIN the next time they open their link.'
@@ -4710,7 +4722,26 @@
     const signedToday = loads.filter(l => l.lastSignedAt && l.lastSignedAt >= day0);
     loadSetupStatus();
     const carAlerts = _carAlerts.filter(a => a.type === 'flagged');
-    const attnN = setup.length + failed.length + nodrv.length + picks.length + carAlerts.length;
+    // A driver's open "Report an issue" (breakdown, accident…) is the most urgent thing on the page: a red alert at the
+    // top until someone resolves it on the load (Brian 12/15: "dashboard should show high alert when a driver reported an issue")
+    const issues = loads.filter(l => l.openIssue).sort((a, b) => (b.openIssue.createdAt || 0) - (a.openIssue.createdAt || 0));
+    const attnN = issues.length + setup.length + failed.length + nodrv.length + picks.length + carAlerts.length;
+    const ib = $('homeIssues');
+    if (ib) {
+      ib.classList.toggle('hide', !issues.length);
+      const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' hr ago' : new Date(t).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' }); };
+      const when = t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      ib.innerHTML = issues.length ? `<div style="background:#5c1f1b;border:2px solid #f04438;border-radius:14px;padding:14px 16px;margin:0 0 16px;box-shadow:0 0 0 4px rgba(240,68,56,.18);">`
+        + `<div style="color:#fff;font-weight:800;font-size:17px;margin:0 0 8px;">🚨 ${issues.length === 1 ? 'A driver reported a problem' : issues.length + ' drivers reported problems'}</div>`
+        + issues.map(l => { const i = l.openIssue;
+            return `<div style="display:flex;gap:12px;align-items:center;background:rgba(0,0,0,.18);border-radius:10px;padding:10px 12px;margin-top:8px;">`
+              + `<div style="flex:1;min-width:0;color:#ffe4e1;font-size:14px;line-height:1.4;"><b style="color:#fff;">⚠️ ${esc(ISSUE_LABELS[i.kind] || 'Issue')}</b> · PO ${esc(l.poNumber || l.loadNumber || '')} · ${esc(i.driverName || l.driverName || 'Driver')}`
+              + ` · <span title="${esc(new Date(i.createdAt).toLocaleString())}">${when(i.createdAt)} (${ago(i.createdAt)})</span>`
+              + (i.note ? `<div style="color:#fff;margin-top:2px;">“${esc(i.note)}”</div>` : '') + `</div>`
+              + `<button type="button" class="hIssueOpen" data-id="${esc(l.id)}" style="background:#f04438;color:#fff;border:0;font-weight:700;white-space:nowrap;">Open load</button></div>`; }).join('')
+        + `<div style="color:#ffc9c3;font-size:12.5px;margin-top:8px;">It stays here until someone marks it resolved on the load.</div></div>` : '';
+      ib.querySelectorAll('.hIssueOpen').forEach(b => b.onclick = () => { selectTab('documents'); openLoad(b.dataset.id); });
+    }
     loadCarrierAlerts(loads);
     const first = ((user && (user.name || '')) || '').trim().split(/\s+/)[0] || '';
     const h = now.getHours(), hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -4755,6 +4786,7 @@
       return ` · <span style="font-weight:600;${late ? 'color:var(--bad);' : ''}" title="Pickup (Central time)">Pickup ${esc(txt)}</span>`;
     };
     const items = [];
+    issues.forEach(l => items.push(['var(--bad)', `<b>🚨 ${esc(ISSUE_LABELS[l.openIssue.kind] || 'Issue')} reported</b> · ${po(l)}`, esc((l.openIssue.driverName || l.driverName || 'Driver') + (l.openIssue.note ? ': “' + l.openIssue.note + '”' : '')), 'Open', 'btn-danger', l.id]));
     picks.forEach(l => items.push(['var(--violet)', `<b>Pick the signed copy to keep</b> · ${po(l)}`, 'A stop was signed twice — the customer copy is on hold until you choose', 'Pick', '', l.id]));
     failed.forEach(l => items.push(['var(--bad)', `<b>Email failed</b> · ${po(l)}`, 'The signed copy didn\'t go out — pick who gets it and try again', 'Retry email', 'ghost btn-danger hRetry', l.id]));
     // Soonest pickup first; loads with no pickup set go last
@@ -6225,7 +6257,7 @@
           ${p.redoOf && (p.status === 'prepared' || p.status === 'awaiting_build') ? `&nbsp;<button class="ghost ldRedoCancel btn-sm" data-id="${p.id}" type="button" title="Take the redo back off the driver's phone; the first signed copy stays">Cancel redo</button>` : ''}
           ${(p.status !== 'needs_reupload' && p.status !== 'signed' && p.status !== 'emailed' && !(p.redoOf && p.status === 'prepared')) ? `<a class="dl ldSign" href="/prepare?id=${encodeURIComponent(p.id)}" style="color:var(--primary);font-weight:600;" title="Set up the signature boxes — saving releases this document to the driver">✍ Setup signatures</a>` : ''}
           ${editing ? `&nbsp;<button class="ghost ldDocRm btn-danger btn-sm" data-id="${p.id}" data-name="${esc(p.filename||'this document')}">Remove</button>` : ''}
-          ${p.hasPhotoOrig && p.status !== 'prepared' ? `<div style="margin-top:5px;font-size:12px;color:var(--muted);">${p.photoUsingOrig ? 'Showing the photo as it came in' : '✨ Photo cleaned up (cropped &amp; sharpened)'} · <button class="ldPhotoOrig" data-id="${p.id}" data-cleaned="${p.photoUsingOrig ? '1' : ''}" type="button" style="background:none;border:none;padding:0;font:inherit;color:var(--primary);cursor:pointer;text-decoration:underline;" title="${p.photoUsingOrig ? 'Use the cropped, squared-up and sharpened version again' : 'The cleanup cut something off or looks wrong: use the photo exactly as it was sent'}">${p.photoUsingOrig ? 'Use the cleaned-up one' : 'Use the original'}</button></div>` : ''}
+          ${p.hasFullPhoto ? `<div style="margin-top:5px;font-size:12px;color:var(--muted);">📷 <a href="/api/pods/${p.id}/full-photo" target="_blank" rel="noopener" style="color:var(--primary);" title="The driver's whole camera picture of each page, before the app trimmed it to the page. Kept 60 days.">Full photo</a> — the whole picture before it was trimmed (kept 60 days)</div>` : ''}${p.hasPhotoOrig && p.status !== 'prepared' ? `<div style="margin-top:5px;font-size:12px;color:var(--muted);">${p.photoUsingOrig ? 'Showing the photo as it came in' : '✨ Photo cleaned up (cropped &amp; sharpened)'} · <button class="ldPhotoOrig" data-id="${p.id}" data-cleaned="${p.photoUsingOrig ? '1' : ''}" type="button" style="background:none;border:none;padding:0;font:inherit;color:var(--primary);cursor:pointer;text-decoration:underline;" title="${p.photoUsingOrig ? 'Use the cropped, squared-up and sharpened version again' : 'The cleanup cut something off or looks wrong: use the photo exactly as it was sent'}">${p.photoUsingOrig ? 'Use the cleaned-up one' : 'Use the original'}</button></div>` : ''}
         </td></tr>`).join('') +
       paperStopsWaitingRows(pods, showRecv, showRep) +
       '</tbody></table>';
@@ -8279,6 +8311,7 @@
         const r = await api('/api/drivers' + (scope ? ('?orgId=' + encodeURIComponent(scope)) : ''));
         drivers = r.drivers || [];
       }
+      if ($('ldDriverAdd')) $('ldDriverAdd').textContent = isBrokerUser() ? '＋ Add a driver for ' + ((curLoad && curLoad.carrierName) || 'the carrier') : '＋ Add / create driver';
       if (hint) hint.textContent = fromCarrier ? ('pick from ' + (curLoad.carrierName || 'the carrier') + '’s drivers — routes the load to their phone') : 'pick from your drivers — routes the load to their phone';
       drivers.filter(d => d.active !== false).forEach(d => {
         const o = document.createElement('option'); o.value = d.id; o.textContent = d.name + (d.phone ? ' · ' + d.phone : (d.email ? ' · ' + d.email : ' · #' + String(d.id).slice(-4))); o.dataset.name = d.name;
@@ -9362,7 +9395,20 @@
 
   // --- Upload & file a document ---
   function uMsg(t, kind) { const el = $('uMsg'); el.textContent = t || ''; el.className = kind ? ('umsg-' + kind) : ''; }
-  $('upToggle').onclick = () => { applyUploadFieldVisibility(); $('upForm').classList.toggle('hide'); if (!$('upForm').classList.contains('hide')) { $('uPo').focus(); uPodModeLabel(); } };
+  $('upToggle').onclick = () => { applyUploadFieldVisibility(); $('upForm').classList.toggle('hide'); if (!$('upForm').classList.contains('hide')) { $('uPo').focus(); uPodModeLabel(); uForLoad(); } };
+  // A carrier can enter a load FOR a broker that has it on its approved carriers (it lands in the broker's account).
+  async function uForLoad() {
+    const w = $('uForWrap'), s = $('uFor'); if (!w || !s) return;
+    if (!isCarrierUser()) { w.classList.add('hide'); s.value = ''; return; }
+    try {
+      const d = await api('/api/loads/create-for'), list = (d && d.companies) || [];
+      const keep = s.value;
+      s.innerHTML = '<option value="">My company (our own load)</option>' + list.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>').join('');
+      if (list.some(c => c.id === keep)) s.value = keep;
+      w.classList.toggle('hide', !list.length);
+    } catch (e) { w.classList.add('hide'); }
+  }
+  const uForId = () => ($('uFor') && !$('uForWrap').classList.contains('hide')) ? $('uFor').value : '';
   // Delivery on the New load form: "Account setting" names what that is right now; Paper BOL asks how many stops
   async function uPodModeLabel() {
     // ePOD required on this account: no choice to make (every load is ePOD)
@@ -9395,17 +9441,25 @@
     return await out.save();
   }
   $('uBtn').onclick = async () => {
-    const po = $('uPo').value.trim();
+    let po = $('uPo').value.trim();
     const load = $('uLoad').value.trim();
     const files = Array.from($('uFile').files || []);
     if (!po) { uMsg('Customer PO # is required', 'err'); $('uPo').focus(); return; }
+    const forId = uForId();
+    // For a broker with a document: make the load in the broker's account first; the upload then files onto it.
+    if (forId && !($('uNoDoc') && $('uNoDoc').checked) && files.length) {
+      uMsg('Creating the load…');
+      try { const r0 = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim(), forOrgId: forId }, uPodBody())) });
+        if (r0 && r0.load && r0.load.poNumber) po = r0.load.poNumber; }
+      catch (e) { uMsg(e.message || 'Could not create the load', 'err'); return; }
+    }
     // "No document yet" path: create an empty load from the PO and open it, so the carrier/driver can be set
     // and the BOL added later (here, or by the driver from their phone).
     if ($('uNoDoc') && $('uNoDoc').checked) {
       uMsg('Creating load…');
       try {
-        const r = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim() }, uPodBody())) });
-        uMsg('Load created ✓', 'ok');
+        const r = await api('/api/loads', { method: 'POST', body: JSON.stringify(Object.assign({ poNumber: po, loadNumber: load, consignee: $('uCons').value.trim() }, forId ? { forOrgId: forId } : {}, uPodBody())) });
+        uMsg(r && r.existed ? 'That load was already in HaulProof — opened it' : 'Load created ✓', 'ok');
         ['uPo','uLoad','uCons'].forEach(id => { if ($(id)) $(id).value = ''; }); uPodReset();
         if ($('uNoDoc')) { $('uNoDoc').checked = false; $('uNoDoc').dispatchEvent(new Event('change')); }
         $('upForm').classList.add('hide');
@@ -10075,10 +10129,25 @@
     }
   };
   // "+ Add / create driver" on the load → create a driver, then select them for this load.
-  if ($('ldDriverAdd')) $('ldDriverAdd').onclick = () => openDriverModal({ onDone: async (id, name) => {
+  // A broker's drivers belong to its carriers, so for a broker this never makes a driver on the broker's own list:
+  // it opens "Add a driver for them" under the load's carrier (or says to put the carrier on first).
+  if ($('ldDriverAdd')) $('ldDriverAdd').onclick = () => isBrokerUser() ? ldBrokerAddDriver() : openDriverModal({ onDone: async (id, name) => {
     await populateLdDrivers();
     if (id && $('ldDrvSelect')) { $('ldDrvSelect').value = id; _ldSelectedDriverId = id; ssSync($('ldDrvSelect')); }
   } });
+  function ldBrokerAddDriver() {
+    if (!curLoad || !curLoad.carrierId) return alert('Put the carrier on this load first. Drivers are added under their carrier, not your company.');
+    const box = $('ldBrokerDrivers'), form = $('ldBrokerDriverForm');
+    if (box && form && !box.classList.contains('hide')) {
+      form.classList.remove('hide');
+      box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if ($('ldBdName')) setTimeout(() => $('ldBdName').focus(), 200);
+      return;
+    }
+    // The carrier keeps its own driver list: ask them who's driving instead
+    if ($('ldAskCarrier')) return $('ldAskCarrier').click();
+    alert((curLoad.carrierName || 'This carrier') + ' manages its own drivers. Ask them who’s driving.');
+  }
   // "Ask the carrier who's driving": email the carrier a form for the driver's name and cell #; the answer puts the
   // driver on this load and texts them the link. A carrier with no login yet gets one from this email.
   if ($('ldAskCarrier')) $('ldAskCarrier').onclick = async () => {

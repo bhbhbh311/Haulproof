@@ -81,6 +81,9 @@ function driverOut(req, d) {
   return { id: d.id, name: d.name, phone: d.phone, email: d.email || '', hasPin: !!d.pinHash, active: !!d.active, createdAt: d.createdAt,
     noText: !!d.noText, noTextNote: d.noTextNote || null, noTextAt: d.noTextAt || null,
     linkOpenedAt: d.linkOpenedAt || null, linkLastOpenedAt: d.linkLastOpenedAt || null,   // when they tapped their link
+    // Whether driver PINs are on at all, and whether this driver has opened their link: with PINs off (the normal
+    // case since 12/9) tapping the link IS opening it; with PINs on it means they got past the PIN screen.
+    pinsOn: pinsOn(), openedLink: pinsOn() ? !!d.pinHash : !!(d.linkOpenedAt || d.pinHash),
     link: require('./driverlink').driverLink(req, d) };
 }
 
@@ -357,6 +360,15 @@ router.post('/notices/:id/seen', (req, res) => {
   res.json({ ok: true });
 });
 
+// The company that gave this carrier the load (its broker, else the load's owner), when the driver's company is the
+// carrier on someone else's load; null when the driver's own company owns or brokers it.
+function dispatchedBy(loadId, driverOrgId) {
+  if (!loadId || !driverOrgId) return null;
+  const l = db.prepare(`SELECT orgId, carrierId, brokerId, brokerName FROM loads WHERE id = ?`).get(loadId);
+  if (!l || (l.carrierId || null) !== driverOrgId || (l.orgId || null) === driverOrgId || (l.brokerId || null) === driverOrgId) return null;
+  const by = l.brokerId || l.orgId;
+  return (by && (db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(by) || {}).name) || l.brokerName || null;
+}
 router.get('/my-loads', (req, res) => {
   const r = resolveKey(req);
   if (!r || !r.driver) return res.json({ loads: [] });
@@ -445,9 +457,10 @@ router.get('/my-loads', (req, res) => {
   const instr = {}, mode = {};
   const lane = {};   // pickup and delivery city/state, shown next to the load # so drivers can tell loads apart
   const info = {};   // Load info from the rate con (stops, phones, hours) — no money, see loadinfo.js
-  if (loadIds.length) db.prepare(`SELECT id, instructions, podMode, paperStops, origin, destination, stopInfo FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
-    .forEach(l => { instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
-  const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
+  const loadPo = {}; // the LOAD's own PO #: a document filed on it can carry another (12/15: "PO.1" from a re-filed upload)
+  if (loadIds.length) db.prepare(`SELECT id, poNumber, instructions, podMode, paperStops, origin, destination, stopInfo FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
+    .forEach(l => { loadPo[l.id] = (l.poNumber || '').trim() || null; instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
+  const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: loadPo[p.loadId] || p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
     loadInfo: info[p.loadId] ? { stops: info[p.loadId].stops, equipment: info[p.loadId].equipment, commodity: info[p.loadId].commodity, weight: info[p.loadId].weight, miles: info[p.loadId].miles, notes: info[p.loadId].notes } : null,    origin: (lane[p.loadId] || {}).origin || null, destination: (lane[p.loadId] || {}).destination || null,
     // 'paper' = send a photo of the signed paper BOL; 'epod' = sign on the phone; null = not set
     podMode: (mode[p.loadId] || {}).podMode || null, paperStops: (mode[p.loadId] || {}).paperStops || null,
@@ -456,7 +469,10 @@ router.get('/my-loads', (req, res) => {
     pickupTimes: timesFor(p.loadId, 'pickup'), stopTimes: timesFor(p.loadId, 'delivery', p.stopNumber),
     // Paper-BOL loads have no document per stop, so send every stop's times (the app shows the next stop's check-in)
     deliveryTimes: p.noDoc ? (times[p.loadId] || []).filter(t => t.kind === 'delivery') : undefined,
-    customerId: p.loadCustomerId || null, customerName: p.loadCustomer || null, receiverName: p.receiverName, stopNumber: p.stopNumber, docType: p.docType,
+    // A carrier's driver on another company's load (Show Me on a Callahan load) sees that company as the customer,
+    // the same as the carrier's office does — not the shipper on the broker's side (Doman Lumber).
+    ...(() => { const by = dispatchedBy(p.loadId, org); return by ? { customerId: null, customerName: by } : { customerId: p.loadCustomerId || null, customerName: p.loadCustomer || null }; })(),
+    receiverName: p.receiverName, stopNumber: p.stopNumber, docType: p.docType,
     awaiting: p.status === 'awaiting_build',
     reupload: p.status === 'needs_reupload', rejectedPage: p.rejectedPage || null, rejectReason: p.rejectReason || null,
     loadSigned: (prog[p.loadId] || {}).signed || 0, loadTotal: (prog[p.loadId] || {}).total || 0,
@@ -619,12 +635,17 @@ const ISSUE_KINDS = { breakdown: 'Breakdown', accident: 'Accident', delay: 'Runn
 function issueRecipients(load) {
   const out = new Set();
   const add = s => String(s || '').split(/[;,\s]+/).filter(e => /@/.test(e)).forEach(e => out.add(e.toLowerCase()));
-  for (const oid of [load.brokerId, load.orgId]) {
-    if (!oid) continue;
-    try { const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(oid); if (o) add(o.checkOnEmails); } catch (e) {}
+  // The office running the load is the broker when there is one, else the load's owner. A broker's customer (the
+  // shipper who handed the load to Callahan) is never told automatically: the broker decides what to tell them
+  // (Brian 12/15). The carrier's own dispatchers on the load still hear about their driver.
+  const office = load.brokerId || load.orgId;
+  if (office) {
+    try { const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(office); if (o) add(o.checkOnEmails); } catch (e) {}
   }
+  const orgsOk = [office, load.carrierId].filter(Boolean);
   try {
-    db.prepare(`SELECT u.email FROM load_dispatchers d JOIN users u ON u.id = d.userId WHERE d.loadId = ?`).all(load.id).forEach(u => add(u.email));
+    db.prepare(`SELECT u.email, d.orgId FROM load_dispatchers d JOIN users u ON u.id = d.userId WHERE d.loadId = ?`).all(load.id)
+      .forEach(u => { if (orgsOk.includes(u.orgId)) add(u.email); });
   } catch (e) {}
   return [...out];
 }
@@ -1026,10 +1047,26 @@ router.get('/', requireAuth, requireDriverManager, (req, res) => {
   res.json({ drivers: rows.map(d => driverOut(req, d)) });
 });
 
+// RULE: a broker's drivers are its carriers' drivers. A broker (Callahan) never gets drivers on its own roster: a
+// driver added there has no carrier, never sees the carrier's loads, and gets a link that opens to "No loads
+// assigned" (Raul of RTW Logistics on load 125817, 12/15). Carrier drivers are added under the carrier
+// (POST /api/drivers/for-carrier/:carrierId, the load screen's "Add a driver for them", the connector's carrier=).
+// Only the master admin can still add a broker's own driver, deliberately, with ownDriver: true.
+const BROKER_OWN_DRIVER = 'BROKER_OWN_DRIVER: Drivers go under their carrier, not your company. Put the carrier on the load, then use “Add a driver for them” (or Approved carriers → the carrier → Drivers).';
+function brokerOwnDriverBlocked(req, orgId) {
+  const o = orgId && db.prepare(`SELECT kind, roles FROM orgs WHERE id = ?`).get(orgId);
+  if (!o) return false;
+  let roles = []; try { roles = o.roles ? JSON.parse(o.roles) : []; } catch (e) {}
+  const broker = o.kind === 'broker' || (roles.includes('broker') && !roles.includes('carrier') && o.kind !== 'carrier');
+  if (!broker) return false;
+  return !(req.user.role === 'superadmin' && req.body && req.body.ownDriver === true);
+}
+
 // Add a driver.
 router.post('/', requireAuth, requireDriverManager, (req, res) => {
   const orgId = scopeOrgId(req);
   if (!orgId) return res.status(400).json({ error: 'No customer specified' });
+  if (brokerOwnDriverBlocked(req, orgId)) return res.status(409).json({ error: BROKER_OWN_DRIVER, code: 'broker_own_driver' });
   const name = (req.body && req.body.name || '').trim();
   const phone = (req.body && req.body.phone || '').trim();
   const email = (req.body && req.body.email || '').trim();
@@ -1057,6 +1094,7 @@ router.post('/', requireAuth, requireDriverManager, (req, res) => {
 router.post('/import', requireAuth, requireDriverManager, (req, res) => {
   const orgId = scopeOrgId(req);
   if (!orgId) return res.status(400).json({ error: 'No customer specified' });
+  if (brokerOwnDriverBlocked(req, orgId)) return res.status(409).json({ error: BROKER_OWN_DRIVER, code: 'broker_own_driver' });
   const records = Array.isArray(req.body && req.body.records) ? req.body.records : [];
   if (!records.length) return res.status(400).json({ error: 'No records to import' });
   const insert = db.prepare(`INSERT INTO drivers (id, orgId, name, phone, email, pinHash, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,?,?,?,1,1,?)`);
@@ -1185,5 +1223,9 @@ router.delete('/:id', requireAuth, requireDriverManager, (req, res) => {
 
 module.exports = router;
 module.exports.driverForLogin = driverForLogin;
+module.exports.pinsOn = pinsOn;
 module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
+module.exports.brokerOwnDriverBlocked = brokerOwnDriverBlocked;
+module.exports.BROKER_OWN_DRIVER = BROKER_OWN_DRIVER;
+module.exports.issueRecipients = issueRecipients;

@@ -103,3 +103,21 @@ test('memory guard: one clean-up at a time; when too many are waiting the rest a
   busy.forEach(r => assert.equal(r.bytes, pdf));
   assert.equal((await S.cleanPdfInWorker(pdf)).cleaned, 1, 'free again afterwards');
 });
+
+test('clean-up evens out a shadow and a color tint: the paper comes out white on both sides, the text stays black', () => {
+  // a 600 x 800 page: paper bright and neutral on the left, shaded purple-gray on the right (TEST-121526, 12/15), text rows across
+  const w = 600, h = 800, src = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4, k = x / w, text = (y % 40 < 6) && x > 60 && x < 540 && (x % 9 < 6);
+    const paper = [235 - 95 * k, 232 - 105 * k, 235 - 80 * k];   // the shadow is darker and bluer-purple to the right
+    for (let ch = 0; ch < 3; ch++) src[o + ch] = text ? paper[ch] * 0.2 : paper[ch];
+    src[o + 3] = 255;
+  }
+  const d = S._t.enhance(src, w, h), px = (x, y) => { const o = (y * w + x) * 4; return [d[o], d[o + 1], d[o + 2]]; };
+  for (const [x, y] of [[30, 20], [570, 20], [570, 780], [300, 420]]) {
+    const [r, g, b] = px(x, y);
+    assert.ok(Math.min(r, g, b) >= 245, `paper at ${x},${y} is white: ${[r, g, b]}`);
+    assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 6, `paper at ${x},${y} has no tint: ${[r, g, b]}`);
+  }
+  for (const [x, y] of [[100, 42], [500, 42]]) { const [r, g, b] = px(x, y); assert.ok(Math.max(r, g, b) < 90, `text at ${x},${y} stays dark: ${[r, g, b]}`); }
+});

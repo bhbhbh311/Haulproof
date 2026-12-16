@@ -418,10 +418,14 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     // finished POD for that stop, filed on exactly that load: only one the driver's company is on, or that was given to them.
     const paperSigned = /^(1|true)$/i.test(String(h['x-pod-paper'] || '').trim()) && !asPrepared && !forDispatch;
     const _loadId = (dec(h['x-pod-loadid']) || '').trim() || null;
-    if (!load && _loadId && !asPrepared && !forDispatch) {
+    // The shipper's BOL the driver scanned from a load's card ("Scan the shipper's BOL") is handed to dispatch too, but it
+    // belongs on THAT load: 12/15 it was filed as a new "PO.1" load because the PO was already taken (by that very load).
+    const _onLoadForDispatch = !!(_loadId && asPrepared && forDispatch);
+    let boundToLoad = false;
+    if (!load && _loadId && ((!asPrepared && !forDispatch) || _onLoadForDispatch)) {
       const byId = db.prepare(`SELECT * FROM loads WHERE id = ?`).get(_loadId);
       const ok = byId && ((req.org && [byId.orgId, byId.carrierId, byId.brokerId].indexOf(req.org.id) >= 0) || (req.driver && byId.assignedDriverId === req.driver.id));
-      if (ok) { load = byId; orgId = byId.orgId; }
+      if (ok) { load = byId; orgId = byId.orgId; boundToLoad = true; if (_onLoadForDispatch) meta.poNumber = byId.poNumber || meta.poNumber; }
     }
     // A carrier's driver files a SIGNED / sign-later doc back onto the assigned load (match by PO/Load). But an
     // "upload for dispatch" is a brand-new hand-off — never merge it onto an existing load (see the PO uniquing below).
@@ -441,7 +445,7 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     let poRenamed = false; const originalPo = meta.poNumber;
     // A driver splitting ONE upload into per-stop documents sends X-POD-Stop on each — those intentionally
     // share the same PO on ONE load (separate stops), so don't rename the PO to a new load for them.
-    if (asPrepared && meta.poNumber && !meta.stopNumber) {
+    if (asPrepared && meta.poNumber && !meta.stopNumber && !boundToLoad) {
       const uniq = uniqueLoadPo(orgId, meta.poNumber);
       if (uniq !== meta.poNumber) { meta.poNumber = uniq; poRenamed = true; }
     }
@@ -457,6 +461,11 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
     const filepath = path.join(DATA_DIR, 'pods', id + '.pdf');
     fs.writeFileSync(filepath, req.body);
     if (!load) load = findOrCreateLoad({ orgId, ...meta });
+    // Renamed to "PO.1" but it still matched an existing load (by its load #): it's on THAT load, so keep that load's PO
+    // and don't tell the driver it became a new load (12/15: TEST-COMMENTS-1116.1 landed on SMT-TEST-1116).
+    if (poRenamed && load && load.poNumber && String(load.poNumber).trim().toLowerCase() !== String(meta.poNumber).trim().toLowerCase()) {
+      meta.poNumber = load.poNumber; poRenamed = false;
+    }
     // Same document twice: the very same bytes already on this load in the last 30 minutes (a driver who tapped Send
     // again after an error, so the phone queued it twice under two ids). Keep the first; don't file a second copy.
     try {
@@ -1409,6 +1418,53 @@ router.post('/:id/photo-original', requireAuth, express.json(), (req, res) => {
   res.json({ ok: true, usingOriginal: useOrig });
 });
 
+// ---- The driver's full camera picture of each page (shrunk), sent by the app right after the document itself ----
+// Proof the phone sent the document: its own client id for it, within a day of the upload. Never shown to drivers.
+const FULL_PHOTO_DAYS = 60;
+router.post('/:id/full-photo', requireApiKey, raw, (req, res) => {
+  const row = db.prepare(`SELECT id, orgId, loadId, poNumber, clientId, uploadedAt, filepath, photoFullFile FROM pods WHERE id = ?`).get(req.params.id);
+  const cid = String(req.headers['x-pod-clientid'] || '').trim();
+  if (!row || !cid || row.clientId !== cid || Date.now() - (row.uploadedAt || 0) > 86400000) return res.status(404).json({ error: 'Not found' });
+  const buf = req.body;
+  if (!Buffer.isBuffer(buf) || buf.length < 100 || buf.slice(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: 'Send the photos as a PDF' });
+  if (row.photoFullFile && fs.existsSync(row.photoFullFile)) return res.json({ ok: true, already: true });
+  const file = path.join(DATA_DIR, 'pods', row.id + '.full.pdf');
+  try { fs.writeFileSync(file, buf); } catch (e) { console.error('full-photo', e.message); return res.status(500).json({ error: 'Could not save it' }); }
+  db.prepare(`UPDATE pods SET photoFullFile = ?, photoFullAt = ? WHERE id = ?`).run(file, Date.now(), row.id);
+  res.json({ ok: true, bytes: buf.length });
+});
+// Dispatch opens it from the document's row ("Full photo")
+router.get('/:id/full-photo', requireAuth, (req, res) => {
+  const row = db.prepare(`SELECT * FROM pods WHERE id = ?`).get(req.params.id);
+  if (!canAccess(req, row) || !row || !row.photoFullFile || !fs.existsSync(row.photoFullFile)) return res.status(404).json({ error: 'The full photo isn’t kept for this document (only for 60 days, and only for pages scanned on the phone).' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${('Full photo - ' + (row.filename || 'BOL')).replace(/[^\w.\- ]+/g, '_')}.pdf"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  fs.createReadStream(row.photoFullFile).pipe(res);
+});
+// Delete full photos older than 60 days (and any left behind by a deleted document). Runs at start-up and twice a day.
+function purgeFullPhotos(now = Date.now()) {
+  const cut = now - FULL_PHOTO_DAYS * 86400000;
+  let n = 0;
+  try {
+    for (const r of db.prepare(`SELECT id, photoFullFile FROM pods WHERE photoFullFile IS NOT NULL AND photoFullAt < ?`).all(cut)) {
+      try { fs.unlinkSync(r.photoFullFile); } catch (e) {}
+      db.prepare(`UPDATE pods SET photoFullFile = NULL, photoFullAt = NULL WHERE id = ?`).run(r.id); n++;
+    }
+    const dir = path.join(DATA_DIR, 'pods');
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.full.pdf')) continue;
+      const fp = path.join(dir, f);
+      try { if (fs.statSync(fp).mtimeMs < cut) { fs.unlinkSync(fp); n++; } } catch (e) {}
+    }
+  } catch (e) { console.error('purgeFullPhotos', e.message); }
+  return n;
+}
+if (process.env.NODE_ENV !== 'test') {
+  setTimeout(() => purgeFullPhotos(), 60000).unref();
+  setInterval(() => purgeFullPhotos(), 12 * 3600000).unref();
+}
+
 // ---- RESTORE a "set aside" (parked) document back into play. Dispatcher-only, explicit action. ----
 // Parked docs are never sent to a driver; restoring makes it an active awaiting_build document the dispatcher can
 // then crop / split / set up signatures on as normal. Nothing reaches the driver until they do that.
@@ -1558,3 +1614,4 @@ router.combinedPodBytes = combinedPodBytes;   // used by emailretry.js to resend
 module.exports = router;
 module.exports.signedPodRecipients = signedPodRecipients;
 module.exports.jpegsInPdf = jpegsInPdf;   // tests: pull the camera photos back out of a driver's PDF   // tests: who a signed stop is emailed to
+module.exports.purgeFullPhotos = purgeFullPhotos;

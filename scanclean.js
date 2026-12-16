@@ -19,12 +19,12 @@ const MAX_PIXELS = 40e6, WORK_PX = Number(process.env.HP_CLEAN_WORK_PX) || 2000,
 const MEMORY_MB = Number(process.env.HP_MEMORY_MB) || 512, MARGIN_MB = 64;
 // Estimated peak bytes to clean one photo: the decoder's coefficients (2 bytes a sample: 3 bytes a pixel for a usual
 // 4:2:0 phone photo, 6 for 4:4:4; `planes` = samples per pixel, from the frame header) plus the working copies at the
-// working size (RGB + RGBA + crop/flatten + enhance + encode, plus the worker itself; counted as 24 bytes a working pixel).
+// working size (RGB + RGBA + crop/flatten + enhance + encode, plus the worker itself; counted as 24 bytes a working pixel, 28 since 12/15 when flattenLight added a copy).
 // Measured 12/8 on a worker: a 12 MP 4:2:0 phone photo cleaned at 2000 px peaked ~101 MB over the starting memory
 // (this estimate: ~103 MB); jpeg-js used ~300 MB for the same photo.
 function photoCost(w, h, planes = 3) {
   const s = Math.min(1, WORK_PX / Math.max(w, h));
-  return Math.round(w * h * planes * 2) + Math.round(w * s) * Math.round(h * s) * 24;
+  return Math.round(w * h * planes * 2) + Math.round(w * s) * Math.round(h * s) * 28;   // +4: flattenLight's copy
 }
 function enoughMemory(bytes) {
   return process.memoryUsage().rss + bytes < (MEMORY_MB - MARGIN_MB) * 1024 * 1024;
@@ -339,13 +339,44 @@ function unsharp(d, w, h, amount) {
       const val = src[c] + amount * (src[c] - blur); d[c] = val < 0 ? 0 : (val > 255 ? 255 : val); } }
 }
 function pct(hist, n, p) { const t = n * p; let acc = 0; for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= t) return i; } return 255; }
-// Brighten (stretch the darkest 2% to black, the brightest 1.5% to white) and sharpen, like the app's "Auto"
-function enhance(src, w, h) {
+// Even out the light: a phone photo of paper is darker where the hand/phone shades it and tinted by the room light
+// (12/15: TEST-121526 came out with a purple-gray shadow down one side). Estimate the paper's own color in blocks
+// (the 90th-percentile brightness of each channel: the paper, not the text), widen it over dense text, smooth it, and
+// divide it out, so the paper becomes even white in every corner and the shadow and tint go. Same as the driver app.
+function flattenLight(src, w, h) {
+  const B = Math.max(16, Math.round(Math.max(w, h) / 48)), gw = Math.ceil(w / B), gh = Math.ceil(h / B);
+  let bg = new Float32Array(gw * gh * 3); const hist = new Uint32Array(256);
+  for (let by = 0; by < gh; by++) for (let bx = 0; bx < gw; bx++) for (let ch = 0; ch < 3; ch++) {
+    hist.fill(0); let n = 0;
+    for (let y = by * B; y < Math.min(h, by * B + B); y += 2) for (let x = bx * B; x < Math.min(w, bx * B + B); x += 2) { hist[src[(y * w + x) * 4 + ch]]++; n++; }
+    bg[(by * gw + bx) * 3 + ch] = pct(hist, n, 0.9);
+  }
+  const pass = (useMax) => { const o = new Float32Array(bg.length);
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) for (let ch = 0; ch < 3; ch++) { let m = 0, s = 0, c = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy < 0 || xx < 0 || yy >= gh || xx >= gw) continue;
+        const v = bg[(yy * gw + xx) * 3 + ch]; if (v > m) m = v; s += v; c++; }
+      o[(y * gw + x) * 3 + ch] = useMax ? m : s / c; }
+    bg = o; };
+  pass(true); pass(false); pass(false);
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) { const gy = Math.min(gh - 1, Math.max(0, (y + 0.5) / B - 0.5)), y0 = Math.floor(gy), y1 = Math.min(gh - 1, y0 + 1), fy = gy - y0;
+    for (let x = 0; x < w; x++) { const gx = Math.min(gw - 1, Math.max(0, (x + 0.5) / B - 0.5)), x0 = Math.floor(gx), x1 = Math.min(gw - 1, x0 + 1), fx = gx - x0, o = (y * w + x) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const b = (bg[(y0 * gw + x0) * 3 + ch] * (1 - fx) + bg[(y0 * gw + x1) * 3 + ch] * fx) * (1 - fy) + (bg[(y1 * gw + x0) * 3 + ch] * (1 - fx) + bg[(y1 * gw + x1) * 3 + ch] * fx) * fy;
+        d[o + ch] = src[o + ch] * 255 / Math.max(b, 48); }
+      d[o + 3] = 255; } }
+  return d;
+}
+// Even out the light, then stretch the darkest 2% to black and near-white paper to white (with its leftover tint
+// taken out, so the page reads like a scan), and sharpen, like the app's "Auto". Ink colors (blue signatures, red
+// stamps) are darker than the paper and keep their color.
+function enhance(src0, w, h) {
+  const src = flattenLight(src0, w, h);
   const n = w * h, hist = new Uint32Array(256), d = new Uint8ClampedArray(n * 4);
   for (let i = 0; i < n; i++) { const o = i * 4; hist[(0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2]) | 0]++; }
-  let lo = pct(hist, n, 0.02), hi = pct(hist, n, 0.985); if (hi <= lo) { lo = 0; hi = 255; } const range = hi - lo;
-  for (let i = 0; i < n; i++) { const o = i * 4;
-    for (let ch = 0; ch < 3; ch++) { const v = Math.min(1, Math.max(0, (src[o + ch] - lo) / range)); d[o + ch] = 255 * Math.pow(v, 0.85); }
+  let lo = pct(hist, n, 0.02); const hi = 232; if (lo >= hi - 40) lo = 0; const range = hi - lo;
+  for (let i = 0; i < n; i++) { const o = i * 4, L = 0.299 * src[o] + 0.587 * src[o + 1] + 0.114 * src[o + 2], gray = L > 170 ? Math.min(1, (L - 170) / 50) : 0;
+    for (let ch = 0; ch < 3; ch++) { const v = Math.min(1, Math.max(0, (src[o + ch] * (1 - gray) + L * gray - lo) / range)); d[o + ch] = 255 * Math.pow(v, 0.85); }
     d[o + 3] = 255; }
   unsharp(d, w, h, 0.9);
   return d;
@@ -461,4 +492,4 @@ if (!wt.isMainThread && wt.workerData && wt.workerData.buf) {
     .catch(() => wt.parentPort.postMessage({ bytes: null, cleaned: 0 }));
 }
 
-module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, photoCost, MAX_PIXELS } };
+module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, photoCost, MAX_PIXELS, enhance } };

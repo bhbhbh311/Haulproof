@@ -172,9 +172,21 @@
   .ldbody .btn.sm{width:100%;}
   .ldsec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:8px 0 4px;}
   /* Multi-stop loads: one box per stop, spaced apart. */
-  .nextTag{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ok);margin:2px 0 4px;}
-  button.nextStep{display:block;width:100%;padding:18px 16px !important;font-size:18px !important;font-weight:800;border-radius:14px;box-shadow:0 6px 18px rgba(15,111,63,.28);}
+  .nextTag{font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--ok);margin:4px 0 6px;}
+  /* The one step to tap now: a big bright button that can't be missed (12/15: On my way looked like a dark slab). Its own
+     colors (Check in's navy, Pickup complete's green) are overridden so every next step looks the same. */
+  button.nextStep{display:block;width:100%;padding:32px 12px !important;font-size:23px !important;font-weight:800;border-radius:16px;
+    background:linear-gradient(180deg,#3b8bff,#1655d1) !important;color:#fff !important;border:3px solid #ffffff !important;
+    box-shadow:0 0 0 3px #4d8dff,0 0 0 7px rgba(77,141,255,.30),0 10px 26px rgba(22,85,209,.45);animation:nextGlow 2.4s ease-in-out infinite;}
+  @keyframes nextGlow{0%,100%{box-shadow:0 0 0 3px #4d8dff,0 0 0 7px rgba(77,141,255,.30),0 10px 26px rgba(22,85,209,.45);}50%{box-shadow:0 0 0 3px #4d8dff,0 0 0 12px rgba(77,141,255,.12),0 10px 26px rgba(22,85,209,.45);}}
+  @media (prefers-reduced-motion:reduce){button.nextStep{animation:none;}}
   button.laterStep{opacity:.55;}
+  /* The steps after it step back: each one a little narrower, smaller and fainter than the one before */
+  /* faded, but the outline stays crisp so each later step still reads as its own box */
+  button.laterStep.later1,button.laterStep.later2,button.laterStep.later3{border:2px solid #8fb3ff !important;}
+  button.laterStep.later1{display:block;width:75%;margin:0 auto;padding:7px 10px !important;font-size:13px !important;opacity:.7;}
+  button.laterStep.later2{display:block;width:58%;margin:0 auto;padding:5px 8px !important;font-size:11px !important;opacity:.55;}
+  button.laterStep.later3{display:block;width:45%;margin:0 auto;padding:4px 8px !important;font-size:10px !important;opacity:.45;}
   .ldstopbox{border:1px solid var(--line-strong);border-left:4px solid var(--primary);border-radius:10px;padding:10px 10px 10px 12px;margin:4px 0 14px;background:var(--surface-2);}
   .ldstophead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;}
   .ldstopnum{font-weight:800;font-size:15px;}
@@ -687,6 +699,11 @@
       <button class="btn ghost sm" id="saveLaterBtn" type="button">💾 Save to load — sign later</button>
       <button class="btn ghost sm hide" id="splitStopsBtn" type="button">✂️ Split into stops</button>
     </div>
+    <!-- Tapped "Done scanning" by mistake? Back to the photographed pages to add or fix one (Brian 12/15) -->
+    <div class="rowbtns hide" id="backToPagesRow" style="justify-content:center;flex-direction:column;align-items:center;gap:10px;margin:-4px 0 12px;">
+      <div id="autoSendMsg" class="hide" style="font-size:20px;font-weight:800;text-align:center;margin:18px 0 4px;"></div>
+      <button class="btn ghost sm" id="backToPagesBtn" type="button">‹ Back — add or fix pages</button>
+    </div>
     <div id="pages"></div>
     <div id="doneActions" class="hide" style="margin-top:18px;"></div>
   </section>
@@ -1176,6 +1193,7 @@ window.__startApp=function(){
           hdrs["X-POD-App-Build"]=APP_BUILD;                 // which driver-app build sent this → shown in the load history
           if(p.stopNum) hdrs["X-POD-Stop"]=String(p.stopNum); // one upload split into per-stop docs on the same load
           if(p.paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(p.loadId||""); }   // photo of the signed paper BOL: the POD for that stop
+          else if(p.loadId) hdrs["X-POD-LoadId"]=he(p.loadId);   // shipper's BOL scanned from a load's card: goes on that load
           var body0=await podBlob(p);
           if(!body0){ p.error="This document's file isn't on this phone any more — scan it again"; p.errorAt=Date.now(); changed=true; continue; }
           var res=await fetch(ep,{method:"POST",headers:hdrs,body:body0});
@@ -1191,6 +1209,7 @@ window.__startApp=function(){
           // Free the heavy PDF bytes now that it's safely on the server — this keeps the phone's storage
           // from filling up (which was silently dropping later saves). View re-fetches it from the server.
           freePodBytes(p);
+          if(p.fullIdb){ try{ var fb=await bytesGet(p.id+":full"); if(fb && p.serverId) await sendFullPhoto(p.serverId, p.id, fb); }catch(_){} try{ bytesDel(p.id+":full"); }catch(_){} delete p.fullIdb; }
         }
         else { await new Promise(function(r){setTimeout(r,500);}); } // simulated upload
         p.status="uploaded"; p.uploadedAt=Date.now(); p.error=null; p.pinNeeded=false; changed=true;
@@ -1639,8 +1658,11 @@ window.__startApp=function(){
   try{ if(/[?&]sample=1\b/.test(location.search)){ route={stops:SAMPLE.map(function(s,i){ return {id:genId(), n:i+1, name:s.name, addr:s.addr, status:"pending"}; })}; saveRoute(route);
     history.replaceState(null,"",location.pathname+location.search.replace(/([?&])sample=1&?/,"$1").replace(/[?&]$/,"")); setTimeout(function(){ try{ renderRoute(); }catch(e){} },0); } }catch(e){}
   var _dispatchUpload=false;   // true = driver is just handing the raw doc + PO# to dispatch to set up
+  // A phone or tablet (touch screen, or a mobile browser) gets the camera; a computer gets file upload only.
+  function isPhone(){ try{ return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia("(pointer:coarse)").matches) || (navigator.maxTouchPoints>1 && /Macintosh/.test(navigator.userAgent)); }catch(e){ return true; } }   // a function: enterSign runs at start-up, before a var here would be set
   var _paperUpload=null;       // {loadId, stop}: a photo of the paper BOL the receiver signed (the POD for that stop)
   $("oneoffBtn").addEventListener("click", function(){ _dispatchUpload=false; _paperUpload=null; pulledMeta=null; enterSign(null); });
+  var _dispatchLoadId=null;   // set when the dispatch upload is the shipper's BOL for a load already on the driver's list
   function startDispatchUpload(){ _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null); }
   // A driver with loads assigned is asked first whether the paperwork belongs to one of them (see #whichLoadSheet).
   if($("dispatchBtn")) $("dispatchBtn").addEventListener("click", function(){ if(!openWhichLoad()) startDispatchUpload(); });
@@ -1844,6 +1866,7 @@ window.__startApp=function(){
   }
   // Which load cards the driver has opened (by load key) — kept across the re-render after each check-in/pickup.
   var _openLoads={};
+  var _seenLoadKeys={}, _loadFinished=false;   // a load on the list went away this visit: don't auto-open the next one
   // Fetch loads dispatch assigned to THIS driver and show them at the top of the route.
   // "Your loads" never just vanishes: while it loads, when there are none, or when dispatch can't be reached, the card
   // says so (keeping the last list on screen if there was one).
@@ -1890,7 +1913,12 @@ window.__startApp=function(){
       $("myLoadsCount").textContent="("+groups.length+")";
       var box=$("myLoadsList"); box.innerHTML="";
       // A load the driver can act on opens when tapped; with only one such load, open it straight away.
-      var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt; }); });
+      var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt || d.loadId; }); });
+      // Once a load drops off the list (the driver just finished it), the next one stays closed until the driver opens
+      // it, so he doesn't take it for the load he just finished (Brian 12/15). A lone load still opens by itself on a fresh start.
+      var nowKeys={}; groups.forEach(function(g){ nowKeys[g.key]=1; });
+      Object.keys(_seenLoadKeys).forEach(function(k){ if(!nowKeys[k]) _loadFinished=true; });
+      _seenLoadKeys=nowKeys;
       groups.forEach(function(g){
         _renderReq = (g.docs.find(function(d){ return d.req; })||{}).req || null;
         var timesOn = drvFieldOn("stopTimes");
@@ -1916,7 +1944,10 @@ window.__startApp=function(){
         var puAt = g.docs.reduce(function(m,d){ return Math.max(m, d.pickedUpAt||0); }, 0);
         var puT=null; g.docs.forEach(function(d){ if(!puT && d.pickupTimes) puT=d.pickupTimes; });
         var erAt = g.docs.reduce(function(m,d){ return Math.max(m, d.enRouteAt||0); }, 0);
-        var canOpen = !!(reup.length || ready.length || puAt || noDoc);
+        // An ePOD load whose BOL is still with dispatch opens too, like a Paper BOL load: On my way, check-in, Pickup
+        // complete, Load info and Report an issue are all there while dispatch gets the BOL ready (Brian 12/15: "mirror Paper")
+        var withDispatch = !!(loadId && waiting.length && !ready.length && !noDoc);
+        var canOpen = !!(reup.length || ready.length || puAt || noDoc || withDispatch);
         var sub = ready.length>1 ? (ready.length+" stops to sign") : (g.consignee||"");
         // One-line status shown on the closed card, so the driver can tell the loads apart at a glance.
         var stat, statColor;
@@ -1930,9 +1961,10 @@ window.__startApp=function(){
         else if(erAt){ stat="🚚 On the way to pickup since "+timeStr(new Date(erAt)); statColor="var(--primary)"; }
         else if(ready.length){ stat="✍ Ready to sign"; statColor="var(--primary)"; }
         else { stat=""; }   // (no "New load — tap to start" line: drivers read it as "start a new load"; the Open button says what to tap)
+        if(withDispatch && !stat && !puAt){ stat="⏳ BOL is with dispatch"; statColor="var(--warn)"; }
         if(signed>0 && total>0) stat=(stat?stat+" · ":"")+"✓ "+signed+" of "+total+" signed";
         var cardEl=document.createElement("div"); cardEl.className="ldcard"+(reup.length?" reup":"");
-        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : actionable.length===1);
+        var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : (actionable.length===1 && actionable[0]===g && !_loadFinished));
         if(isOpen) cardEl.classList.add("open");
         var right = canOpen
           ? '<span class="ldchev" aria-hidden="true">'+(isOpen?'Close':'Open ›')+'</span>'
@@ -1969,7 +2001,7 @@ window.__startApp=function(){
         // Pickup complete (per load): one-tap GPS + time so dispatch sees the freight is picked up. No signature.
         // Only offered once dispatch has set the signature up (a "ready" stop) — not while the load is still
         // "waiting on dispatch". If it was already picked up, keep showing that status either way.
-        if(loadId && (ready.length || puAt || noDoc)){
+        if(loadId && (ready.length || puAt || noDoc || withDispatch)){
           var puGps = null; g.docs.forEach(function(d){ if(!puGps && d.pickedUpGps) puGps=d.pickedUpGps; });
           sec("Pickup");
           // "On my way to pickup": before the truck reaches the shipper (hidden once checked in at pickup or picked up).
@@ -2021,6 +2053,14 @@ window.__startApp=function(){
           else if(dMiss.length) blockedNote(os, "Before signing: "+dMiss.join(", "));
           else { os.innerHTML='<button class="btn primary sm" type="button">✍ Open, sign &amp; complete delivery</button>';
             os.querySelector("button").addEventListener("click", function(){ openPreparedDoc(ready[0]); }); }
+        } else if(waiting.length){
+          // The BOL is with dispatch (they place the receiver's signature boxes) and nothing is ready to sign yet: say so,
+          // instead of a card with nothing on it (Brian 12/15: "just shows picked up with nothing else for me to do")
+          // Arrived / Delivered at the receiver, same as a Paper BOL load, while the BOL is still with dispatch
+          if(timesOn && (puAt || drvFieldOn("requireStopTimes"))){ sec("Delivery"); var w0=waiting[0]; renderStopTimes(slot("2px 0 4px"), loadId, "delivery", w0.stopNumber||1, "delivery", w0.stopTimes); }
+          sec("Paperwork");
+          var wn=slot("2px 0 8px");
+          wn.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700;line-height:1.4;">⏳ Your BOL is with dispatch. They’re getting it ready for the receiver to sign — it shows up here when it’s ready. Nothing to do until then: drive on to delivery.</div>';
         }
         if(noDoc && !ready.length && !waiting.length && podMode==="paper"){
           // Paper BOL: the receiver signs the paper BOL; the driver's photo of it is the POD and completes that stop
@@ -2155,7 +2195,10 @@ window.__startApp=function(){
       if(!btns.length) return;
       var nb=btns[0]; nb.classList.add("nextStep"); nb.classList.remove("sm");
       var tag=document.createElement("div"); tag.className="nextTag"; tag.textContent="Next step"; nb.parentNode.insertBefore(tag, nb);
-      btns.slice(1).forEach(function(b){ b.classList.add("laterStep"); });
+      // the trip steps after it (Check in, Pickup complete…) recede one size per step; paperwork buttons only fade
+      var depth=0;
+      btns.slice(1).forEach(function(b){ b.classList.add("laterStep");
+        if(/\b(myLoadEnRoute|stIn|myLoadPickup)\b/.test(b.className) || /b42318/.test(b.getAttribute("style")||"")){ depth++; b.classList.add("later"+Math.min(depth,3)); b.classList.remove("sm"); } });
     }catch(e){}
   }
   function blockedNote(container, text){ container.innerHTML='<div style="color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:8px 10px;font-size:13px;font-weight:700;">⏳ '+esc(text)+'</div>'; }
@@ -2764,14 +2807,17 @@ window.__startApp=function(){
     if(g.poNumber) setDetailsMode(false, false);
     // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
     // If they back out of the camera, the screen's own camera button is still there.
-    if(g.poNumber) startPhotoCapture();
+    if(g.poNumber) openCaptureNow();
   }
   function scanBolFor(g){
     _dispatchUpload=true; _paperUpload=null; pulledMeta=null; enterSign(null);
+    _dispatchLoadId=(g.docs[0]&&g.docs[0].loadId)||null;   // file it on this load, not as a new one
     setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
-    if(g.poNumber) setDetailsMode(false, false);
+    if(g.poNumber){ setDetailsMode(false, false); openCaptureNow(); }   // 12/15 Brian: no "photo or file?" screen first
   }
+  // Straight to the right picker from the driver's tap: the camera on a phone, the file chooser on a computer.
+  function openCaptureNow(){ if(isPhone()) startPhotoCapture(); else $("file").click(); }
   // Started from a load card (paper BOL photo / shipper's BOL scan)? Then the top-left button says "‹ Back to load" and
   // returns to that load, opened — e.g. a driver who closes the camera without a photo (Brian 12/9). Otherwise "🏠 Home".
   var _backToLoad=null;
@@ -2781,6 +2827,7 @@ window.__startApp=function(){
   }
   function enterSign(stop){
     setBackToLoad(null);   // callers that start from a load set it again right after
+    _dispatchLoadId=null;
     _reup=null;   // leaving any re-shoot flow
     currentStop=stop;
     $("signCtx").textContent = stop ? ("Delivering · Stop "+stop.n+" — "+stop.name) : "One-off document";
@@ -2789,7 +2836,9 @@ window.__startApp=function(){
     $("banner").classList.remove("on"); $("doneActions").classList.add("hide"); $("doneActions").innerHTML="";
     $("drop").classList.remove("hide"); $("sampleDocBtn").parentElement.classList.remove("hide");
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
+    if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
+    _lastCapture=null; _fullPdf=null; _pendingFull=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -2982,20 +3031,29 @@ window.__startApp=function(){
     try{
       // Group the pages by stop (in stop order, keeping page order within each stop) into ONE document,
       // and build a parallel list of which stop each page ends up on so the doc can label them.
-      var order=[], pageStops=[];
+      var order=[], pageStops=[], fullOrder=[];
       for(var s=1;s<=capStopCount;s++){
         for(var i=0;i<capturedPages.length;i++){
           var ps=capturedStops[i]||1; if(ps>capStopCount) ps=capStopCount;
-          if(ps===s){ order.push(capturedPages[i]); pageStops.push(s); }
+          if(ps===s){ order.push(capturedPages[i]); pageStops.push(s); fullOrder.push((capturedMeta[i]&&capturedMeta[i].orig)||null); }
         }
       }
-      if(!order.length){ order=capturedPages.slice(); pageStops=order.map(function(){return 1;}); }
+      if(!order.length){ order=capturedPages.slice(); pageStops=order.map(function(){return 1;}); fullOrder=capturedMeta.map(function(m){ return (m&&m.orig)||null; }); }
+      // The whole camera picture of each page (before the trim to the page), shrunk: sent along after the document so
+      // dispatch can look at it when the trim cut something off (125688: the receiver's signature). Drivers never see it.
+      _pendingFull=null; try{ if(fullOrder.some(Boolean)) _pendingFull=await fullPhotosPdf(fullOrder.filter(Boolean)); }catch(e){ _pendingFull=null; }
       var usedStops = pageStops.filter(function(v,ix,a){return a.indexOf(v)===ix;}).length;
       var bytes=await imagesToPdf(order);
+      var fromScanner=_doneFromScanner; _doneFromScanner=false;
+      _lastCapture={ pages:capturedPages.slice(), meta:capturedMeta.slice(), stops:capturedStops.slice(), count:capStopCount };   // for "‹ Back"
       capturedPages=[]; capturedMeta=[]; capturedStops=[]; capStopCount=1; hideCapTray();
+      _capJustBuilt=true;
       await startDoc(bytes, usedStops>1 ? pageStops : null);
-      // Paper BOL: this one tap is also "Send POD" — no second screen to confirm what they just photographed.
-      if(_paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
+      // Paper BOL from the page tray: this one tap is also "Send POD".
+      if(!fromScanner && _paperUpload && $("saveLaterBtn") && !$("saveLaterRow").classList.contains("hide")) $("saveLaterBtn").click();
+      // From the scanner's "Done scanning" on a load's BOL (shipper's BOL or the signed POD): no "Send" screen — it sends
+      // itself after a short countdown, with ‹ Back on screen in case "Done" was the wrong tap (Brian 12/15).
+      else if(fromScanner && (_paperUpload || (_dispatchUpload && _backToLoad)) && $("poNum") && $("poNum").value.trim() && !$("saveLaterRow").classList.contains("hide")) autoSendSoon();
     }
     catch(err){ console.error(err); toast("Couldn't build the document"); }
   });
@@ -3207,7 +3265,13 @@ window.__startApp=function(){
     if(scan.stage===1){
       if(quadArea(scan.corners) < scan.wW*scan.wH*0.03){ toast("Move the dots so they frame the document"); return; }
       toast("Scanning…"); setTimeout(goStage2, 20);
-    } else finalizeScan();
+    } else {
+      // "✓ Done scanning" on a new camera page already answers "any more pages?" — go straight on, without the
+      // page tray asking it again (Brian 12/15). Re-scanning a page already in the tray still returns to the tray.
+      var finished = !!(scan.reopen && scan.editIndex===-1);
+      finalizeScan();
+      if(finished && capturedPages.length){ _doneFromScanner=true; $("capDone").click(); }
+    }
   });
   if($("scMore")) $("scMore").addEventListener("click", function(){
     if(!scan || scan.stage!==2) return;
@@ -3629,13 +3693,35 @@ window.__startApp=function(){
     }
   }
   function percentileFromHist(hist,n,p){ var t=n*p, acc=0; for(var i=0;i<256;i++){ acc+=hist[i]; if(acc>=t) return i; } return 255; }
-  function autoEnhance(src,d,w,h){
+  // Even out the light first (shadow of the hand/phone, a tint from the room light): estimate the paper's own color in
+  // blocks (90th-percentile brightness of each channel), widen it over dense text, smooth it and divide it out, so the
+  // paper is even white in every corner. Same as the server's clean-up (scanclean.js flattenLight); keep them in step.
+  function flattenLight(src,w,h){
+    var B=Math.max(16,Math.round(Math.max(w,h)/48)), gw=Math.ceil(w/B), gh=Math.ceil(h/B), bg=new Float32Array(gw*gh*3), hist=new Uint32Array(256);
+    for(var by=0;by<gh;by++) for(var bx=0;bx<gw;bx++) for(var ch=0;ch<3;ch++){ hist.fill(0); var n=0;
+      for(var y=by*B;y<Math.min(h,by*B+B);y+=2) for(var x=bx*B;x<Math.min(w,bx*B+B);x+=2){ hist[src[(y*w+x)*4+ch]]++; n++; }
+      bg[(by*gw+bx)*3+ch]=percentileFromHist(hist,n,0.9); }
+    function pass(useMax){ var o=new Float32Array(bg.length);
+      for(var y=0;y<gh;y++) for(var x=0;x<gw;x++) for(var ch=0;ch<3;ch++){ var m=0,s=0,c=0;
+        for(var dy=-1;dy<=1;dy++) for(var dx=-1;dx<=1;dx++){ var yy=y+dy, xx=x+dx; if(yy<0||xx<0||yy>=gh||xx>=gw) continue; var v=bg[(yy*gw+xx)*3+ch]; if(v>m) m=v; s+=v; c++; }
+        o[(y*gw+x)*3+ch]=useMax?m:s/c; }
+      bg=o; }
+    pass(true); pass(false); pass(false);
+    var d=new Uint8ClampedArray(w*h*4);
+    for(var y=0;y<h;y++){ var gy=Math.min(gh-1,Math.max(0,(y+0.5)/B-0.5)), y0=Math.floor(gy), y1=Math.min(gh-1,y0+1), fy=gy-y0;
+      for(var x=0;x<w;x++){ var gx=Math.min(gw-1,Math.max(0,(x+0.5)/B-0.5)), x0=Math.floor(gx), x1=Math.min(gw-1,x0+1), fx=gx-x0, o=(y*w+x)*4;
+        for(var ch=0;ch<3;ch++){ var b=(bg[(y0*gw+x0)*3+ch]*(1-fx)+bg[(y0*gw+x1)*3+ch]*fx)*(1-fy)+(bg[(y1*gw+x0)*3+ch]*(1-fx)+bg[(y1*gw+x1)*3+ch]*fx)*fy;
+          d[o+ch]=src[o+ch]*255/Math.max(b,48); }
+        d[o+3]=255; } }
+    return d;
+  }
+  function autoEnhance(src0,d,w,h){
+    var src=flattenLight(src0,w,h);
     var n=w*h, hist=new Uint32Array(256);
     for(var i=0;i<n;i++){ var o=i*4; hist[(0.299*src[o]+0.587*src[o+1]+0.114*src[o+2])|0]++; }
-    var lo=percentileFromHist(hist,n,0.02), hi=percentileFromHist(hist,n,0.985);
-    if(hi<=lo){ lo=0; hi=255; } var range=hi-lo;
-    for(var i=0;i<n;i++){ var o=i*4;
-      for(var ch=0;ch<3;ch++){ var val=(src[o+ch]-lo)*255/range; val=Math.min(1,Math.max(0,val/255)); d[o+ch]=255*Math.pow(val,0.85); }
+    var lo=percentileFromHist(hist,n,0.02), hi=232; if(lo>=hi-40) lo=0; var range=hi-lo;
+    for(var i=0;i<n;i++){ var o=i*4, L=0.299*src[o]+0.587*src[o+1]+0.114*src[o+2], gray=L>170?Math.min(1,(L-170)/50):0;
+      for(var ch=0;ch<3;ch++){ var val=(src[o+ch]*(1-gray)+L*gray-lo)/range; val=Math.min(1,Math.max(0,val)); d[o+ch]=255*Math.pow(val,0.85); }
       d[o+3]=255;
     }
     unsharpRGB(d,w,h,0.9);   // sharpen after the contrast stretch — the key fix for soft/blurry scans
@@ -3712,11 +3798,40 @@ window.__startApp=function(){
     if(doc.getPageCount()===0) throw new Error("no pages");
     return new Uint8Array(await doc.save());
   }
+  // The driver's whole camera pictures as one PDF, shrunk (2500 px long side, lighter JPEG ≈ 0.5 MB a page): enough to
+  // read a signature the page trim cut off. Sent after the document; kept 60 days on the server, never shown to drivers.
+  var _fullPdf=null, _pendingFull=null;   // _fullPdf belongs to the document on screen (set when capDone opens it)
+  async function fullPhotosPdf(urls){
+    var doc=await PDFLib.PDFDocument.create();
+    for(var i=0;i<urls.length;i++){
+      var u=await new Promise(function(res,rej){ var im=new Image(); im.onload=function(){
+        var w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, 2500/Math.max(w,h));
+        var c=document.createElement("canvas"); c.width=Math.max(1,Math.round(w*s)); c.height=Math.max(1,Math.round(h*s));
+        var g=c.getContext("2d"); g.imageSmoothingQuality="high"; g.drawImage(im,0,0,c.width,c.height); res(c.toDataURL("image/jpeg",0.6)); };
+        im.onerror=function(){ rej(new Error("decode")); }; im.src=urls[i]; }).catch(function(){ return null; });
+      if(!u) continue;
+      var img=await doc.embedJpg(await (await fetch(u)).arrayBuffer());
+      doc.addPage([img.width,img.height]).drawImage(img,{x:0,y:0,width:img.width,height:img.height});
+    }
+    return doc.getPageCount() ? new Uint8Array(await doc.save()) : null;
+  }
+  // Send it after the document is on the server (one upload at a time). Best effort: a miss never bothers the driver.
+  async function sendFullPhoto(podId, cid, bytes){
+    if(!podId || !cid || !bytes) return false;
+    try{
+      var cfg=loadCfg(), ep=(cfg.endpoint||"").trim(), key=(cfg.apikey||"").trim(); if(!ep) return false;
+      var url=ep.replace(/\/ingest\/?$/, "/"+encodeURIComponent(podId)+"/full-photo");
+      var h={ "Content-Type":"application/pdf", "X-POD-ClientId":encodeURIComponent(cid) }; if(key) h["X-Api-Key"]=key;
+      var r=await fetch(url,{method:"POST",headers:h,body:new Blob([bytes],{type:"application/pdf"})});
+      return r.ok;
+    }catch(e){ return false; }
+  }
   // Kept for compatibility: single image → single-page PDF.
   async function imageToPdf(dataUrl){ return imagesToPdf([dataUrl]); }
 
   async function startDoc(bytes, pageStops){
     if(!ready){ toast("Engine not loaded"); return; }
+    _fullPdf=_pendingFull; _pendingFull=null;   // only a document built from the page tray has full photos
     origBytes=bytes.slice(0); fields=[]; pageRecs=[]; signedPdfBytes=null; curField=null; curRoleIdx=0; adoptedByRole={}; handoffPending=false;
     docPageStops = (pageStops && pageStops.length) ? pageStops : null;
     $("drop").classList.add("hide"); $("sampleDocBtn").parentElement.classList.add("hide"); if($("uploadTools")) $("uploadTools").classList.add("hide"); if($("capTray")) $("capTray").classList.add("hide"); $("pages").innerHTML=""; $("pages").classList.remove("hide"); $("doneActions").classList.add("hide");
@@ -3743,8 +3858,39 @@ window.__startApp=function(){
     // Offer "Split into stops" only for a multi-page doc the driver is building for themselves (not a
     // send-to-dispatch upload) — each stop becomes its own document on the load, ready to sign.
     if($("splitStopsBtn")) $("splitStopsBtn").classList.toggle("hide", !(pageRecs.length>1 && !_dispatchUpload && !_paperUpload));
+    if($("backToPagesRow")) $("backToPagesRow").classList.toggle("hide", !(_capJustBuilt && _lastCapture));
+    _capJustBuilt=false;
     window.scrollTo(0,0);
   }
+  // "‹ Back — add or fix pages": undo "Done scanning" — the photographed pages go back in the tray, nothing is sent
+  var _lastCapture=null, _capJustBuilt=false, _doneFromScanner=false, _autoSendTimer=null;
+  function stopAutoSend(){ if(_autoSendTimer){ clearInterval(_autoSendTimer); _autoSendTimer=null; } if($("autoSendMsg")) $("autoSendMsg").classList.add("hide"); }
+  function autoSendSoon(){
+    stopAutoSend();
+    // only the countdown and ‹ Back on screen: the preview and the Send button step aside
+    ["docMeta","pages","saveLaterRow"].forEach(function(id){ var el=$(id); if(el) el.classList.add("hide"); });
+    var left=3, msg=$("autoSendMsg");
+    var paint=function(){ msg.textContent = "Sending your BOL in "+left+"…"; };
+    msg.classList.remove("hide"); paint();
+    _autoSendTimer=setInterval(function(){
+      left--; if(left>0){ paint(); return; }
+      stopAutoSend(); msg.textContent="Sending…"; msg.classList.remove("hide");
+      // put the screen back as it was (if sending stops to ask something, the driver still has the Send button);
+      // the sent screen hides it all again a moment later
+      ["docMeta","pages","saveLaterRow"].forEach(function(id){ var el=$(id); if(el) el.classList.remove("hide"); });
+      $("saveLaterBtn").click();
+    }, 1000);
+  }
+  if($("backToPagesBtn")) $("backToPagesBtn").addEventListener("click", function(){
+    if(!_lastCapture) return;
+    stopAutoSend(); ["docMeta","pages"].forEach(function(id){ var el=$(id); if(el) el.classList.remove("hide"); });
+    capturedPages=_lastCapture.pages; capturedMeta=_lastCapture.meta; capturedStops=_lastCapture.stops; capStopCount=_lastCapture.count; _lastCapture=null;
+    origBytes=null; pageRecs=[]; $("pages").innerHTML="";
+    $("backToPagesRow").classList.add("hide"); if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
+    if($("uploadTools")) $("uploadTools").classList.remove("hide");
+    renderCapTray();
+    try{ $("capTray").scrollIntoView({block:"center"}); }catch(e){}
+  });
   var docPageStops = null;   // when a scanned packet is split across stops: stop number per page (1-based)
   var captureMode = false;   // true = review-and-save screen (no signing); false = signing a (re)opened load
 
@@ -4397,12 +4543,15 @@ window.__startApp=function(){
     }
     if($("poNum")) $("poNum").parentElement.classList.remove("missing");
     if(!origBytes || !origBytes.length){ toast("Photograph or choose a document first"); return; }
+    if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); _lastCapture=null;   // sending: no going back to the pages
     // New document (upload-for-dispatch OR save-to-sign-later): warn the driver BEFORE sending if this PO # is
     // already in use — it will be filed as a NEW, separate load (PO.1, PO.2 …) rather than merged onto the
     // existing (maybe already completed) one. Skipped when signing a stop dispatch already prepared (pulledMeta),
     // since that legitimately belongs to the existing load.
     var paper=_paperUpload;   // a photo of the signed paper BOL: it files on its own load, so no "PO already in use" check
-    if(!pulledMeta && !paper && online() && serverOrigin()){
+    // The shipper's BOL scanned from a load's card goes on THAT load (12/15: it was filed as a new "PO.1" load)
+    var onLoadId = (!paper && _dispatchUpload && _dispatchLoadId) ? _dispatchLoadId : null;
+    if(!pulledMeta && !paper && !onLoadId && online() && serverOrigin()){
       try{
         var chk=await fetch(driverApi("/po-check?po="+encodeURIComponent(poNum)),{headers:drvHeaders()});
         if(chk.ok){ var ci=await chk.json();
@@ -4421,6 +4570,7 @@ window.__startApp=function(){
     var loadVal = ($("ldNum")&&$("ldNum").value.trim()) || (pulledMeta&&pulledMeta.loadNumber) || "";
     var custVal = ($("drvCustSel")&&$("drvCustSel").value) || (pulledMeta&&pulledMeta.customerId) || "";
     var bytes = origBytes;   // keep a reference; the doc is already in memory
+    var fullBytes = _fullPdf;   // the whole camera pictures of these pages (shrunk), if they were scanned on this phone
     // Stable id so a retried upload (direct now, or queued later) can't duplicate — and the SAME photo sent again
     // (the driver tapping Send a second time after an error) reuses it, so the server files it once, not twice.
     if(!_lastSaveId || _lastSaveId.bytes!==origBytes) _lastSaveId={ bytes:origBytes, cid:genId() };
@@ -4442,7 +4592,7 @@ window.__startApp=function(){
           var hdrs={ "Content-Type":"application/pdf","X-POD-Enc":"uri","X-POD-Name":he((paper?"Signed BOL - PO ":"PO ")+poNum+(paper&&paper.stop?(" stop "+paper.stop):"")),
             "X-POD-PO":he(poNum),"X-POD-Load":he(loadVal),"X-POD-Consignee":he(consVal),"X-POD-CustomerId":he(custVal),"X-POD-ClientId":he(cid) };
           if(paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(paper.loadId||""); hdrs["X-POD-SignedAt"]=String(Date.now()); if(paper.stop) hdrs["X-POD-Stop"]=String(paper.stop); }
-          else hdrs["X-POD-Status"]="prepared";
+          else { hdrs["X-POD-Status"]="prepared"; if(onLoadId) hdrs["X-POD-LoadId"]=he(onLoadId); }
           // Stamp WHO sent it so dispatch uploads from a shared device still land on this driver's "Your loads".
           if(driverName()) hdrs["X-POD-Driver"]=he(driverName());
           if(_dispatchUpload) hdrs["X-POD-Build"]="dispatch";
@@ -4452,7 +4602,9 @@ window.__startApp=function(){
           var _ug=lastGps||bestGps(); if(_ug&&_ug.lat!=null){ hdrs["X-POD-Gps"]=_ug.lat+","+_ug.lng;
             if(_ug.source) hdrs["X-POD-Gps-Source"]=_ug.source; if(_ug.acc!=null) hdrs["X-POD-Gps-Acc"]=String(_ug.acc); }
           var res=await postRetrying(ep,{method:"POST",headers:hdrs,body:new Blob([bytes],{type:"application/pdf"})});
-          if(res.ok){ var okj=await res.json().catch(function(){return {};}); try{ loadMyLoads(); }catch(_){} showSavedConfirmation(okj.poNumber||poNum, okj.poRenamed?(okj.originalPo||poNum):null, paper); return; }
+          if(res.ok){ var okj=await res.json().catch(function(){return {};}); try{ loadMyLoads(); }catch(_){} showSavedConfirmation(okj.poNumber||poNum, okj.poRenamed?(okj.originalPo||poNum):null, paper);
+            if(fullBytes && okj.podId) sendFullPhoto(okj.podId, cid, fullBytes);   // after the document, in the background
+            return; }
           if(res.status>=500) throw new Error("server "+res.status);   // still down after the retries: queue it below, it sends on its own
           var eb=await res.json().catch(function(){return {};});
           if(isLinkError(res.status, eb.error)){ showLinkExpired(); toast("Driver link expired — reconnect to upload"); return; }
@@ -4463,8 +4615,9 @@ window.__startApp=function(){
     // OFFLINE (or no endpoint / upload hiccup): queue it in the outbox to upload when signal returns.
     var pod={ id:cid, name:(paper?"Signed BOL - PO ":"PO ")+poNum+(consVal?(" - "+consVal):""), poNumber:poNum, loadNumber:loadVal, consignee:consVal, customerId:custVal,
       forDispatch:_dispatchUpload, driver:driverName(), stopId:currentStop?currentStop.id:null, prepId:(pulledMeta&&pulledMeta.id)||null, createdAt:Date.now(), signedAt:Date.now(),
-      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:null, stopNum:paper?paper.stop:null };
+      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:(onLoadId||null), stopNum:paper?paper.stop:null };
     await stashPodBytes(pod, bytes);   // the file goes to IndexedDB (plenty of room); only this small entry goes in the list
+    if(fullBytes){ try{ if(await bytesPut(cid+":full", fullBytes)) pod.fullIdb=true; }catch(_){} }   // its full photos go up after it
     var arr=loadPods(); arr.unshift(pod);
     var kept=savePods(arr);
     if(!kept){ pruneUploadedBytes(); arr=loadPods(); arr.unshift(pod); kept=savePods(arr); }   // free space if storage is full
@@ -4496,12 +4649,14 @@ window.__startApp=function(){
     // ONLY thing on screen — the "Go to Your loads" button can't be scrolled off or mistaken for the status banner.
     ["docMeta","pages","capTray","uploadTools","drop","saveLaterRow","splitStopsBtn"].forEach(function(id){ var el=$(id); if(el) el.classList.add("hide"); });
     if($("sampleDocBtn") && $("sampleDocBtn").parentElement) $("sampleDocBtn").parentElement.classList.add("hide");
-    if($("signCtx")) $("signCtx").textContent = paper ? "Signed BOL sent ✓" : "Sent to dispatch ✓";
+    var fromLoad = !paper && _dispatchUpload && !!_backToLoad;   // "Scan the shipper's BOL" on a load
+    if($("signCtx")) $("signCtx").textContent = paper ? (paper.stop ? "Signed BOL sent ✓ · Stop "+paper.stop+" done" : "Signed BOL sent ✓ · Load complete") : fromLoad ? "Shipper's BOL sent ✓" : "Sent to dispatch ✓";
     try{ if(typeof hideLocBar==="function") hideLocBar(); }catch(e){}   // clear the fixed bottom location bar so it can't sit over the buttons
     try{ window.scrollTo(0,0); }catch(e){}                              // render the confirmation + buttons at the top, nothing to scroll to
     var da=$("doneActions"); da.classList.remove("hide"); da.innerHTML="";
     var sb=document.createElement("div"); sb.className="connbanner "+(online()?"on":"off"); sb.style.marginBottom="12px";
-    if(paper) sb.textContent = online() ? ("✓ Signed BOL sent — PO "+poNum+(paper.stop?(" · Stop "+paper.stop):"")) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    if(paper) sb.textContent = online() ? ("✓ Signed BOL sent — "+(paper.stop?("Stop "+paper.stop+" done"):"load complete")+" · PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    else if(fromLoad) sb.textContent = online() ? ("✓ Shipper's BOL sent — PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
     else if(_dispatchUpload) sb.textContent = online() ? ("✓ Sent to dispatch — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
     else sb.textContent = online() ? ("✓ Saved to load — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will upload when you have signal");
     da.appendChild(sb);
@@ -4514,13 +4669,14 @@ window.__startApp=function(){
     }
     var note=document.createElement("div"); note.style.cssText="font-size:14px;color:var(--muted);margin:0 0 16px;";
     note.textContent = paper ? "That's your POD — dispatch has it. You're done with "+(paper.stop?"this stop":"this load")+"."
+      : fromLoad ? "It's on this load — dispatch has it. Carry on with the load."
       : _dispatchUpload
       ? "Dispatch will set it up. It'll appear under “Your loads” as Ready to sign when they're done."
       : "It's under “Your loads.” Open it there to add signatures whenever you're ready.";
     da.appendChild(note);
     var b1=mkBtn("Go to Your loads","primary",function(){ try{ if(online()) syncOutbox(); }catch(e){} showView("route"); setTimeout(function(){ try{ loadMyLoads(); }catch(e){} },350); }); b1.classList.remove("sm"); b1.classList.add("block"); b1.style.marginBottom="10px";
     var b2=mkBtn("Save another document","ghost",function(){ enterSign(currentStop); }); b2.classList.remove("sm"); b2.classList.add("block");
-    da.appendChild(b1); if(!paper) da.appendChild(b2); da.scrollIntoView({behavior:"smooth"});   // a paper BOL's next stop starts from its card
+    da.appendChild(b1); if(!paper && !fromLoad) da.appendChild(b2); da.scrollIntoView({behavior:"smooth"});   // a paper BOL's next stop starts from its card
     if(paper) _paperUpload=null;
   }
   if($("saveLaterBtn")) $("saveLaterBtn").addEventListener("click", saveUnsigned);

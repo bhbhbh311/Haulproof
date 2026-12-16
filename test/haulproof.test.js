@@ -34,6 +34,8 @@ const broker = org('Test Broker LLC', 'broker');
 const carrier = org('Test Carrier Inc', 'carrier');
 createUser({ email: 'ship@test.example', name: 'Ship Admin', role: 'admin', password: PW, orgId: shipper });
 createUser({ email: 'brk@test.example', name: 'Broker Admin', role: 'admin', password: PW, orgId: broker });
+// A driver of another company (a carrier's): brokers can't add drivers to their own list
+function strangerDriver(name) { const d = id(); db.prepare('INSERT INTO drivers (id, orgId, name, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,1,1,?)').run(d, carrier, name, 'tok' + crypto.randomBytes(12).toString('hex'), Date.now()); return { id: d, name }; }
 function pod(orgId, loadId, status = 'received') { const p = id(); db.prepare("INSERT INTO pods (id, orgId, loadId, poNumber, docType, filename, filepath, status, uploadedAt, fields) VALUES (?,?,?,?,?,?,?,?,?,'[]')").run(p, orgId, loadId, 'X', 'BOL', 'x.pdf', '/dev/null', status, Date.now()); return p; }
 
 let server;
@@ -549,7 +551,7 @@ test('driver issue report: saved, shown on the load and the driver card, resolve
   assert.equal(mine.openIssue.kind, 'breakdown');
   // another company's driver can't report on it; a bad link gets nothing
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Stranger Issue Driver' })).body.driver;
+  const od = strangerDriver('Stranger Issue Driver');
   const stranger = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 403);
   assert.equal((await asDriver('nope')('POST', `/api/drivers/my-loads/${l.id}/issue`, { kind: 'delay', note: 'x' })).status, 401);
@@ -586,7 +588,7 @@ test('driver buttons: on my way, pickup with a photo, delivery photos, undo; ano
   for (const t of ['en_route', 'picked_up', 'delivery_photos', 'pickup_cleared']) assert.ok(types.includes(t), 'logged: ' + t);
   // a driver from another company can't press buttons on this load
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Stranger Driver' })).body.driver;
+  const od = strangerDriver('Stranger Driver');
   const stranger = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/en-route`, {})).status, 403);
   assert.equal((await stranger('POST', `/api/drivers/my-loads/${l.id}/pickup`, {})).status, 403);
@@ -1041,7 +1043,7 @@ test('paper BOL photo: another company\'s driver can\'t file onto someone else\'
   const api = await login('ship@test.example');
   const l = (await api('POST', '/api/loads', { poNumber: 'PAPER-OWN', podMode: 'paper' })).body.load;
   const other = await login('brk@test.example');
-  const od = (await other('POST', '/api/drivers', { name: 'Outside Driver' })).body.driver;
+  const od = strangerDriver('Outside Driver');
   const otok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(od.id).token;
   await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': otok, 'Content-Type': 'application/pdf',
     'X-POD-PO': 'SOMETHING-ELSE', 'X-POD-Paper': '1', 'X-POD-LoadId': l.id, 'X-POD-ClientId': 'outside-1' } });
@@ -1615,6 +1617,35 @@ test('add signed BOL: an already-signed paper BOL is filed on the stop as signed
   assert.ok(brk);
 });
 
+test('connector: the carrier on a broker’s load files its signed BOL (add_signed_bol / signed upload link); unsigned attach and other carriers stay blocked', async () => {
+  createUser({ email: 'cory.signed@test.example', name: 'Cory', role: 'admin', password: PW, orgId: carrier });
+  const other = org('Other Hauler LLC', 'carrier');
+  createUser({ email: 'other.signed@test.example', name: 'Other', role: 'admin', password: PW, orgId: other });
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, carrierId, loadNumber, poNumber, status, podMode, createdAt) VALUES (?,?,?,?,?,'assigned','paper',?)`).run(lid, broker, carrier, '125990', '125990-0', Date.now());
+  const pdf = Buffer.from('%PDF-1.4\n% signed BOL\n%%EOF\n').toString('base64');
+  const cory = mcpToken('cory.signed@test.example');
+  // unsigned attach is still the owner's job, but the error points at the signed-BOL tool
+  const att = await cory('attach_document', { load: '125990-0', file_base64: pdf });
+  assert.equal(att.err, true); assert.match(String(att.out), /add_signed_bol/);
+  const r = await cory('add_signed_bol', { load: '125990-0', file_base64: pdf, filename: '125990 signed.pdf', note: 'from the driver' });
+  assert.equal(r.err, false, JSON.stringify(r.out)); assert.equal(r.out.filed, true);
+  const p = db.prepare(`SELECT orgId, status, paperSigned FROM pods WHERE loadId = ?`).get(lid);
+  assert.deepEqual([p.orgId, p.status, p.paperSigned], [broker, 'signed', 1], 'filed on the broker’s load');
+  const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(lid).map(e => e.detail).join('\n');
+  assert.match(hist, /sent by Test Carrier Inc · from the driver/);
+  // stop 2 through a signed upload link works too
+  const link = await cory('get_upload_link', { load: '125990-0', stop_number: 2, signed: true });
+  assert.equal(link.err, false, JSON.stringify(link.out));
+  const up = await fetch(link.out.upload_url, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: Buffer.from(pdf, 'base64') });
+  assert.equal(up.status, 200);
+  // an unsigned upload link is refused; a carrier that isn't on the load can't file
+  assert.equal((await cory('get_upload_link', { load: '125990-0' })).err, true);
+  const o = await mcpToken('other.signed@test.example')('add_signed_bol', { load: lid, file_base64: pdf, stop_number: 3 });
+  assert.equal(o.err, true);
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM pods WHERE loadId = ?`).get(lid).n, 2);
+});
+
 test('a phone photo of a signed BOL filed by the office is cropped and sharpened; the original is kept and staff can switch back and forth', async () => {
   const { photo, photoPdf } = require('./photo-fixture');
   const lid = id();
@@ -1840,4 +1871,206 @@ test('the assigned driver\'s phone shows on the load and in the loads list', asy
   assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.driverPhone, '417-555-0142');
   const listed = ((await api('GET', '/api/loads')).body.results || []).find(x => x.id === l.id);
   assert.equal(listed && listed.driverPhone, '417-555-0142');
+});
+
+test('a broker never gets drivers on its own list: they go under the carrier', async () => {
+  const api = await login('brk@test.example');
+  const add = await api('POST', '/api/drivers', { name: 'Raul', phone: '347-555-0191' });
+  assert.equal(add.status, 409); assert.match(add.body.error, /^BROKER_OWN_DRIVER/);
+  assert.equal((await api('POST', '/api/drivers', { name: 'Raul', allowDuplicateName: true })).status, 409, '"add anyway" doesn\'t get round it');
+  assert.equal((await api('POST', '/api/drivers', { name: 'Raul', ownDriver: true })).status, 409, 'only the master admin can add a broker\'s own driver');
+  assert.equal((await api('POST', '/api/drivers/import', { records: [{ name: 'Raul' }] })).status, 409);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM drivers WHERE orgId = ? AND name = ?').get(broker, 'Raul').n, 0);
+  // a shipper or carrier still adds its own drivers
+  assert.equal((await (await login('ship@test.example'))('POST', '/api/drivers', { name: 'Own Fleet Olga' })).status, 201);
+});
+
+test('a carrier enters a load for a broker that approved it: it lands in the broker’s account as the broker’s own load', async () => {
+  const brk = org('Relay Broker Inc', 'broker'), car = org('Hauls For Brokers LLC', 'carrier'), stranger = org('Never Approved LLC', 'broker');
+  createUser({ email: 'rb@test.example', name: 'RB Admin', role: 'admin', password: PW, orgId: brk });
+  createUser({ email: 'hfb@test.example', name: 'HFB Dispatch', role: 'admin', password: PW, orgId: car });
+  const LF = require('../loadfields');
+  LF.setLabel(brk, 'poNumber', 'Load #', 'test'); LF.setLabel(brk, 'loadNumber', 'PO #', 'test');   // Callahan-style numbering
+  const cust = id(); db.prepare('INSERT INTO customers (id, ownerOrgId, name, createdAt) VALUES (?,?,?,?)').run(cust, brk, 'Relay Broker Inc', Date.now());
+  const carApi = await login('hfb@test.example'), brkApi = await login('rb@test.example');
+  assert.deepEqual((await carApi('GET', '/api/loads/create-for')).body.companies, [], 'nobody approved it yet');
+  assert.equal((await carApi('POST', '/api/loads', { poNumber: '125890', forOrgId: brk })).status, 403, 'not on the approved list');
+  db.prepare('INSERT INTO broker_carriers (brokerId, carrierId, createdAt) VALUES (?,?,?)').run(brk, car, Date.now());
+  assert.deepEqual((await carApi('GET', '/api/loads/create-for')).body.companies.map(c => c.name), ['Relay Broker Inc']);
+  assert.equal((await carApi('POST', '/api/loads', { poNumber: '1', forOrgId: stranger })).status, 403, 'only brokers that approved it');
+  assert.equal((await brkApi('POST', '/api/loads', { poNumber: '2', forOrgId: brk })).status, 403, 'only carriers use it');
+
+  const c = await carApi('POST', '/api/loads', { poNumber: '125890', loadNumber: '8442780 / 2088831', customer: 'relay broker inc', forOrgId: brk, podMode: 'paper', origin: 'Plumerville, AR', destination: 'Pacific, MO' });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const row = db.prepare('SELECT * FROM loads WHERE id = ?').get(c.body.load.id);
+  assert.deepEqual([row.orgId, row.carrierId, row.carrierName, row.status, row.poNumber, row.customerId, row.podMode],
+    [brk, car, 'Hauls For Brokers LLC', 'assigned', '125890-0', cust, 'paper'], 'the broker’s load, its "-0" numbering, its customer');
+  assert.equal(row.pickupPo, '8442780 / 2088831', 'the broker’s "PO #" is the pickup PO');
+  const ev = db.prepare('SELECT type, detail FROM load_events WHERE loadId = ? ORDER BY createdAt').all(row.id);
+  assert.ok(ev.some(e => e.type === 'created' && /entered by the carrier Hauls For Brokers LLC for Relay Broker Inc/.test(e.detail)), JSON.stringify(ev));
+  // Both see it; the broker owns it (can edit), the carrier sees it as its hauled load
+  assert.ok((await brkApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the broker’s list');
+  assert.ok((await carApi('GET', '/api/loads?po=125890')).body.results.some(l => l.id === row.id), 'in the carrier’s list');
+  assert.equal((await brkApi('PUT', '/api/loads/' + row.id, { consignee: 'Pacific DC' })).status, 200, 'broker edits it as its own');
+  // Customer: the broker sees its shipper; the carrier's office and its driver see the broker
+  db.prepare('UPDATE loads SET customer = ? WHERE id = ?').run('DOMAN LUMBER', row.id);
+  assert.equal((await brkApi('GET', '/api/loads/' + row.id)).body.load.customer, 'DOMAN LUMBER');
+  assert.equal((await carApi('GET', '/api/loads/' + row.id)).body.load.customer, 'Relay Broker Inc');
+  const d = (await carApi('POST', '/api/drivers', { name: 'Hfb Driver' })).body.driver;
+  assert.equal((await carApi('POST', `/api/loads/${row.id}/assign-driver`, { driverId: d.id })).status, 200);
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const card = (await drv('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === row.id);
+  assert.deepEqual([card && card.customerName, card && card.customerId], ['Relay Broker Inc', null], 'driver’s phone shows the broker');
+  // No duplicates: the carrier again (either form), or the broker/its system sending 125890-0, gets the same load
+  const again = await carApi('POST', '/api/loads', { poNumber: '125890-0', forOrgId: brk });
+  assert.deepEqual([again.body.existed, again.body.load.id], [true, row.id]);
+  const fms = await brkApi('POST', '/api/loads', { poNumber: '125890-0' });
+  assert.deepEqual([fms.body.existed, fms.body.load.id], [true, row.id], 'the broker’s own create finds it');
+  const bare = await brkApi('POST', '/api/loads', { poNumber: '125890' });
+  assert.deepEqual([bare.body.existed, bare.body.load.id], [true, row.id], 'with or without -0');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM loads WHERE orgId = ? AND poNumber LIKE ?').get(brk, '125890%').n, 1);
+  // A load the broker already has with nobody (or someone else) on it can't be claimed by typing its number
+  const own = await brkApi('POST', '/api/loads', { poNumber: '125891-0' });
+  const claim = await carApi('POST', '/api/loads', { poNumber: '125891', forOrgId: brk });
+  assert.equal(claim.status, 409); assert.match(claim.body.error, /already has load 125891-0/);
+  assert.equal(db.prepare('SELECT carrierId FROM loads WHERE id = ?').get(own.body.load.id).carrierId, null, 'untouched');
+  // The carrier's own loads still work as before
+  const mine = await carApi('POST', '/api/loads', { poNumber: 'OWN-1' });
+  assert.deepEqual([db.prepare('SELECT orgId, carrierId FROM loads WHERE id = ?').get(mine.body.load.id)].map(r => [r.orgId, r.carrierId])[0], [car, car]);
+  // Connector: for_company by name or MC #
+  db.prepare('UPDATE orgs SET mcNumber = ? WHERE id = ?').run('MC555123', brk);
+  const call = mcpToken('hfb@test.example');
+  const t = await call('create_load', { po_number: '125892', for_company: 'MC 555123', customer: 'Relay Broker Inc', delivery: 'paper' });
+  assert.equal(t.err, false, JSON.stringify(t.out));
+  const r2 = db.prepare('SELECT orgId, carrierId, poNumber, customerId FROM loads WHERE poNumber = ?').get('125892-0');
+  assert.deepEqual([r2.orgId, r2.carrierId, r2.customerId], [brk, car, cust]);
+  const bad = await call('create_load', { po_number: '125893', for_company: 'Nobody Freight' });
+  assert.equal(bad.err, true); assert.match(JSON.stringify(bad.out), /Relay Broker Inc/);
+});
+
+test('driver PINs off: Claude’s tools say so, and a driver who tapped their link counts as having opened it', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Allan Nopin', phone: '816-555-0192' })).body.driver;
+  assert.deepEqual([d.pinsOn, d.openedLink], [false, false], 'not tapped yet');
+  const call = mcpToken('ship@test.example');
+  assert.equal((await call('list_drivers', { search: 'Allan Nopin' })).out.drivers[0].opened_link, false);
+  const go = await fetch(B + '/go/' + d.link.split('/go/')[1], { redirect: 'manual' });
+  await fetch(B + go.headers.get('location'));
+  const ld = (await call('list_drivers', { search: 'Allan Nopin' })).out.drivers[0];
+  assert.equal(ld.opened_link, true, 'a tap is an open: there is no PIN to make');
+  assert.ok(ld.link_first_tapped);
+  assert.equal((await api('GET', '/api/drivers')).body.drivers.find(x => x.id === d.id).openedLink, true);
+  // The tool text and server instructions tell Claude there is no PIN
+  const mcpSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'mcp.js'), 'utf8');
+  assert.ok(!/opened_link = they opened their link and made their PIN/.test(mcpSrc), 'old PIN wording gone');
+  const listed = await (async () => {
+    const u = db.prepare('SELECT id FROM users WHERE email = ?').get('ship@test.example');
+    const t = 'test_' + crypto.randomBytes(12).toString('hex');
+    db.prepare("INSERT INTO oauth_tokens (tokenHash, kind, clientId, userId, expiresAt, createdAt) VALUES (?, 'access', ?, ?, ?, ?)").run(crypto.createHash('sha256').update(t).digest('hex'), 'test-client-pins', u.id, Date.now() + 3600e3, Date.now());
+    const h = { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+    const init = await (await fetch(B + '/mcp', { method: 'POST', headers: h, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) })).json();
+    const tools = await (await fetch(B + '/mcp', { method: 'POST', headers: h, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) })).json();
+    return { instructions: init.result.instructions, tools: tools.result.tools };
+  })();
+  assert.match(listed.instructions, /Driver PINs are OFF/);
+  const desc = n => listed.tools.find(t => t.name === n).description;
+  assert.match(desc('list_drivers'), /PINs are OFF/); assert.match(desc('list_drivers'), /Never tell the user a driver is stuck on/);
+  assert.doesNotMatch(desc('add_drivers'), /set their own PIN/);
+  assert.doesNotMatch(desc('update_driver'), /reset their PIN \(own drivers only\)/);
+});
+
+test('the shipper’s BOL scanned from a load’s card goes on that load, not a new "PO.1" load; another company’s load is refused', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const doc = await PDFDocument.create(); doc.addPage([612, 792]); const pdf = Buffer.from(await doc.save());
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Shipper Bol Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'SBOL-1' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const send = (loadId, cid) => fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'SBOL-1', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-LoadId': loadId, 'X-POD-ClientId': cid, 'X-POD-Name': 'PO SBOL-1' } }).then(r => r.json());
+  const r = await send(l.id, 'sbol-1');
+  assert.deepEqual([r.loadId, r.poNumber, r.poRenamed], [l.id, 'SBOL-1', false], JSON.stringify(r));
+  assert.equal(db.prepare('SELECT status FROM pods WHERE id = ?').get(r.podId).status, 'awaiting_build');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM loads WHERE poNumber LIKE 'SBOL-1.%'").get().n, 0, 'no PO.1 load');
+  // a load id from a company this driver isn't on: falls back to the old new-load hand-off, never onto that load
+  const other = id(); db.prepare(`INSERT INTO loads (id, orgId, poNumber, status, createdAt) VALUES (?,?,?,'open',?)`).run(other, broker, 'SBOL-1', Date.now());
+  const r2 = await send(other, 'sbol-2');
+  assert.notEqual(r2.loadId, other);
+  // without a load id (Upload BOL for dispatch from the home screen) a taken PO still becomes its own load
+  const r3 = await fetch(B + '/api/pods/ingest', { method: 'POST', body: Buffer.concat([pdf, Buffer.from(' ')]), headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'SBOL-1', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'sbol-3', 'X-POD-Name': 'PO SBOL-1' } }).then(x => x.json());
+  assert.equal(r3.poRenamed, true);
+});
+
+test('a driver upload renamed to "PO.1" that still lands on the existing load (by load #) keeps that load’s PO, and the driver card shows the load’s PO', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const doc = await PDFDocument.create(); doc.addPage([612, 792]); const pdf = Buffer.from(await doc.save());
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Load Number Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'LNUM-1', loadNumber: 'LN-TEST-9' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const r = await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'LNUM-1', 'X-POD-Load': 'LN-TEST-9', 'X-POD-Status': 'prepared', 'X-POD-Build': 'dispatch', 'X-POD-ClientId': 'lnum-1', 'X-POD-Name': 'PO LNUM-1' } }).then(x => x.json());
+  assert.equal(r.loadId, l.id, 'matched the existing load by its load #');
+  assert.deepEqual([r.poNumber, r.poRenamed], ['LNUM-1', false], 'on the existing load: its PO, not "renamed"');
+  assert.equal(db.prepare('SELECT poNumber FROM pods WHERE id = ?').get(r.podId).poNumber, 'LNUM-1');
+  // a document carrying another PO on the load: the card still shows the load's own PO
+  db.prepare('UPDATE pods SET poNumber = ? WHERE loadId = ?').run('LNUM-1.1', l.id);
+  const mine = await fetch(B + '/api/drivers/my-loads', { headers: { 'X-Api-Key': tok } }).then(x => x.json());
+  const rowsForLoad = (mine.loads || []).filter(x => x.loadId === l.id);
+  assert.ok(rowsForLoad.length, JSON.stringify(mine).slice(0, 300));
+  assert.ok(rowsForLoad.every(x => x.poNumber === 'LNUM-1'), JSON.stringify(rowsForLoad.map(x => x.poNumber)));
+});
+
+test('a driver issue on a broker’s load alerts the broker and the carrier’s dispatchers, never the broker’s customer', () => {
+  const { issueRecipients } = require('../drivers');
+  const cust = shipper, brk = broker, car = carrier;
+  if (!db.prepare('SELECT 1 FROM users WHERE email = ?').get('car-iss@test.example')) createUser({ email: 'car-iss@test.example', name: 'Carrier Dispatch', role: 'admin', password: PW, orgId: carrier });
+  const keep = db.prepare('SELECT id, checkOnEmails FROM orgs WHERE id IN (?,?,?)').all(cust, brk, car);
+  const setCO = (o, v) => db.prepare('UPDATE orgs SET checkOnEmails = ? WHERE id = ?').run(v, o);
+  setCO(cust, 'shipper-desk@cust.example'); setCO(brk, 'checkon@broker.example'); setCO(car, 'office@carrier.example');
+  const l = id();
+  db.prepare(`INSERT INTO loads (id, orgId, brokerId, carrierId, poNumber, status, createdAt) VALUES (?,?,?,?,?,'assigned',?)`).run(l, cust, brk, car, 'ISS-BRK-1', Date.now());
+  const addD = (org, email) => { const u = db.prepare('SELECT id FROM users WHERE email = ?').get(email).id;
+    db.prepare('INSERT INTO load_dispatchers (loadId, orgId, userId, setBy, setAt) VALUES (?,?,?,?,?)').run(l, org, u, 'test', Date.now()); };
+  addD(cust, 'ship@test.example'); addD(brk, 'brk@test.example'); addD(car, 'car-iss@test.example');
+  try {
+    const to = issueRecipients(db.prepare('SELECT * FROM loads WHERE id = ?').get(l)).sort();
+    assert.deepEqual(to, ['brk@test.example', 'car-iss@test.example', 'checkon@broker.example'].sort(), JSON.stringify(to));
+    // a company's own load (no broker): its own check-on contacts
+    const own = id();
+    db.prepare(`INSERT INTO loads (id, orgId, poNumber, status, createdAt) VALUES (?,?,?,'assigned',?)`).run(own, brk, 'ISS-OWN-1', Date.now());
+    assert.deepEqual(issueRecipients(db.prepare('SELECT * FROM loads WHERE id = ?').get(own)), ['checkon@broker.example']);
+  } finally { keep.forEach(k => setCO(k.id, k.checkOnEmails)); }
+});
+
+test('the driver’s full photo: sent after the document with its client id, opened by dispatch, deleted after 60 days', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const mk = async () => { const d = await PDFDocument.create(); d.addPage([300, 400]); return Buffer.from(await d.save()); };
+  const pdf = await mk(), full = Buffer.concat([await mk(), Buffer.from('\n%full')]);
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Full Photo Driver' })).body.driver;
+  const tok = db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token;
+  const up = await fetch(B + '/api/pods/ingest', { method: 'POST', body: pdf, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'FULL-1', 'X-POD-Status': 'prepared', 'X-POD-ClientId': 'full-cid-1', 'X-POD-Name': 'PO FULL-1' } }).then(r => r.json());
+  const send = (cid, body = full) => fetch(B + '/api/pods/' + up.podId + '/full-photo', { method: 'POST', body, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf', 'X-POD-ClientId': cid } });
+  assert.equal((await send('someone-else')).status, 404, 'only the phone that sent the document');
+  assert.equal((await send('full-cid-1', Buffer.from('not a pdf at all, just text here for the check'))).status, 400);
+  assert.equal((await send('full-cid-1')).status, 200);
+  const row = db.prepare('SELECT photoFullFile, photoFullAt FROM pods WHERE id = ?').get(up.podId);
+  assert.ok(row.photoFullFile && fs.existsSync(row.photoFullFile));
+  // dispatch sees it on the load and can open it; a driver link can't
+  const one = (await api('GET', `/api/loads/${up.loadId}`)).body;
+  assert.equal(one.pods.find(p => p.id === up.podId).hasFullPhoto, 1);
+  const cookie = (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ship@test.example', password: PW }) })).headers.get('set-cookie');
+  const got = await fetch(B + '/api/pods/' + up.podId + '/full-photo', { headers: { cookie } });
+  assert.equal(got.status, 200); assert.ok(Buffer.from(await got.arrayBuffer()).equals(full));
+  assert.equal((await fetch(B + '/api/pods/' + up.podId + '/full-photo', { headers: { 'X-Api-Key': tok } })).status, 401);
+  // 60 days on: gone
+  const { purgeFullPhotos } = require('../pods');
+  assert.ok(purgeFullPhotos(Date.now() + 61 * 86400000) >= 1);
+  assert.equal(fs.existsSync(row.photoFullFile), false);
+  assert.equal(db.prepare('SELECT photoFullFile FROM pods WHERE id = ?').get(up.podId).photoFullFile, null);
 });
