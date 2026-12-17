@@ -23,7 +23,7 @@ const twilioFake = http.createServer((req, res) => {
     res.writeHead(201, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ sid: 'SM' + smsSent.length, status: 'queued' }));
   });
 }).listen(TW_PORT, '127.0.0.1');
-Object.assign(process.env, { DRIVER_REQUEST_BATCH_MS: '400', TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok-test', TWILIO_FROM: '+18884017286', TWILIO_API_BASE: 'http://127.0.0.1:' + TW_PORT });
+Object.assign(process.env, { HOOKS_ALLOW_LOCAL: '1', HOOK_DELAY_MS: '200', DRIVER_REQUEST_BATCH_MS: '400', TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok-test', TWILIO_FROM: '+18884017286', TWILIO_API_BASE: 'http://127.0.0.1:' + TW_PORT });
 const { db } = require('../db');
 const { createUser } = require('../auth');
 
@@ -2288,4 +2288,35 @@ test('paper BOL for the driver: dispatch puts it on a paper load, only that load
   // another company can't put one on our load
   const brk = await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'brk@test.example', password: PW }) });
   assert.equal((await fetch(B + `/api/loads/${l.id}/paper-bol`, { method: 'PUT', body: pdf, headers: { cookie: (brk.headers.get('set-cookie') || '').split(';')[0], 'Content-Type': 'application/pdf' } })).status, 404);
+});
+
+// Instant updates for HaulProofFMS: a nudge right after a load changes (hooks.js)
+const hookHits = [];
+const HOOK_PORT = PORT + 1500;
+const hookFake = http.createServer((req, res) => { let body = ''; req.on('data', c => body += c); req.on('end', () => { hookHits.push({ sig: req.headers['x-haulproof-signature'], body }); res.writeHead(200); res.end('{}'); }); }).listen(HOOK_PORT, '127.0.0.1');
+test.after(() => hookFake.close());
+test('instant updates: a connected app registers its address and gets one signed "load changed" nudge per burst, without load data', async () => {
+  const api = await login('brk@test.example');
+  const url = `http://127.0.0.1:${HOOK_PORT}/hp`, secret = crypto.randomBytes(24).toString('hex');
+  assert.equal((await api('PUT', '/api/hooks', { url: 'http://evil.example/x', secret })).status, 400, 'https only');
+  assert.equal((await api('PUT', '/api/hooks', { url, secret: 'short' })).status, 400, 'a real secret');
+  const reg = await api('PUT', '/api/hooks', { url, secret }); assert.equal(reg.status, 200, JSON.stringify(reg.body));
+  const l = (await api('POST', '/api/loads', { poNumber: 'HOOK-1' })).body.load;
+  await api('PUT', `/api/loads/${l.id}`, { instructions: 'Call ahead' });
+  for (let i = 0; i < 40 && !hookHits.length; i++) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 400));
+  const mine = hookHits.filter(h => JSON.parse(h.body).loadId === l.id);
+  assert.equal(mine.length, 1, 'one nudge for the burst');
+  const b = JSON.parse(mine[0].body);
+  assert.equal(b.event, 'load.changed'); assert.equal(b.poNumber, 'HOOK-1');
+  assert.deepEqual(Object.keys(b).sort(), ['at', 'event', 'loadId', 'poNumber', 'types']);
+  assert.equal(mine[0].sig, 'sha256=' + crypto.createHmac('sha256', secret).update(mine[0].body).digest('hex'), 'signed with the app\'s secret');
+  // another company's load: no nudge to this company
+  const ship = await login('ship@test.example');
+  hookHits.length = 0;
+  await ship('POST', '/api/loads', { poNumber: 'HOOK-OTHER' });
+  await new Promise(r => setTimeout(r, 600));
+  assert.equal(hookHits.length, 0);
+  assert.equal((await api('GET', '/api/hooks')).body.hooks.length, 1);
+  assert.equal((await api('DELETE', '/api/hooks', { url })).body.removed, 1);
 });

@@ -292,6 +292,7 @@ app.post('/api/auth/help', (req, res) => {
 });
 
 // --- resources ---
+app.use('/api/hooks', require('./hooks').router);   // a connected app's instant-update address (HaulProofFMS): nudged when a load changes
 app.use('/api/loads', require('./driverrequest').router);   // POST /:id/request-driver: ask the carrier who's driving
 app.use('/api/loads', require('./checkon').router);   // GET /check-on: pickups close/past with the driver not on the way
 app.use('/api/loads', require('./paperbol').router);   // PUT/DELETE /:id/paper-bol: the BOL the driver shows or prints (paper loads)
