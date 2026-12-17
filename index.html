@@ -453,6 +453,8 @@
   th.ldSortTh:hover{color:var(--primary);}
   th.ldSortTh.on{color:var(--primary);}
   .ldSortArrow{font-size:10px;}
+  .ldSortArrow.idle{opacity:.35;}   /* a faint ↕ on every sortable header so it's clear a click sorts it */
+  th.ldSortTh:hover .ldSortArrow.idle{opacity:.8;}
   .setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;}
   .settile{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:rgba(127,140,170,.07);font-size:14px;}
   .settile .hp-switch{margin-top:2px;}
@@ -5060,8 +5062,8 @@
     }).map(x => x.l);
   }
   function ldTh(key, label, cls) {
-    const on = _ldSort.key === key, arrow = on ? (_ldSort.dir === -1 ? ' ▼' : ' ▲') : '';
-    return `<th class="ldSortTh${on ? ' on' : ''}${cls ? ' ' + cls : ''}" data-sort="${key}" title="Sort by ${label}" aria-sort="${on ? (_ldSort.dir === -1 ? 'descending' : 'ascending') : 'none'}">${label}<span class="ldSortArrow">${arrow}</span></th>`;
+    const on = _ldSort.key === key, arrow = on ? (_ldSort.dir === -1 ? ' ▼' : ' ▲') : ' ↕';
+    return `<th class="ldSortTh${on ? ' on' : ''}${cls ? ' ' + cls : ''}" data-sort="${key}" title="Sort by ${label}" aria-sort="${on ? (_ldSort.dir === -1 ? 'descending' : 'ascending') : 'none'}">${label}<span class="ldSortArrow${on ? '' : ' idle'}">${arrow}</span></th>`;
   }
   function wireLdSort(box) {
     box.querySelectorAll('.ldSortTh').forEach(th => th.onclick = () => {
