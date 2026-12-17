@@ -59,8 +59,9 @@
   input.listFilter{padding:11px 13px;border:1.5px solid var(--primary-line);border-radius:10px;font-size:14px;background:var(--surface,var(--surface));box-shadow:0 1px 2px rgba(20,30,50,.05);}
   input.listFilter::placeholder{color:var(--muted);}
   /* Search bars take the left half of the card, not the whole width, so they stand apart from the list (Brian, 11/25). Full width on phones. */
-  input.listFilter, #lSearch, #cmDocSearch, #hqQ{width:50% !important;max-width:50%;flex:0 1 50% !important;min-width:0 !important;box-sizing:border-box;}
-  @media (max-width:760px){ input.listFilter, #lSearch, #cmDocSearch, #hqQ{width:100% !important;max-width:none;flex:1 1 auto !important;} }
+  input.listFilter, #lSearchWrap, #cmDocSearch, #hqQ{width:50% !important;max-width:50%;flex:0 1 50% !important;min-width:0 !important;box-sizing:border-box;}
+  #lSearch{width:100% !important;flex:1 1 auto;min-width:0;box-sizing:border-box;}
+  @media (max-width:760px){ input.listFilter, #lSearchWrap, #cmDocSearch, #hqQ{width:100% !important;max-width:none;flex:1 1 auto !important;} }
   input.listFilter:focus{outline:none;border-color:var(--primary,var(--primary));box-shadow:0 0 0 3px rgba(23,87,214,.14);}
   .row{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;} @media(max-width:720px){.row{grid-template-columns:1fr 1fr;}}
   /* buttons */
@@ -1279,7 +1280,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div><h1 style="margin-bottom:0;">Loads</h1><p class="sub" style="margin-bottom:0;">Your loads — assign an FMCSA-verified carrier and track full history. Start a new one with <b>＋ New load</b> below (upload the BOL, or create it and add paperwork later).</p></div>
       </div>
-      <div style="margin-top:12px;display:flex;gap:10px;"><input id="lSearch" placeholder="Search loads by PO #, carrier, consignee"><button class="ghost" id="lSearchBtn" type="button">Search</button></div>
+      <div style="margin-top:12px;display:flex;gap:10px;"><div id="lSearchWrap" style="position:relative;display:flex;"><input id="lSearch" placeholder="Search loads by PO #, carrier, consignee" style="padding-right:34px;"><button type="button" id="lSearchClear" title="Clear the search and show all loads" aria-label="Clear search" style="display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:4px 8px;font-size:16px;line-height:1;color:var(--muted);cursor:pointer;box-shadow:none;width:auto;">✕</button></div><button class="ghost" id="lSearchBtn" type="button">Search</button></div>
       <div class="ldfilters" id="ldFilters"></div>
       <div id="loadList" style="margin-top:12px;"></div>
     </div>
@@ -4767,7 +4768,7 @@
     box.querySelectorAll('.ldf').forEach(b => b.onclick = () => { _loadFilter = b.dataset.f; _loadsShown = 10; loadLoads(); });
   }
   // Open the Loads list on one filter (from a dashboard tile or a Needs-attention item).
-  function showLoadsFiltered(key) { _loadFilter = key || ''; _loadsShown = 10; if ($('lSearch')) $('lSearch').value = ''; selectTab('documents'); loadLoads(); }
+  function showLoadsFiltered(key) { _loadFilter = key || ''; _loadsShown = 10; if ($('lSearch')) $('lSearch').value = ''; if ($('lSearchClear')) $('lSearchClear').style.display = 'none'; selectTab('documents'); loadLoads(); }
   function startNewLoad() {
     selectTab('documents');
     const f = $('upForm'), t = $('upToggle');
@@ -5323,6 +5324,20 @@
   // Record the last keystroke in the search box so auto-refresh can stay live on a FILTERED view (the common
   // case: watching one PO) without re-querying out from under someone who's still typing.
   $('lSearch') && $('lSearch').addEventListener('input', function () { _lSearchTypedAt = Date.now(); });
+  // ✕ in the search box clears it, and an emptied box shows all loads again without pressing Search (Brian 12/17).
+  (function () {
+    const inp = $('lSearch'), x = $('lSearchClear'); if (!inp || !x) return;
+    let _lastQ = inp.value.trim();
+    const sync = () => { x.style.display = inp.value ? '' : 'none'; };
+    const showAll = () => { _lastQ = ''; _loadsShown = 10; loadLoads(); };
+    inp.addEventListener('input', () => { sync(); if (!inp.value.trim() && _lastQ) showAll(); });
+    inp.addEventListener('keydown', e => { if (e.key === 'Escape' && inp.value) { inp.value = ''; sync(); showAll(); } });
+    const run = () => { _lastQ = inp.value.trim(); sync(); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+    $('lSearchBtn').addEventListener('click', run);
+    x.onclick = () => { inp.value = ''; sync(); showAll(); inp.focus(); };
+    sync();
+  })();
 
   let curLoad = null;
   let _lastPods = [];      // most recent pods for the open load (so edit-mode re-render has them)
