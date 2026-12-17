@@ -1177,14 +1177,14 @@ const TOOLS = [
       return Object.assign({ assigned_carrier: car.name, carrier_drivers: drvs }, loadDetail(d2, base));
     } },
   { name: 'check_on_drivers', title: 'Loads to check on',
-    description: 'The check-on list: loads whose pickup appointment is within 2 hours (or past) where the driver hasn’t tapped “On my way” in HaulProof, loads an hour past pickup time not picked up, and loads within 4 hours of pickup with no driver. Each has the pickup time (Central), why, and the carrier and driver phone numbers to call. Loads only show here once they have a pickup time (create_load / update_load pickup). Also says who gets the check-on emails.',
+    description: 'The check-on list: loads whose pickup appointment is within 2 hours (or past) where the driver hasn’t tapped “On my way” in HaulProof, loads an hour past pickup time not picked up, loads within 4 hours of pickup with no driver, and (up to a day ahead) loads whose driver is still running another load first and, by his delivery time plus the drive to our pickup, likely can’t make the pickup window (a driver busy on another load who can still make it is NOT listed: that’s expected). Each has the pickup time (Central), why, and the carrier and driver phone numbers to call. Loads only show here once they have a pickup time (create_load / update_load pickup). Also says who gets the check-on emails.',
     inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true },
     run: async (user, a, base) => {
       needCompany(user);
       const r = await api(user, 'GET', '/api/loads/check-on');
       return { count: r.items.length, emails_go_to: r.emails, rules: r.rules,
         loads: r.items.map(i => ({ load: i.loadNumber || i.poNumber, po_number: i.poNumber, customer: i.customer, pickup: i.pickupText, why: i.reason,
-          minutes_until_pickup: i.minutesUntilPickup, carrier: i.carrier, carrier_phone: i.carrierPhone, driver: i.driver, driver_phone: i.driverPhone, last_note: i.lastNote || null,
+          minutes_until_pickup: i.minutesUntilPickup, driver_other_load: i.priorLoad ? { delivering_in: i.priorLoad.deliveryCity || null, load: i.priorLoad.loadNumber || i.priorLoad.poNumber || null, estimated_arrival_at_our_pickup: i.priorLoad.etaText || null, minutes_late: i.priorLoad.lateMinutes == null ? null : i.priorLoad.lateMinutes, using_app_on_it: !!i.priorLoad.usingApp } : null, carrier: i.carrier, carrier_phone: i.carrierPhone, driver: i.driver, driver_phone: i.driverPhone, last_note: i.lastNote || null,
           portal_link: base + '/app?load=' + encodeURIComponent(i.id) })) };
     } },
   { name: 'add_load_note', title: 'Save a call note on a load',

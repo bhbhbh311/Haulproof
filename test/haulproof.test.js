@@ -1585,6 +1585,58 @@ test('check-on list: pickup close and the driver not "On my way" (or no driver, 
   assert.equal(ed.body.load.pickupAt, null);
 });
 
+test('back-to-back loads: a driver still on another load is only flagged when the drive time says he can’t make our pickup; another company’s load stays private', async () => {
+  const CO = require('../checkon'), BB = require('../backtoback');
+  require('../samsara'); require('../stoptimes');
+  // window ends: "7-3" from 7 AM is 3 PM; no window is the appointment itself
+  const seven = CO.parsePickup('11/20/2026 7-3');
+  assert.equal(BB.windowEnd(seven.at, seven.note), Date.UTC(2026, 10, 20, 21, 0));
+  assert.equal(BB.windowEnd(seven.at, null), seven.at);
+  assert.equal(BB.driveMs(100), Math.round(2.4 * 3600e3), '100 mi straight = 120 road mi at 50 mph');
+  // map points (the geocoder cache)
+  const geo = db.prepare('INSERT OR REPLACE INTO geo_cache (q, lat, lng, approx, at) VALUES (?,?,?,1,?)');
+  geo.run('C|shawnee, ks', 39.04, -94.72, Date.now()); geo.run('C|springfield, mo', 37.21, -93.29, Date.now());
+  const brk = await login('brk@test.example');
+  const car = org('Back To Back Carrier LLC', 'carrier'), other = org('Other Broker B2B LLC', 'broker');
+  const H = 3600e3, now = Date.now();
+  const drv = name => { const d = id(); db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(d, car, name, '9135550199', 'drv_' + id(), now); return d; };
+  const dan = drv('Dan Double'), sam = drv('Sam Steady');
+  const ours = async (po, pickupAt, d, name) => {
+    const l = (await brk('POST', '/api/loads', { poNumber: po, pickup: pickupAt })).body.load;
+    db.prepare('UPDATE loads SET origin = ?, carrierId = ?, carrierName = ?, driverName = ?, assignedDriverId = ?, status = ? WHERE id = ?').run('Springfield, MO', car, 'Back To Back Carrier LLC', name, d, 'assigned', l.id);
+    return l;
+  };
+  const prior = (owner, d, name, dest, inAgo) => {
+    const p = id();
+    db.prepare("INSERT INTO loads (id, orgId, poNumber, destination, carrierId, carrierName, driverName, assignedDriverId, pickupAt, pickedUpAt, enRouteAt, status, createdAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,'assigned',?)")
+      .run(p, owner, 'PRIOR-' + name, dest, car, 'Back To Back Carrier LLC', name, d, now - 10 * H, now - 9 * H, now - 11 * H, now - 12 * H);
+    db.prepare("INSERT INTO stop_times (id, loadId, kind, stopNumber, inAt, updatedAt) VALUES (?, ?, 'delivery', 1, ?, ?)").run(id(), p, now - inAgo, now);
+    return p;
+  };
+  // Dan is at a receiver in Shawnee (another broker's load): free in ~50 min, ~180 road miles to Springfield → can't make a pickup 2 h out
+  prior(other, dan, 'Dan Double', 'Shawnee, KS', 10 * 60e3);
+  const late = await ours('B2B-LATE', now + 2 * H, dan, 'Dan Double');
+  // Sam is unloading in Springfield (our own load): free in ~10 min, right there → makes a pickup 1 h out, so he's NOT flagged
+  prior(broker, sam, 'Sam Steady', 'Springfield, MO', 50 * 60e3);
+  const ok = await ours('B2B-OK', now + 1 * H, sam, 'Sam Steady');
+  const items = (await brk('GET', '/api/loads/check-on')).body.items;
+  const l = items.find(i => i.poNumber === 'B2B-LATE');
+  assert.equal(l.stage, 'late_risk', JSON.stringify(l));
+  assert.match(l.reason, /^Driver may be late: still on another load; ~\d+ mi to our pickup → about .+ after the pickup/);
+  assert.ok(!/Shawnee|PRIOR/.test(JSON.stringify(l)), 'another broker’s load: no city or load # shown');
+  assert.ok(l.priorLoad.lateMinutes > 60 && l.priorLoad.lateMinutes < 240, String(l.priorLoad.lateMinutes));
+  assert.ok(!items.some(i => i.poNumber === 'B2B-OK'), 'on another load but on time: not on the list');
+  // once Sam's other load is delivered (checked out), the normal rule is back: 1 h out and not "On my way" → listed
+  db.prepare("UPDATE stop_times SET outAt = ? WHERE loadId IN (SELECT id FROM loads WHERE poNumber = 'PRIOR-Sam Steady')").run(now);
+  assert.equal((await brk('GET', '/api/loads/check-on')).body.items.find(i => i.poNumber === 'B2B-OK').stage, 'not_en_route');
+  // emailed once as its own reason
+  await brk('PUT', '/api/loads/check-on/settings', { emails: 'disp@test.example' });
+  const sent = (await CO.tick(Date.now(), { anyHour: true })).find(s => s.org === 'Test Broker LLC');
+  assert.ok(sent && sent.loads.includes('B2B-LATE'));
+  assert.match(db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND detail LIKE 'Check-on reminder%'").get(late.id).detail, /Driver may be late/);
+  void ok;
+});
+
 test('add signed BOL: an already-signed paper BOL is filed on the stop as signed (upload link or portal), the unsigned BOL leaves the driver, nothing emailed; a second one is refused', async () => {
   const lid = id(), unsigned = id();
   db.prepare(`INSERT INTO loads (id, orgId, loadNumber, poNumber, status, podMode, createdAt) VALUES (?,?,?,?,'assigned','epod',?)`).run(lid, broker, '125361', '125361', Date.now());

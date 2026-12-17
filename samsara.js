@@ -135,9 +135,18 @@ function markToken(t, error) {
 }
 
 // ---- geocoding (free: US Census; city-only stops fall back to OpenStreetMap, approximate) ----
-async function geocode(stop) {
+function geoKey(stop) {
   const street = [stop.addr, stop.city, [stop.state, stop.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  const q = (stop.addr ? 'A|' : 'C|') + street.toLowerCase();
+  return { street, q: (stop.addr ? 'A|' : 'C|') + street.toLowerCase() };
+}
+// Cache only (no network): for code that can't wait, e.g. the check-on list. null = not looked up yet or not found.
+function cachedPoint(stop) {
+  if (!stop || (!stop.city && !stop.zip)) return null;
+  const hit = db.prepare(`SELECT lat, lng, approx FROM geo_cache WHERE q = ?`).get(geoKey(stop).q);
+  return hit && hit.lat != null ? { lat: hit.lat, lng: hit.lng, approx: !!hit.approx } : null;
+}
+async function geocode(stop) {
+  const { street, q } = geoKey(stop);
   if (!stop.city && !stop.zip) return null;
   const hit = db.prepare(`SELECT * FROM geo_cache WHERE q = ?`).get(q);
   if (hit && (hit.lat != null || Date.now() - hit.at < 7 * 24 * 60 * MIN)) return hit.lat != null ? { lat: hit.lat, lng: hit.lng, approx: !!hit.approx } : null;
@@ -400,4 +409,4 @@ router.post('/poll', requireAuth, async (req, res) => {
   try { res.json(await tick()); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-module.exports = { router, start, tick, matchTruck, miles, posText, tokenForLoad };
+module.exports = { router, start, tick, matchTruck, miles, posText, tokenForLoad, geocode, cachedPoint };
