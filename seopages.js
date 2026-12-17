@@ -78,13 +78,15 @@ const PAPER = {
   path: '/paper-bol', short: 'Paper BOL, same day',
   title: 'Signed Paper BOL Photo App: Get PODs the Same Day | HaulProof ePOD',
   description: 'Not ready for electronic proof of delivery? The receiver signs the paper BOL as usual, the driver photographs it in HaulProof, and the signed POD is emailed the moment the stop is done, so you bill and get paid sooner.',
-  eyebrow: 'Not ready for ePOD? Paper BOL works too',
+  eyebrow: 'Paper BOL is included on every HaulProof plan',
   h1: 'Get the signed paper BOL back the same day, without switching to ePOD',
   lead: 'Some shippers and receivers still want their paper bill of lading signed by hand. That\'s fine. With HaulProof\'s Paper BOL option, the receiver signs the paper like always, the driver takes a photo of it before leaving the dock, and the signed POD is in your inbox right away, not at the end of the week.',
   sections: [
     ['Nothing changes at the dock', '<p>The receiver signs the same paper BOL they always have. There\'s no new process for them and nothing to approve. The only difference is what happens next.</p>'],
-    ['The driver sends a photo before pulling out', '<p>At each delivery stop, the driver takes a photo of the signed BOL in HaulProof. That photo becomes the signed POD for the stop. On a multi-stop load, every stop gets its own photo, and the load stays on the driver\'s list until each one is in.</p>'],
+    ['The driver sends a photo before pulling out', '<p>At each delivery stop, the driver takes a photo of the signed BOL in HaulProof. AI finds the page in the photo, crops and straightens it, and cleans it up so it reads like a scan. That becomes the signed POD for the stop. On a multi-stop load, every stop gets its own photo, and the load stays on the driver\'s list until each one is in.</p>'],
     ['The POD is emailed right away', '<p>As soon as the photo is in, it\'s emailed to the same people as an ePOD: the customer\'s document recipients, the sales rep for that stop and anyone subscribed to the load. Billing has the POD the day the freight is delivered.</p>'],
+    ['Send it to as many people as you want', '<p>Add as many email addresses as you need: your billing team, the customer, the broker, your factoring company. Set them for every load, for one customer, or for a single load. There\'s no charge per recipient.</p>'],
+    ['Every BOL in one place', '<p>If your paperwork is scattered across trucks, inboxes and camera rolls, HaulProof keeps every signed BOL filed under its load, with its photos, check-in times and history. Find any one by load # or PO and download it whenever someone asks. We\'ll help you get set up.</p>'],
     ['The same tracking as ePOD', '<p>Paper BOL loads still have the driver tap "On my way" and check in at pickup and at each stop, so you know where every load stands. Every load keeps its timeline, and the Dashboard shows which stops are still waiting on a photo.</p>'],
     ['Choose per customer, and switch any time', '<p>Set Paper BOL or ePOD for your whole company, then change it for any customer. When a customer is ready to sign on the phone, switch them to ePOD. Nothing else about their loads changes. If you want ePOD on every load, you can turn the Paper BOL option off.</p>'],
     ['Why it gets you paid sooner', '<p>Shippers and brokers usually want the signed POD before they pay, and factoring companies usually need it to fund an invoice. Every day a signed BOL sits in the truck is a day added to when you get paid. <a href="/guides/faster-pods-faster-payment">Read how faster PODs get invoices paid sooner</a>.</p>'],
@@ -328,7 +330,7 @@ function pricingPage() {
 <section class="tiers">${P.tiers.map(tier).join('')}<div class="tier"><div class="n">More drivers</div><div class="p">+$20<small>/month</small></div><p>for every 5 more drivers: 20 drivers is $79.99, 25 is $99.99, and so on</p><a class="btn" href="/request">Talk to us</a></div></section>
 <section class="card"><h2>Every plan includes</h2><ul class="checks">
 <li>Unlimited loads and documents</li><li>Unlimited AI: signature boxes placed for you, rate cons read</li><li>Unlimited dispatcher and admin logins</li>
-<li>ePOD (signed on the driver's phone) or Paper BOL photos</li><li>Signed PODs emailed the moment a stop is done</li><li>Driver links by text: no app to download</li>
+<li>Paper BOL photos on every plan, and ePOD when your customers are ready</li><li>AI crops, straightens and cleans up BOL photos so they read like scans</li><li>Signed BOLs sent to as many email addresses as you want</li><li>Every BOL and POD filed under its load, in one place</li><li>Signed PODs emailed the moment a stop is done</li><li>Driver links by text: no app to download</li>
 <li>Pickup and delivery photos, check-ins and time stamps</li><li>Dashboard alerts for late pickups and loads with no driver</li></ul></section>
 <section class="card" style="margin-top:18px"><h2>Hauling for a broker or shipper on HaulProof? Their loads are free.</h2>
 <p>When a broker or shipper puts you on a load in HaulProof, you and your drivers use it free on their loads. No sign-up fee, no trial clock.</p>
