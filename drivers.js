@@ -65,6 +65,12 @@ function sameOrg(req, orgId) { return req.user.role === 'superadmin' ? true : (o
 // "Don't text this driver": they asked not to be texted their link again (Summertime's Keith and AJ). Every Text
 // link (portal, load screen, connector) stops and asks first; the server sends only with force. noTextNote says why.
 for (const c of ['noText INTEGER', 'noTextNote TEXT', 'noTextAt INTEGER']) { try { db.exec(`ALTER TABLE drivers ADD COLUMN ${c}`); } catch (e) {} }
+// The driver's language for the driver app and the texts we send them: 'es' (Spanish), 'ru' (Russian) or null
+// (English / the phone's own language). Set by the driver (🌐 in the app) or by dispatch (Edit driver).
+try { db.exec('ALTER TABLE drivers ADD COLUMN language TEXT'); } catch (e) {}
+const DRIVER_LANGS = ['en', 'es', 'ru'];
+// From a request body: undefined = leave it, '' / 'en' / unknown = English (stored as null), 'es' / 'ru' = that.
+function langFrom(v) { if (v === undefined) return undefined; const l = String(v || '').trim().toLowerCase().slice(0, 2); return l === 'es' || l === 'ru' ? l : null; }
 // From a PUT body: { noText, noTextNote } → the columns to write (or null when the body doesn't change them).
 function noTextFrom(b, d) {
   if (!b || (b.noText === undefined && b.noTextNote === undefined)) return null;
@@ -79,7 +85,7 @@ function saveNoText(b, d) {
 const noTextMsg = d => 'NO_TEXT: ' + (d.name || 'This driver') + ' asked not to be texted the link' + (d.noTextNote ? ' (' + d.noTextNote + ')' : '') + '.';
 function driverOut(req, d) {
   return { id: d.id, name: d.name, phone: d.phone, email: d.email || '', hasPin: !!d.pinHash, active: !!d.active, createdAt: d.createdAt,
-    noText: !!d.noText, noTextNote: d.noTextNote || null, noTextAt: d.noTextAt || null,
+    noText: !!d.noText, noTextNote: d.noTextNote || null, noTextAt: d.noTextAt || null, language: d.language || 'en',
     linkOpenedAt: d.linkOpenedAt || null, linkLastOpenedAt: d.linkLastOpenedAt || null,   // when they tapped their link
     // Whether driver PINs are on at all, and whether this driver has opened their link: with PINs off (the normal
     // case since 12/9) tapping the link IS opening it; with PINs on it means they got past the PIN screen.
@@ -173,9 +179,18 @@ router.get('/link-info', (req, res) => {
     needsPinCreate: on && !!(r.driver && !r.driver.pinHash),   // brand-new driver with no PIN yet → this phone claims the link (/claim-device)
     canClaim: on && !!(r.driver && !r.driver.pinHash),
     autoPin: on && !!(r.driver && r.driver.pinHash && r.driver.autoPin),   // locked to another phone; the driver never picked a PIN
-    name: r.driver ? r.driver.name : '',
+    name: r.driver ? r.driver.name : '', language: r.driver ? (r.driver.language || null) : null,
     company: r.org ? r.org.name : '', companyKind: r.org ? (r.org.kind || 'customer') : '',
     office: !!(r.driver && officeLoginFor(r.driver)) });   // an owner-operator: this driver also has an office login
+});
+// The driver picked a language in the app (🌐): keep it on their record, so the office's texts go out in it.
+router.post('/my-language', express.json(), (req, res) => {
+  const r = resolveKey(req);
+  if (!r || !r.driver) return res.status(401).json({ error: 'This link is not valid' });
+  const raw = String((req.body && req.body.language) || '').trim().toLowerCase();
+  if (!DRIVER_LANGS.includes(raw)) return res.status(400).json({ error: 'Pick English, Spanish or Russian' });
+  db.prepare(`UPDATE drivers SET language = ? WHERE id = ?`).run(langFrom(raw), r.driver.id);
+  res.json({ ok: true, language: raw });
 });
 // Exchange the correct PIN for an "unlock" value the app stores and replays on every request.
 // Wrong-PIN limit: after 5 misses on one driver link, PIN checks pause for 10 minutes (stops guessing a 4-digit PIN).
@@ -975,7 +990,7 @@ router.put('/for-carrier/:carrierId/:driverId', requireAuth, requireDriverManage
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   const active = b.active !== undefined ? (b.active ? 1 : 0) : d.active;
   db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, active = ? WHERE id = ?`).run(name, phone, email, active, d.id);
-  saveNoText(b, d);
+  saveNoText(b, d); saveLanguage(b, d);
   res.json({ driver: brokerDriverOut(req, db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id)) });
 });
 function brokerDriverOut(req, d) {
@@ -1154,7 +1169,7 @@ router.put('/:id', requireAuth, requireDriverManager, (req, res) => {
     resetPin = 1;   // an admin-set PIN — prompt the driver to set their own on next use
   }
   db.prepare(`UPDATE drivers SET name = ?, phone = ?, email = ?, pinHash = ?${resetPin ? ', mustChangePin = 1, autoPin = 0' : ''} WHERE id = ?`).run(name, phone || null, email || null, pinHash, d.id);
-  saveNoText(b, d);
+  saveNoText(b, d); saveLanguage(b, d);
   res.json({ driver: driverOut(req, db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(d.id)) });
 });
 
@@ -1200,9 +1215,14 @@ router.post('/:id/text-link', requireAuth, requireDriverManager, async (req, res
   const org = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(d.orgId);
   return textDriverLink(req, res, d, org ? org.name : '');
 });
-// The text itself: short, with the link on its own last line so phones show a preview card.
-function driverLinkSms(first, orgName, link) {
-  return (orgName || 'Dispatch') + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link and your loads show up there. ' + require('./twilio').saveNumberLine() + ' Reply STOP to opt out.\n' + link;
+function saveLanguage(b, d) { const l = langFrom(b && b.language); if (l !== undefined) db.prepare(`UPDATE drivers SET language = ? WHERE id = ?`).run(l, d.id); }
+// The text itself: short, with the link on its own last line so phones show a preview card. lang: the driver's
+// language ('es', 'ru'); the app opens in it too.
+function driverLinkSms(first, orgName, link, lang) {
+  const who = orgName || 'Dispatch', save = require('./twilio').saveNumberLine(lang);
+  if (lang === 'es') return who + ': aquí está su app de conductor HaulProof' + (first ? ', ' + first : '') + '. Toque el enlace y ahí aparecen sus cargas. ' + save + ' Responda STOP para no recibir más mensajes.\n' + link;
+  if (lang === 'ru') return who + ': ваше приложение водителя HaulProof' + (first ? ', ' + first : '') + '. Нажмите на ссылку — там ваши грузы. ' + save + ' Ответьте STOP, чтобы отписаться.\n' + link;
+  return who + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link and your loads show up there. ' + save + ' Reply STOP to opt out.\n' + link;
 }
 async function textDriverLink(req, res, d, orgName) {
   const T = require('./twilio');
@@ -1215,7 +1235,7 @@ async function textDriverLink(req, res, d, orgName) {
   try {
     const me = String(req.user.email || '');
     const cur = db.prepare(`SELECT id FROM loads WHERE assignedDriverId = ? ORDER BY createdAt DESC LIMIT 1`).get(d.id);
-    const r = await T.sendText({ to: d.phone, body: driverLinkSms(first, orgName, link), orgId: req.user.orgId || null, driverId: d.id, sentBy: me || null,
+    const r = await T.sendText({ to: d.phone, body: driverLinkSms(first, orgName, link, d.language), orgId: req.user.orgId || null, driverId: d.id, sentBy: me || null,
       loadId: cur ? cur.id : null, notifyEmail: me && !/^haulproofhelp\+/i.test(me) ? me : (process.env.SUPERADMIN_EMAIL || null), link, driverName: d.name,
       callbackBase: require('./invite').originOf(req) });
     return res.json({ ok: true, sentTo: r.to, status: r.status, sid: r.sid });
@@ -1238,6 +1258,7 @@ module.exports.driverForLogin = driverForLogin;
 module.exports.pinsOn = pinsOn;
 module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
+module.exports.driverLinkSms = driverLinkSms;
 module.exports.brokerOwnDriverBlocked = brokerOwnDriverBlocked;
 module.exports.BROKER_OWN_DRIVER = BROKER_OWN_DRIVER;
 module.exports.issueRecipients = issueRecipients;

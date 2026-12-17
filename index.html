@@ -2093,6 +2093,8 @@
     </div>
     <label style="margin-top:12px;display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-weight:500;"><input type="checkbox" id="edNoText" style="width:auto;margin:0;"> Asked not to be texted the link (Text link asks first)</label>
     <input id="edNoTextNote" placeholder="Why / who asked (optional)" style="margin-top:6px;">
+    <label for="edLang" style="margin-top:12px;">Language</label>
+    <select id="edLang" title="The driver app and the link text go out in this language. The driver can also change it in the app (🌐)."><option value="en">English</option><option value="es">Spanish (Español)</option><option value="ru">Russian (Русский)</option></select>
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center;">
       <button id="edSave" type="button">Save changes</button>
       <button class="ghost" id="edCancel" type="button">Cancel</button>
@@ -3847,10 +3849,11 @@
           + '<label style="display:inline;font-size:12.5px;font-weight:400;"><input type="checkbox" class="eA"' + (d.active ? ' checked' : '') + ' style="width:auto;"> Active</label>'
           + '<label style="display:inline;font-size:12.5px;font-weight:400;" title="They asked not to be texted the link. Text link then asks first."><input type="checkbox" class="eNT"' + (d.noText ? ' checked' : '') + ' style="width:auto;"> Don’t text</label>'
           + '<input class="eNTN" value="' + esc(d.noTextNote || '') + '" placeholder="Why / who asked" ' + inp + '>'
+          + '<select class="eL" title="Language for the driver app and the link text" style="width:auto;padding:4px 6px;font-size:12.5px;">' + '<option value="en">English</option><option value="es">Spanish (Español)</option><option value="ru">Russian (Русский)</option>'.replace('value="' + (d.language || 'en') + '"', 'value="' + (d.language || 'en') + '" selected') + '</select>'
           + '<button class="eS" type="button" style="padding:5px 10px;font-size:12px;">Save</button><button class="ghost eC" type="button" style="padding:5px 10px;font-size:12px;">Cancel</button><span class="eM" style="font-size:12px;"></span>';
         row.querySelector('.eC').onclick = () => renderCarrierHelp(cid, cname, host);
         row.querySelector('.eS').onclick = async () => {
-          try { await api('/api/drivers/for-carrier/' + enc + '/' + encodeURIComponent(d.id), { method: 'PUT', body: JSON.stringify({ name: row.querySelector('.eN').value, phone: row.querySelector('.eP').value, email: row.querySelector('.eE').value, active: row.querySelector('.eA').checked, noText: row.querySelector('.eNT').checked, noTextNote: row.querySelector('.eNTN').value }) }); renderCarrierHelp(cid, cname, host); }
+          try { await api('/api/drivers/for-carrier/' + enc + '/' + encodeURIComponent(d.id), { method: 'PUT', body: JSON.stringify({ name: row.querySelector('.eN').value, phone: row.querySelector('.eP').value, email: row.querySelector('.eE').value, active: row.querySelector('.eA').checked, noText: row.querySelector('.eNT').checked, noTextNote: row.querySelector('.eNTN').value, language: row.querySelector('.eL').value }) }); renderCarrierHelp(cid, cname, host); }
           catch (e) { const m = row.querySelector('.eM'); m.textContent = e.message; m.className = 'eM umsg-err'; }
         };
       };
@@ -3957,7 +3960,11 @@
     let n = String(d.phone || '').replace(/\D/g, ''); if (n.length === 10) n = '1' + n;
     const first = String(d.name || '').trim().split(/\s+/)[0], co = (user && user.orgName) || 'dispatch';
     // Short, with the link on its own last line: iMessage then shows a HaulProof preview card instead of a raw address
-    const body = co + ': here\'s your HaulProof driver app' + (first ? ', ' + first : '') + '. Tap the link and your loads show up there. Link not blue? Reply OK to this text (or save my number) and it turns blue so you can tap it.\n' + d.link;
+    // In the driver's language when dispatch set one (Edit driver → Language, or the driver picked it in the app)
+    const hi = first ? ', ' + first : '';
+    const body = d.language === 'es' ? co + ': aquí está su app de conductor HaulProof' + hi + '. Toque el enlace y ahí aparecen sus cargas. ¿El enlace no está azul? Responda OK a este mensaje (o guarde mi número) y se pone azul para que lo pueda tocar.\n' + d.link
+      : d.language === 'ru' ? co + ': ваше приложение водителя HaulProof' + hi + '. Нажмите на ссылку — там ваши грузы. Ссылка не синяя? Ответьте OK на это сообщение (или сохраните мой номер), и она станет синей.\n' + d.link
+      : co + ': here\'s your HaulProof driver app' + hi + '. Tap the link and your loads show up there. Link not blue? Reply OK to this text (or save my number) and it turns blue so you can tap it.\n' + d.link;
     return 'sms:' + (n ? '+' + n : '') + '?&body=' + encodeURIComponent(body);
   }
   // The "Text link" control: with Twilio on and a phone # saved, a button that texts from the server (works on a PC);
@@ -4062,7 +4069,7 @@
       </div></td>
       <td style="text-align:right;white-space:nowrap;">
         <button class="ghost drvLoads" data-id="${d.id}" data-name="${esc(d.name || 'Driver')}" title="Every load assigned to this driver" style="padding:6px 10px;font-size:12px;">📋 Loads</button>
-        <button class="ghost drvEdit" data-id="${d.id}" data-name="${esc(d.name)}" data-phone="${esc(d.phone || '')}" data-email="${esc(d.email || '')}" data-haspin="${d.hasPin ? 1 : 0}" data-notext="${d.noText ? 1 : 0}" data-notextnote="${esc(d.noTextNote || '')}" style="padding:6px 10px;font-size:12px;">Edit</button>
+        <button class="ghost drvEdit" data-id="${d.id}" data-name="${esc(d.name)}" data-phone="${esc(d.phone || '')}" data-email="${esc(d.email || '')}" data-haspin="${d.hasPin ? 1 : 0}" data-notext="${d.noText ? 1 : 0}" data-notextnote="${esc(d.noTextNote || '')}" data-lang="${esc(d.language || 'en')}" style="padding:6px 10px;font-size:12px;">Edit</button>
         <button class="ghost drvToggle" data-id="${d.id}" data-active="${d.active ? 1 : 0}" style="padding:6px 10px;font-size:12px;">${d.active ? 'Turn off' : 'Turn on'}</button>
         <button class="ghost drvDel" data-id="${d.id}" style="padding:6px 10px;font-size:12px;color:var(--bad);">Remove</button>
       </td></tr>`).join('');
@@ -4168,7 +4175,7 @@
     tbody.onclick = async (e) => {
       const c = e.target.closest('.drvCopy'), t = e.target.closest('.drvToggle'), d = e.target.closest('.drvDel'), ed = e.target.closest('.drvEdit'), em = e.target.closest('.drvEmail');
       const dl = e.target.closest('.drvLoads'); if (dl) { showDriverLoads(dl.dataset.id, dl.dataset.name); return; }
-      if (ed) { openEditDriver({ id: ed.dataset.id, name: ed.dataset.name, phone: ed.dataset.phone, email: ed.dataset.email, hasPin: ed.dataset.haspin === '1', noText: ed.dataset.notext === '1', noTextNote: ed.dataset.notextnote || '' }, orgId, () => loadDrivers(orgId, tbody)); return; }
+      if (ed) { openEditDriver({ id: ed.dataset.id, name: ed.dataset.name, phone: ed.dataset.phone, email: ed.dataset.email, hasPin: ed.dataset.haspin === '1', noText: ed.dataset.notext === '1', noTextNote: ed.dataset.notextnote || '', language: ed.dataset.lang || 'en' }, orgId, () => loadDrivers(orgId, tbody)); return; }
       if (em) {
         em.disabled = true; const o0 = em.textContent; em.textContent = 'Sending…';
         try { await api('/api/drivers/' + em.dataset.id + '/email-link', { method: 'POST' }); em.textContent = 'Sent ✓'; }
@@ -4187,6 +4194,7 @@
     edState = { id: d.id, orgId: orgId || '', reload: reload, hasPin: !!d.hasPin, resetPin: false };
     $('edName').value = d.name || ''; $('edPhone').value = formatUSPhone(d.phone || ''); $('edEmail').value = d.email || '';
     $('edNoText').checked = !!d.noText; $('edNoTextNote').value = d.noTextNote || '';
+    $('edLang').value = d.language || 'en';
     edShowPin();
     $('edMsg').textContent = ''; $('edMsg').className = ''; $('edModal').classList.remove('hide');
     setTimeout(() => { try { $('edName').focus(); } catch (e) {} }, 30);
@@ -4207,7 +4215,7 @@
     if (!edState) return;
     const name = $('edName').value.trim();
     if (!name) { $('edMsg').textContent = "Enter the driver's name"; $('edMsg').className = 'umsg-err'; return; }
-    const body = { name, phone: $('edPhone').value.trim(), email: $('edEmail').value.trim(), noText: $('edNoText').checked, noTextNote: $('edNoTextNote').value.trim() };
+    const body = { name, phone: $('edPhone').value.trim(), email: $('edEmail').value.trim(), noText: $('edNoText').checked, noTextNote: $('edNoTextNote').value.trim(), language: $('edLang').value };
     if (edState.resetPin) body.resetPin = true;
     if (edState.orgId) body.orgId = edState.orgId;
     $('edMsg').textContent = 'Saving…'; $('edMsg').className = '';

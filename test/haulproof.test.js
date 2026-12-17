@@ -849,6 +849,28 @@ test('Text link: with Twilio set up, the server texts the driver their link from
   assert.equal(smsSent.length, before + 1, 'nothing else was sent');
 });
 
+test('Driver language: the driver picks Spanish in the app, dispatch sees it, and the link text goes out in Spanish', async () => {
+  const brk = await login('brk@test.example');
+  const drv = id(), tok = 'drv_' + id();
+  db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(drv, broker, 'Mateo Test', '970-596-3478', tok, Date.now());
+  const app = asDriver(tok);
+  assert.equal((await app('GET', '/api/drivers/link-info')).body.language, null, 'no language yet: the app follows the phone');
+  assert.equal((await app('POST', '/api/drivers/my-language', { language: 'fr' })).status, 400, 'only English, Spanish, Russian');
+  assert.equal((await app('POST', '/api/drivers/my-language', { language: 'es' })).status, 200);
+  assert.equal((await app('GET', '/api/drivers/link-info')).body.language, 'es');
+  const before = smsSent.length;
+  assert.equal((await brk('POST', '/api/drivers/' + drv + '/text-link', {})).status, 200);
+  const m = smsSent[before].body;
+  assert.match(m, /^Test Broker LLC: aquí está su app de conductor HaulProof, Mateo\./); assert.match(m, /Responda OK/); assert.match(m, /STOP/); assert.match(m, /\/go\/[A-Z0-9]{10}$/);
+  // dispatch switches him to Russian from Edit driver; the portal's list shows it
+  assert.equal((await brk('PUT', '/api/drivers/' + drv, { language: 'ru' })).status, 200);
+  assert.equal((await brk('GET', '/api/drivers')).body.drivers.find(x => x.id === drv).language, 'ru');
+  assert.equal((await brk('PUT', '/api/drivers/' + drv, { name: 'Mateo Test' })).status, 200);
+  assert.equal(db.prepare('SELECT language FROM drivers WHERE id = ?').get(drv).language, 'ru', 'a save without language leaves it');
+  assert.equal((await brk('PUT', '/api/drivers/' + drv, { language: 'en' })).status, 200);
+  assert.equal(db.prepare('SELECT language FROM drivers WHERE id = ?').get(drv).language, null, 'English is the default');
+});
+
 test('Load info (from the booking or the rate con) reaches the driver, never any money', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Info Driver' })).body.driver;

@@ -32,7 +32,14 @@ class SmsError extends Error {}
 const fromDisplay = () => { const n = String(process.env.TWILIO_FROM || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); return n.length === 10 ? n.replace(/(\d{3})(\d{3})(\d{4})/, '$1-$2-$3') : ''; };
 // Replying is the quickest fix (one word, no contacts screen): once you've texted a number back, the phone treats it
 // as known and the link turns tappable. Saving the number still works too.
-const saveNumberLine = () => 'Link not blue? Reply OK to this text (or save this number' + (fromDisplay() ? ', ' + fromDisplay() : '') + ', as HaulProof) and it turns blue so you can tap it.';
+// lang: the driver's language (es, ru); anything else is English. OK and STOP stay in English: they're the words the
+// phone company and Twilio act on.
+const saveNumberLine = (lang) => {
+  const n = fromDisplay() ? ', ' + fromDisplay() : '';
+  if (lang === 'es') return '¿El enlace no está azul? Responda OK a este mensaje (o guarde este número' + n + ', como HaulProof) y se pone azul para que lo pueda tocar.';
+  if (lang === 'ru') return 'Ссылка не синяя? Ответьте OK на это сообщение (или сохраните этот номер' + n + ' как HaulProof), и она станет синей — её можно будет нажать.';
+  return 'Link not blue? Reply OK to this text (or save this number' + n + ', as HaulProof) and it turns blue so you can tap it.';
+};
 
 // callbackBase: the site's own address (https://haulproofepod.com); Twilio posts the delivery result there.
 // logBody: what goes in the text log instead of body (e.g. a temporary PIN blanked out)
