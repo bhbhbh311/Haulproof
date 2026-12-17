@@ -219,6 +219,17 @@
   .fcard h3,.step h3,.whocard h3{color:#fff}
 
   /* ---------- how it works ---------- */
+  .pickwrap .picktbl-scroll{overflow-x:auto; -webkit-overflow-scrolling:touch}
+  .picktbl{width:100%; min-width:640px; border-collapse:separate; border-spacing:0; background:var(--card); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; font-size:15px}
+  .picktbl th{text-align:left; font-family:"Overpass",sans-serif; font-size:12.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:14px 16px; border-bottom:1px solid var(--border)}
+  .picktbl td{padding:13px 16px; border-bottom:1px solid var(--border); vertical-align:top; color:var(--text)}
+  .picktbl tr:last-child td{border-bottom:0}
+  .picktbl td b{color:#fff} .picktbl td span:not(.lv){display:block; color:var(--muted); font-size:13.5px; margin-top:2px}
+  .picktbl td.y{color:#4cc282; font-weight:800; font-size:17px; text-align:center} .picktbl td.n{color:var(--muted); text-align:center}
+  .picktbl th:nth-child(3),.picktbl th:nth-child(4){text-align:center}
+  .picktbl .lv{display:inline-block; font-size:12px; font-weight:700; padding:3px 8px; margin:2px 4px 2px 0; border-radius:999px; border:1px solid var(--border); color:var(--muted); white-space:nowrap}
+  .picktbl td:last-child{white-space:nowrap}
+  .picktbl .lv.on{border-color:#4cc282; color:#4cc282}
   .steps{display:grid; grid-template-columns:repeat(3,1fr); gap:22px; counter-reset:step}
   .step{background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:28px 26px; position:relative; box-shadow:var(--shadow)}
   .step .num{font-family:"Overpass",sans-serif; font-weight:800; font-size:15px; color:var(--primary-ink); background:var(--primary); width:36px;height:36px; border-radius:10px; display:grid; place-items:center; margin-bottom:16px}
@@ -676,6 +687,8 @@
           <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Creates the load.</b> <span>From a PO and a stack of BOLs, one stop per document.</span></div></div>
           <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Keeps only the pages to sign.</b> <span>Terms, certs and invoices are trimmed out automatically.</span></div></div>
           <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Places the signatures and sends it.</b> <span>Straight to the driver's phone, ready to sign.</span></div></div>
+          <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Cleans up Paper BOL photos.</b> <span>The driver&rsquo;s photo of the signed BOL is cropped, straightened and cleaned up so it reads like a scan.</span></div></div>
+          <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Organizes the paperwork you already have.</b> <span>Hand it a stack of signed BOLs and it files each one on its load, so everything is in one place.</span></div></div>
           <div class="ci"><span class="cm"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4 4 10-10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><b>Free to try.</b> <span>Every account starts with AI credit, and saved layouts make repeat customers free.</span></div></div>
         </div>
       </div>
@@ -686,7 +699,8 @@
           <div class="bub ai">Done. <b>PO 4821</b> is set up with 3 stops and sent to Mike Turner's phone.
             <div class="done"><div><i>✓</i>Removed 6 pages of terms &amp; mill certs</div><div><i>✓</i>Placed consignee + driver signatures on each stop</div><div><i>✓</i>Saved the Brown Strauss layout for next time</div></div>
           </div>
-          <div class="bub me">Which loads are still waiting on signatures?</div>
+          <div class="bub me">Here are last week&rsquo;s signed paper BOLs. File them on their loads.</div>
+          <div class="bub ai">Filed <b>14 signed BOLs</b> on their loads. 2 loads are still missing one.</div>
         </div>
       </div>
     </div>
@@ -729,7 +743,7 @@
     <div class="sechead reveal">
       <span class="eyebrow">Paper BOL included on every plan</span>
       <h2>Every HaulProof account can use Paper BOL</h2>
-      <p>Not every customer is ready to sign on a phone, and you don&rsquo;t have to wait for them. Every HaulProof account can run loads on Paper BOL, ePOD, or both, so you get the signed BOL the same day either way.</p>
+      <p>Not every customer is ready to sign on a phone, and you don&rsquo;t have to wait for them. Every HaulProof account can run loads on Paper BOL, ePOD, or both, so you get the signed BOL the same day either way. Customers not ready for ePOD? You still get the signed POD in real time, organized with its load, with AI cleaning up the photo.</p>
     </div>
     <div class="steps" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
       <div class="step reveal">
@@ -741,7 +755,23 @@
         <p>The receiver signs the paper BOL like always. Before pulling out, the driver takes a photo of it in HaulProof, and AI finds the page, crops and straightens it, and cleans it up so it reads like a scan, not a crooked phone picture. That becomes the signed POD for the stop, emailed right away. No more waiting for end-of-week scans. Every stop on a multi-stop load gets its own photo.</p>
       </div>
     </div>
-    <p class="reveal" style="text-align:center;color:var(--muted);max-width:720px;margin:28px auto 0">Choose once for your whole company, or customer by customer, and move a customer to ePOD whenever they&rsquo;re ready. <a href="/paper-bol" style="color:var(--primary);font-weight:600">How the Paper BOL option works &rarr;</a></p>
+    <div class="pickwrap reveal">
+      <h3 style="text-align:center;margin:44px 0 6px;color:#fff">Pick the steps your drivers follow</h3>
+      <p style="text-align:center;color:var(--muted);max-width:680px;margin:0 auto 18px">Every step works on Paper BOL and ePOD. Make each one required, optional or off for your whole company, then change it for any customer.</p>
+      <div class="picktbl-scroll"><table class="picktbl">
+        <thead><tr><th>Step</th><th>When</th><th>Paper BOL</th><th>ePOD</th><th>You choose</th></tr></thead>
+        <tbody>
+          <tr><td><b>Photo of the signed BOL</b><span>AI crops, straightens and cleans it up so it reads like a scan</span></td><td>Each delivery</td><td class="y">&#10003;</td><td class="n">&mdash;</td><td><span class="lv on">Always on</span></td></tr>
+          <tr><td><b>Receiver signs on the phone</b><span>Signed right on your BOL, with time and location</span></td><td>Each delivery</td><td class="n">&mdash;</td><td class="y">&#10003;</td><td><span class="lv on">Always on</span></td></tr>
+          <tr><td><b>&ldquo;On my way&rdquo;</b><span>Driver taps it when leaving for the pickup</span></td><td>Before pickup</td><td class="y">&#10003;</td><td class="y">&#10003;</td><td><span class="lv">Required</span><span class="lv">Optional</span><span class="lv">Off</span></td></tr>
+          <tr><td><b>Check in / check out times</b><span>Arrival and departure, time-stamped</span></td><td>Pickup &amp; each stop</td><td class="y">&#10003;</td><td class="y">&#10003;</td><td><span class="lv">Required</span><span class="lv">Optional</span><span class="lv">Off</span></td></tr>
+          <tr><td><b>Pickup photos</b><span>The loaded freight or the pickup BOL</span></td><td>Pickup</td><td class="y">&#10003;</td><td class="y">&#10003;</td><td><span class="lv">Required</span><span class="lv">Optional</span><span class="lv">Off</span></td></tr>
+          <tr><td><b>Delivery photos</b><span>The delivered freight, sent with the signed paperwork</span></td><td>Each delivery</td><td class="y">&#10003;</td><td class="y">&#10003;</td><td><span class="lv">Required</span><span class="lv">Optional</span><span class="lv">Off</span></td></tr>
+          <tr><td><b>Your own steps</b><span>Seal #, trailer temperature, straps checked&hellip; a check box, short answer or number</span></td><td>Pickup or delivery</td><td class="y">&#10003;</td><td class="y">&#10003;</td><td><span class="lv">Required</span><span class="lv">Optional</span></td></tr>
+        </tbody>
+      </table></div>
+      <p style="text-align:center;color:var(--muted);max-width:720px;margin:22px auto 0">Choose Paper BOL or ePOD for your whole company or customer by customer, and move a customer to ePOD whenever they&rsquo;re ready. <a href="/paper-bol" style="color:var(--primary);font-weight:600">How the Paper BOL option works &rarr;</a></p>
+    </div>
   </div>
 </section>
 

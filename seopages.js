@@ -92,6 +92,7 @@ const PAPER = {
     ['Never lose a signed paper BOL again', '<p>The signed BOL is photographed at the dock and saved with its load before the truck pulls out. If the paper copy gets lost, torn or left in the truck, you still have it.</p>'],
     ['Every BOL in one place', '<p>If your paperwork is scattered across trucks, inboxes and camera rolls, HaulProof keeps every signed BOL filed under its load, with its photos, check-in times and history. Find any one by load # or PO and download it whenever someone asks. We\'ll help you get set up.</p>'],
     ['The same tracking as ePOD', '<p>Paper BOL loads still have the driver tap "On my way" and check in at pickup and at each stop, so you know where every load stands. Every load keeps its timeline, and the Dashboard shows which stops are still waiting on a photo.</p>'],
+    ['Pick the steps your drivers follow', '<p>Every step works on Paper BOL and ePOD. Make each one required, optional or off for your whole company, then change it for any customer:</p><ul class="checks"><li>Photo of the signed BOL at each stop (always on for Paper BOL)</li><li>"On my way" when leaving for the pickup</li><li>Check in / check out times at pickup and each stop</li><li>Pickup photos: the loaded freight or the pickup BOL</li><li>Delivery photos sent with the signed paperwork</li><li>Your own steps: seal #, trailer temperature, straps checked</li></ul><p>Required steps hold back Pickup complete or the stop until they\'re done.</p>'],
     ['Choose per customer, and switch any time', '<p>Set Paper BOL or ePOD for your whole company, then change it for any customer. When a customer is ready to sign on the phone, switch them to ePOD. Nothing else about their loads changes. If you want ePOD on every load, you can turn the Paper BOL option off.</p>'],
     ['Why it gets you paid sooner', '<p>Shippers and brokers usually want the signed POD before they pay, and factoring companies usually need it to fund an invoice. Every day a signed BOL sits in the truck is a day added to when you get paid. <a href="/guides/faster-pods-faster-payment">Read how faster PODs get invoices paid sooner</a>.</p>'],
   ],
@@ -127,7 +128,7 @@ const GUIDES = [
 <li><b>Automatic delivery of the signed copy</b> to everyone who needs it, with a warning when an email doesn't go through.</li>
 </ul>
 <h2>You don't have to switch everyone at once</h2>
-<p>Customers can move to an electronic BOL one at a time. Until they do, the receiver signs paper as usual and the driver sends a photo of the signed BOL from the dock, so you still get it the same day. <a href="/paper-bol">How the Paper BOL option works</a>.</p>
+<p>Customers can move to an electronic BOL one at a time. Until they do, the receiver signs paper as usual and the driver sends a photo of the signed BOL from the dock, so you still get it the same day. AI crops, straightens and cleans up the photo so it reads like a scan. <a href="/paper-bol">How the Paper BOL option works</a>.</p>
 <p>HaulProof ePOD is built around exactly these points. <a href="/electronic-proof-of-delivery">See how electronic proof of delivery works in HaulProof</a>.</p>`,
   },
   {
@@ -308,7 +309,7 @@ function audiencePage(a) {
       about: { '@type': 'SoftwareApplication', name: 'HaulProof ePOD', applicationCategory: 'BusinessApplication', url: SITE + '/' } },
     crumbsLd([['HaulProof ePOD', '/'], [a.short, a.path]]) ] };
   const others = AUDIENCES.filter(x => x !== a);
-  const twoWays = a === PAPER ? '' : `<section class="card" style="margin:18px 0"><h2>Not ready for ePOD?</h2><p>Use the Paper BOL option: the receiver signs the paper BOL as usual, the driver photographs it in HaulProof before leaving, and the signed POD is emailed right away. <a href="/paper-bol">How the Paper BOL option works</a>.</p></section>`;
+  const twoWays = a === PAPER ? '' : `<section class="card" style="margin:18px 0"><h2>Not ready for ePOD? Paper BOL is included</h2><p>Every HaulProof plan includes the Paper BOL option: the receiver signs the paper BOL as usual, the driver photographs it in HaulProof before leaving, AI crops, straightens and cleans up the photo, and the signed POD is emailed right away and filed with its load. You still get it in real time, and your paperwork stays organized in one place. You choose which steps drivers follow, for Paper BOL and ePOD alike. <a href="/paper-bol">How the Paper BOL option works</a>.</p></section>`;
   return head({ title: a.title, description: a.description, path: a.path, ld }) + `<style>${CSS}</style></head><body>${HEADER}<main class="wrap">
 <div class="crumbs"><a href="/">HaulProof ePOD</a> › ${esc(a.short)}</div>
 <div class="hero"><div class="eyebrow">${esc(a.eyebrow)}</div><h1>${esc(a.h1)}</h1><p class="lead">${esc(a.lead)}</p><p><a class="btn" href="/request">Request a demo</a></p></div>
