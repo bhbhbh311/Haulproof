@@ -298,7 +298,7 @@ function footer() {
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
 <div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
-</div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
+</div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p><p style="font-size:13px">HaulProof ePOD is an independent product. It isn&rsquo;t affiliated with HaulProof AI or any other product named HaulProof.</p></footer>`;
 }
 
 const CTA = `<section class="card cta"><h2>See HaulProof ePOD on your own loads</h2><p class="lead">We'll walk you through the driver flow, multi-stop signatures and automatic POD emails.</p><p><a class="btn" href="/request">Request a demo</a></p></section>`;
@@ -416,7 +416,7 @@ function helpTopicPage(t) {
 ${section}
 <h2 style="margin-top:30px">More help topics</h2>${toc}
 ${support}
-<footer>HaulProof ePOD · Electronic proof of delivery for trucking · <a href="/">Home</a> · <a href="/electronic-proof-of-delivery">What is ePOD?</a> · <a href="/guides">Guides</a></footer>
+<footer>HaulProof ePOD · Electronic proof of delivery for trucking · <a href="/">Home</a> · <a href="/electronic-proof-of-delivery">What is ePOD?</a> · <a href="/guides">Guides</a><br><span style="font-size:13px">HaulProof ePOD is an independent product. It isn&rsquo;t affiliated with HaulProof AI or any other product named HaulProof.</span></footer>
 </div></body></html>`;
 }
 

@@ -1804,6 +1804,9 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
   }
   assert.match(await (await fetch(B + '/help/drivers-sign-bol-on-phone')).text(), /Check in at pickup/);   // the Help topic carries help.html's own section
   // marketing pages share a prospect-facing preview card; the driver card stays for driver links
+  // Google's AI mixed HaulProof ePOD up with HaulProof AI: every marketing page says they aren't affiliated
+  for (const p of ['/', '/electronic-proof-of-delivery', '/for-brokers', '/guides/clean-pod', '/help/dispatchers'])
+    assert.match(await (await fetch(B + p)).text(), /isn.{1,8}t affiliated with HaulProof AI/, p);
   const mc = await fetch(B + '/icons/marketing-card.png'); assert.equal(mc.status, 200); assert.match(mc.headers.get('content-type'), /png/);
   for (const p of ['/', '/electronic-proof-of-delivery', '/paper-bol', '/guides', '/help', '/help/dispatchers', '/request'])
     assert.match(await (await fetch(B + p)).text(), /og:image" content="https:\/\/haulproofepod\.com\/icons\/marketing-card\.png"/, p);
