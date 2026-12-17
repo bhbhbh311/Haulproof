@@ -2097,7 +2097,8 @@ window.__startApp=function(){
   }
   // ---- The company's own steps ("Seal #", "Straps checked"…) and what's still required before the driver can go on ----
   // ---- Load info (from the rate con): closed it's one line for the next stop; tapped open it lists every stop with
-  //      a Directions button (Apple Maps on iPhone, Google Maps elsewhere) and the stop's phone to tap and call. ----
+  //      a Directions button (Apple Maps on iPhone, Google Maps elsewhere), the stop's phone to tap and call, and its
+  //      contact name and email. Kept inside the tapped-open card so the driver's main screen stays short. ----
   var _infoOpen={};
   function mapsUrl(q){ return (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? "https://maps.apple.com/?daddr=" : "https://www.google.com/maps/dir/?api=1&destination=")+encodeURIComponent(q); }
   function telHref(p){ var d=String(p||"").replace(/[^\d]/g,""); if(d.length===11&&d[0]==="1") d=d.slice(1); return d.length>=10 ? "tel:+1"+d.slice(0,10) : ""; }
@@ -2124,7 +2125,7 @@ window.__startApp=function(){
           (addr?'<div style="font-size:13.5px;color:var(--muted);">'+esc(addr)+'</div>':'')+
           ((s.apptNeeded||s.hours)?'<div style="font-size:12.5px;color:var(--warn);font-weight:700;margin-top:3px;">'+esc([s.apptNeeded?(s.appt?("Appointment "+s.appt):"Appointment required"):"", s.hours?("Hours "+s.hours):""].filter(Boolean).join(" · "))+'</div>':'')+
           (s.refs?'<div style="font-size:12.5px;margin-top:2px;">'+esc(s.refs)+'</div>':'')+
-          (s.contact?'<div style="font-size:12.5px;color:var(--muted);">Contact: '+esc(s.contact)+'</div>':'')+
+          ((s.contact||s.email)?'<div style="font-size:12.5px;color:var(--muted);">Contact: '+[s.contact?esc(s.contact):'', s.email?'<a href="mailto:'+esc(s.email)+'" style="color:inherit;">'+esc(s.email)+'</a>':''].filter(Boolean).join(' · ')+'</div>':'')+
           (s.notes?'<div style="font-size:12.5px;margin-top:2px;">'+esc(s.notes)+'</div>':'')+
           '<div style="display:flex;gap:8px;margin-top:8px;">'+
             (q?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="'+esc(mapsUrl(q))+'">🧭 Directions</a>':'')+

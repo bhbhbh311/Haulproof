@@ -1387,10 +1387,11 @@ test('pickup and delivery: city/state and each end’s own PO # are saved on the
   assert.equal(up.out.pickup_po, 'SHIP-1');
   // the driver's Load info (stop addresses, contacts, appointments) from the connector; never any money
   const li = await call('update_load', { load: 'STOPS-2', load_info: { commodity: 'Lumber', notes: 'Pays $500', stops: [
-    { type: 'pickup', name: 'Doman Lumber', addr: '612 S Walker Rd', city: 'Pleasant Hill', state: 'mo', zip: '64080', phone: '501-354-1503', contact: 'Clint Henderson', hours: '7:00 AM - 3:00 PM', refs: 'PO # 22398' },
-    { type: 'delivery', name: 'Martin Metal', city: 'Versailles', state: 'MO', apptNeeded: true, appt: '12/9 7:00 AM' }] } });
+    { type: 'pickup', name: 'Doman Lumber', addr: '612 S Walker Rd', city: 'Pleasant Hill', state: 'mo', zip: '64080', phone: '501-354-1503', contact: 'Clint Henderson', email: 'clint@doman.example', hours: '7:00 AM - 3:00 PM', refs: 'PO # 22398' },
+    { type: 'delivery', name: 'Martin Metal', city: 'Versailles', state: 'MO', email: 'not an email', apptNeeded: true, appt: '12/9 7:00 AM' }] } });
   assert.equal(li.err, false, JSON.stringify(li.out));
   assert.deepEqual(li.out.load_info.stops.map(s => [s.name, s.state, s.contact]), [['Doman Lumber', 'MO', 'Clint Henderson'], ['Martin Metal', 'MO', null]]);
+  assert.deepEqual(li.out.load_info.stops.map(s => s.email), ['clint@doman.example', null], 'the stop contact\'s email is kept for the driver; a bad one is dropped');
   assert.equal(li.out.load_info.notes, null, 'a money note is never kept');
   assert.equal(li.out.load_info.source, 'booking');
   assert.equal((await call('update_load', { load: 'STOPS-2', load_info: { stops: [] } })).err, true, 'needs stops');
