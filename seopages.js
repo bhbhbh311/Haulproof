@@ -98,8 +98,55 @@ const PAPER = {
   ],
 };
 
+// ---------- freight photos (pickup and delivery photos from the driver's phone) ----------
+const PHOTOS = {
+  path: '/freight-photos', short: 'Pickup & delivery photos',
+  title: 'Freight Photos App: Pictures of the Load at Pickup and Delivery | HaulProof ePOD',
+  description: 'Have drivers take pictures of the load at pickup and at each delivery from their phone. The photos are saved with the load and sent with the signed BOL, so you can show what the freight looked like.',
+  eyebrow: 'Pickup and delivery photos on every HaulProof plan',
+  h1: 'Get pictures of the load at pickup and delivery, from every driver',
+  lead: 'When a customer says "must take pictures of the load," or asks for photos from several angles to show nothing was damaged, you shouldn\'t have to text the driver and wait. With HaulProof, the driver takes the photos in the same link they use for the load, and they\'re filed with the load and sent with the signed paperwork.',
+  sections: [
+    ['Photos at pickup', '<p>When the driver taps Pickup complete, they can add up to 6 photos of the loaded freight or the pickup BOL. The pickup time and the phone\'s location are recorded with it, so you know when and where the freight was loaded.</p>'],
+    ['Photos at every delivery', '<p>At each delivery stop, the driver can add up to 6 photos of the delivered freight. On a multi-stop load, each stop keeps its own photos.</p>'],
+    ['Sent with the signed BOL', '<p>The pickup photos and that stop\'s delivery photos are added as pages after the signed BOL, each one labeled. So when the signed POD is emailed to your customer, the broker or your billing team, the photos go with it. Nobody has to ask for them separately.</p>'],
+    ['Required, optional or off', '<p>Make pickup photos and delivery photos required, optional or off for your whole company, then change it for any customer. When photos are required, the driver can\'t finish pickup or the stop until they\'re taken, so the customers who need pictures always get them.</p>'],
+    ['Nothing for the driver to install', '<p>Drivers open their HaulProof link on any phone. There\'s no app to download and no login to remember, and it keeps working without signal and uploads when the phone reconnects.</p>'],
+    ['Proof when there\'s a question', '<p>If a customer reports damage or a shortage, the photos are already filed with the load, next to the signed BOL, the check-in times and the load\'s timeline. Find any load by load # or PO and download what you need. <a href="/guides/clean-pod">What exceptions on a signed BOL mean</a>.</p>'],
+    ['Works with Paper BOL and ePOD', '<p>Photos work the same whether the receiver signs on the driver\'s phone or signs paper that the driver photographs. <a href="/paper-bol">How the Paper BOL option works</a>.</p>'],
+  ],
+};
+
 // ---------- guides ----------
 const GUIDES = [
+  {
+    path: '/guides/stop-chasing-drivers-for-signed-bols', short: 'Stop chasing drivers for signed BOLs',
+    title: 'How to Get Signed BOLs Back Faster and Stop Chasing Drivers for Paperwork | HaulProof ePOD',
+    description: 'Why signed BOLs come back late, what it costs in billing and phone calls, and how to get the signed paperwork from drivers the same day the freight is delivered.',
+    h1: 'How to get signed BOLs back faster, and stop chasing drivers for paperwork',
+    lead: 'If your day includes texting drivers "did you get it signed?" and "can you send the BOL?", the problem usually isn\'t the driver. It\'s that the paperwork has no fast way back to the office.',
+    body: `
+<h2>Why signed BOLs come back late</h2>
+<ul>
+<li><b>The paper stays in the truck.</b> The receiver signs, the driver folds it up and drives to the next load. It comes back when the driver gets home, or turns in a stack at the end of the week.</li>
+<li><b>Photos get sent to the wrong place.</b> A text to one dispatcher, an email to another, a picture still sitting in the driver's camera roll.</li>
+<li><b>One stop goes missing.</b> On a multi-stop load, two pages come back and the third doesn't, and nobody notices until billing does.</li>
+<li><b>The copy can't be read.</b> A dark, crooked photo means asking the driver to go find the paper again.</li>
+</ul>
+<h2>What it costs you</h2>
+<p>Most customers and factoring companies want the signed POD before they pay, so every day the BOL sits in the truck adds a day to when you get paid. On top of that are the phone calls and texts to drivers, and the time spent matching loose photos to loads. <a href="/guides/faster-pods-faster-payment">How faster PODs get invoices paid sooner</a>.</p>
+<h2>How to get the signed BOL the same day</h2>
+<ol>
+<li><b>Get it before the truck leaves the dock.</b> Either the receiver signs on the driver's phone, or the driver photographs the signed paper BOL before pulling out.</li>
+<li><b>Send it automatically.</b> The signed copy should go to the customer, the broker and your billing team without anyone forwarding it.</li>
+<li><b>Keep it with its load.</b> Each signed page filed under its load and stop, so you never match photos by hand.</li>
+<li><b>See what's still missing.</b> A list of stops still waiting on paperwork, so you call one driver about one stop instead of checking every load.</li>
+</ol>
+<h2>How HaulProof does it</h2>
+<p>Drivers open a link on their phone; there's no app to install. With ePOD, the receiver signs the BOL right on the driver's phone. With Paper BOL, the receiver signs paper as usual and the driver takes a photo of it, which AI crops, straightens and cleans up so it reads like a scan. Either way, the signed BOL is emailed to the customer's recipients, the sales rep on the stop and anyone subscribed to the load as soon as the stop is done, and the Dashboard shows which stops are still waiting. If an email bounces, HaulProof retries it and flags it for a one-click resend.</p>
+<p>Want pictures of the freight too? Drivers can add pickup and delivery photos, and they're sent with the signed BOL. <a href="/freight-photos">How pickup and delivery photos work</a>.</p>
+<p><a href="/paper-bol">See how the Paper BOL option works</a>, or <a href="/request">request a demo</a> to see it on your own loads.</p>`,
+  },
   {
     path: '/guides/paper-bol-vs-electronic-bol', short: 'Paper BOL vs. electronic BOL',
     title: 'Paper BOL vs. Electronic BOL (eBOL): What Changes for Carriers and Brokers | HaulProof ePOD',
@@ -166,7 +213,7 @@ const GUIDES = [
   },
   {
     path: '/guides/faster-pods-faster-payment', short: 'Faster PODs, faster payment',
-    title: 'How Faster PODs Get Freight Invoices Paid Sooner | HaulProof ePOD',
+    title: 'Get Paid Faster in Trucking: How Faster PODs Get Freight Invoices Paid Sooner | HaulProof ePOD',
     description: 'Why the signed proof of delivery controls when carriers and brokers get paid, where days get lost between delivery and invoice, and how electronic POD closes the gap.',
     h1: 'How faster PODs get freight invoices paid sooner',
     lead: 'For most loads, the invoice can\'t go out, or won\'t get paid, until the signed proof of delivery is attached. Every day the POD sits in a truck is a day added to when you get paid.',
@@ -233,7 +280,7 @@ const PRICING = {
   tiers: [[5, 19.99], [10, 39.99], [15, 59.99]],
 };
 
-const PATHS = [...AUDIENCES, PAPER, PRICING, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
+const PATHS = [...AUDIENCES, PAPER, PHOTOS, PRICING, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
 
 // ---------- shared template ----------
 const CSS = `:root{color-scheme:dark;--bg:#172b58;--surface:#213662;--ink:#e8effc;--muted:#b4c4de;--line:#3b5487;--primary:#4d8dff;--primary-ink:#04112e;--ok:#4cc282}
@@ -297,7 +344,7 @@ function footer() {
   return `<footer class="wrap"><div class="cols">
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
-<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
+<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/freight-photos">Pickup &amp; delivery photos</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
 </div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
 }
 
@@ -424,9 +471,10 @@ const router = express.Router();
 const send = (render) => (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('html').send(render()); };
 for (const a of AUDIENCES) router.get(a.path, send(() => audiencePage(a)));
 router.get(PAPER.path, send(() => audiencePage(PAPER)));
+router.get(PHOTOS.path, send(() => audiencePage(PHOTOS)));
 router.get(PRICING.path, send(pricingPage));
 for (const g of GUIDES) router.get(g.path, send(() => guidePage(g)));
 for (const t of HELP_TOPICS) router.get(t.path, send(() => helpTopicPage(t)));
 router.get('/guides', send(guidesIndex));
 
-module.exports = { router, PATHS, AUDIENCES, PAPER, PRICING, GUIDES, HELP_TOPICS };
+module.exports = { router, PATHS, AUDIENCES, PAPER, PHOTOS, PRICING, GUIDES, HELP_TOPICS };
