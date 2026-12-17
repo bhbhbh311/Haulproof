@@ -436,6 +436,8 @@ function loadDetail(d, base) {
     // the driver's Load info (stops, phones, hours, PU #s) from the rate con or the booking; null = not added yet
     load_info: d.load.loadInfo || null,
     last_note: d.load.lastNote ? d.load.lastNote + ' (' + (d.load.lastNoteBy || '') + ', ' + require('./checkon').fmtCT(d.load.lastNoteAt) + ')' : null,
+    // the driver's pickup photos: which one is the BOL signed at pickup (cleaned up), the rest freight/seal photos
+    pickup_photos: (() => { let l = []; try { l = (typeof d.load.pickedUpPhotos === 'string' ? JSON.parse(d.load.pickedUpPhotos) : d.load.pickedUpPhotos) || []; } catch (e) {} return l.length ? l.map(p => p && p.kind === 'bol' ? 'Signed BOL at pickup' + (p.cleaned ? ' (cleaned up)' : '') : 'photo').join(', ') : null; })(),
     driver_status: d.load.pickedUpAt ? 'picked up ' + require('./checkon').fmtCT(d.load.pickedUpAt) : d.load.enRouteAt ? 'on the way since ' + require('./checkon').fmtCT(d.load.enRouteAt) : 'not on the way yet',
     // the company's own load fields (Release #, Trailer #…) with this load's values
     load_fields: (d.loadFields || []).length ? Object.fromEntries(d.loadFields.map(f => [f.name, f.value || (f.required ? '(missing, required)' : '')])) : undefined,

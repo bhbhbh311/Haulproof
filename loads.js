@@ -481,11 +481,25 @@ router.get('/:loadId/pickup-photo/:photoId', requireAuth, (req, res) => {
   if (!/^[a-f0-9-]{36}$/i.test(pid)) return res.status(404).end();
   let photos = []; try { photos = load.pickedUpPhotos ? JSON.parse(load.pickedUpPhotos) : []; } catch (e) {}
   if (!photos.some(p => p && p.id === pid)) return res.status(404).end();
-  const fp = path.join(DATA_DIR, 'pickup-photos', pid + '.jpg');
+  // ?orig=1: the photo as the driver took it, when it was cleaned up (see pickupclean.js)
+  const orig = path.join(DATA_DIR, 'pickup-photos', pid + '.orig.jpg');
+  const fp = req.query.orig && fs.existsSync(orig) ? orig : path.join(DATA_DIR, 'pickup-photos', pid + '.jpg');
   if (!fs.existsSync(fp)) return res.status(404).end();
   res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Cache-Control', 'private, max-age=86400');
   fs.createReadStream(fp).pipe(res);
+});
+
+// Dispatch says a pickup photo is (bol: true) or isn't (bol: false) the BOL signed at pickup. Marking it cleans it up.
+router.post('/:loadId/pickup-photo/:photoId/kind', requireAuth, express.json(), async (req, res) => {
+  const load = accessibleLoad(req, req.params.loadId);
+  if (!load) return res.status(404).json({ error: 'Load not found' });
+  const bol = !!(req.body && req.body.bol);
+  const p = await require('./pickupclean').setKind(load.id, req.params.photoId, bol);
+  if (!p) return res.status(404).json({ error: 'Photo not found' });
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'picked_up',
+    detail: bol ? 'Pickup photo marked as the BOL signed at pickup' : 'Pickup photo marked as a photo (not the BOL)', actor: actorOf(req) });
+  res.json({ ok: true, photo: p });
 });
 
 // Serve one of a load's delivery proof-photos (dispatcher/portal view). Auth'd like the load itself.
@@ -511,6 +525,7 @@ router.post('/:id/clear-pickup', requireAuth, (req, res) => {
   try {
     const photos = load.pickedUpPhotos ? JSON.parse(load.pickedUpPhotos) : [];
     (photos || []).forEach(p => { if (p && /^[a-f0-9-]{36}$/i.test(p.id)) { try { fs.unlinkSync(path.join(DATA_DIR, 'pickup-photos', p.id + '.jpg')); } catch (e) {} } });
+    require('./pickupclean').removeFiles(photos);
   } catch (e) {}
   // Clear time/GPS/photos. Fall back to just time/GPS if the pickedUpPhotos column isn't present yet (e.g. db.js
   // not deployed in the same push), so a reset never fails for a schema-version mismatch.
@@ -537,7 +552,7 @@ router.post('/:id/clear-en-route', requireAuth, (req, res) => {
 // it again. The driver's unsigned stops and dispatch's setup are left alone. Logged in the load history.
 function resetLoad(load, actor) {
   const now = Date.now(), done = { signedRemoved: 0, reissued: 0 };
-  const unlinkPhotos = (json, dir) => { try { (JSON.parse(json || '[]') || []).forEach(p => { if (p && /^[a-f0-9-]{36}$/i.test(p.id)) { try { fs.unlinkSync(path.join(DATA_DIR, dir, p.id + '.jpg')); } catch (e) {} } }); } catch (e) {} };
+  const unlinkPhotos = (json, dir) => { try { (JSON.parse(json || '[]') || []).forEach(p => { if (p && /^[a-f0-9-]{36}$/i.test(p.id)) { try { fs.unlinkSync(path.join(DATA_DIR, dir, p.id + '.jpg')); } catch (e) {} try { fs.unlinkSync(path.join(DATA_DIR, dir, p.id + '.orig.jpg')); } catch (e) {} } }); } catch (e) {} };
   unlinkPhotos(load.pickedUpPhotos, 'pickup-photos'); unlinkPhotos(load.deliveredPhotos, 'delivery-photos');
   for (const col of ['enRouteAt', 'enRouteGps', 'pickedUpAt', 'pickedUpGps', 'pickedUpPhotos', 'deliveredPhotos', 'completeNotifiedAt', 'checkOnStage']) {
     try { db.prepare(`UPDATE loads SET ${col} = NULL WHERE id = ?`).run(load.id); } catch (e) {}   // a column not on this db yet is skipped

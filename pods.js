@@ -38,7 +38,7 @@ async function combinedPodBytes(pod) {
     // Delivery photos belong to a specific stop; include only this pod's stop (or ones with no stop tag). Pickup is
     // load-wide, so every signed stop on the load carries the pickup proof.
     const items = [];
-    pickup.forEach(p => { if (p && p.id) items.push({ id: p.id, dir: 'pickup-photos', label: 'Pickup photo' }); });
+    pickup.forEach(p => { if (p && p.id) items.push({ id: p.id, dir: 'pickup-photos', label: p.kind === 'bol' ? 'Signed BOL at pickup' : 'Pickup photo' }); });
     delivery.forEach(p => {
       if (!p || !p.id) return;
       const ps = (p.stopNumber != null && p.stopNumber !== '') ? Number(p.stopNumber) : null;
@@ -825,6 +825,7 @@ router.post('/:id/file-as-pickup-photo', requireAuth, express.json(), async (req
     } catch (e) { console.error('pickup photo: remove empty load', e.message); }
   }
   res.json({ ok: true, loadId: target.id, poNumber: target.poNumber, photos: refs.length, totalPickupPhotos: all.length, removedLoad });
+  require('./pickupclean').cleanPickupPhotos(target.id, refs.map(r => r.id)).catch(() => {});
 });
 
 // ---- Add pickup photos sent in some other way (the carrier emailed them: seal, reefer setting, loaded freight). ----
@@ -858,6 +859,7 @@ async function addPickupPhotos({ load, files, at, who, note }) {
   })();
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'picked_up',
     detail: refs.length + ' pickup photo' + (refs.length === 1 ? '' : 's') + ' added by ' + who + (note ? ' · ' + String(note).slice(0, 200) : ''), actor: who });
+  require('./pickupclean').cleanPickupPhotos(load.id, refs.map(r => r.id)).catch(() => {});   // a BOL photo comes out cleaned
   return { photos: refs.length, photoIds: refs.map(r => r.id), totalPickupPhotos: all.length, markedPickedUp: !load.pickedUpAt };
 }
 

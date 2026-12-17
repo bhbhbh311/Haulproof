@@ -5867,7 +5867,16 @@
       let pphotos = '';
       try {
         const plist = curLoad.pickedUpPhotos ? (typeof curLoad.pickedUpPhotos === 'string' ? JSON.parse(curLoad.pickedUpPhotos) : curLoad.pickedUpPhotos) : [];
-        if (plist && plist.length) pphotos = '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">' + plist.map(p => { const u = '/api/loads/' + curLoad.id + '/pickup-photo/' + encodeURIComponent(p.id); return '<a href="' + u + '" target="_blank" rel="noopener" title="Open pickup photo"><img src="' + u + '" loading="lazy" style="width:62px;height:62px;object-fit:cover;border-radius:6px;border:1px solid var(--line);"></a>'; }).join('') + '</div>';
+        // A photo of the paperwork (found and cleaned up by the server, or marked by dispatch) is the BOL signed at pickup:
+        // shown first and named that, with the driver's original photo a click away. The rest are photos (freight, seal).
+        const pu = id => '/api/loads/' + curLoad.id + '/pickup-photo/' + encodeURIComponent(id);
+        const bols = (plist || []).filter(p => p && p.kind === 'bol'), pics = (plist || []).filter(p => p && p.kind !== 'bol');
+        const bolHtml = bols.map(p => '<div style="display:flex;gap:10px;align-items:flex-start;margin-top:8px;"><a href="' + pu(p.id) + '" target="_blank" rel="noopener" title="Open the BOL signed at pickup"><img src="' + pu(p.id) + '" loading="lazy" style="width:78px;height:100px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#fff;"></a>'
+          + '<div><a href="' + pu(p.id) + '" target="_blank" rel="noopener" style="font-weight:700;">📄 Signed BOL at pickup</a>'
+          + '<div class="muted" style="font-size:12px;margin-top:2px;">' + (p.cleaned ? 'Cleaned up (cropped to the page and sharpened) · <a href="' + pu(p.id) + '?orig=1" target="_blank" rel="noopener">Driver’s original photo</a>' : 'As the driver took it') + '</div>'
+          + '<button type="button" class="ghost" data-pkbol="' + esc(p.id) + '" data-v="0" style="padding:2px 8px;font-size:11px;margin-top:4px;">Not the BOL</button></div></div>').join('');
+        const picHtml = pics.length ? '<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;">' + pics.map(p => '<div style="display:flex;flex-direction:column;align-items:center;gap:3px;"><a href="' + pu(p.id) + '" target="_blank" rel="noopener" title="Open pickup photo"><img src="' + pu(p.id) + '" loading="lazy" style="width:62px;height:62px;object-fit:cover;border-radius:6px;border:1px solid var(--line);"></a><button type="button" class="ghost" data-pkbol="' + esc(p.id) + '" data-v="1" title="This photo is the BOL signed at pickup" style="padding:1px 6px;font-size:10.5px;">It’s the BOL</button></div>').join('') + '</div>' : '';
+        if (plist && plist.length) pphotos = '<div id="ldPkPhotos">' + bolHtml + picHtml + '</div>';
       } catch (e) {}
       const resetBtn = ' <button id="ldClearPickup" type="button" class="ghost" style="padding:3px 9px;font-size:11.5px;margin-left:8px;vertical-align:middle;">Reset pickup</button>';
       rows.push(['Pickup', '<span style="color:var(--ok);font-weight:700;">✓ Picked up ' + esc(pt) + '</span>' + pmap + resetBtn + pphotos]);
@@ -5960,6 +5969,18 @@
         try { loadHistory(curLoad.id); } catch (e) {}
         try { autoRefreshLoads(); } catch (e) {}
       } catch (e) { alert(e.message || 'Could not reset the load'); _rl.disabled = false; _rl.textContent = '↺ Reset load'; }
+    };
+    // A pickup photo is / isn't the BOL signed at pickup (marking it cleans it up on the server the first time)
+    const _pk = $('ldPkPhotos');
+    if (_pk) _pk.onclick = async ev => {
+      const b = ev.target.closest('[data-pkbol]'); if (!b || !curLoad) return;
+      b.disabled = true; b.textContent = b.dataset.v === '1' ? 'Cleaning up…' : 'Saving…';
+      try {
+        await api('/api/loads/' + curLoad.id + '/pickup-photo/' + encodeURIComponent(b.dataset.pkbol) + '/kind', { method: 'POST', body: JSON.stringify({ bol: b.dataset.v === '1' }) });
+        const d = await api('/api/loads/' + curLoad.id); if (d && (d.load || d.id)) curLoad = d.load || d;
+        renderLdView();
+        try { loadHistory(curLoad.id); } catch (e) {}
+      } catch (e) { alert(e.message || 'Could not save'); b.disabled = false; b.textContent = b.dataset.v === '1' ? 'It’s the BOL' : 'Not the BOL'; }
     };
     // Reset pickup (dispatch correction — clears the recorded pickup time/GPS/photos, driver can mark it again).
     const _cp = $('ldClearPickup');

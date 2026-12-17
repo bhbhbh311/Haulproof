@@ -897,6 +897,7 @@ try { digest.startDailyDigest(); } catch (e) { console.error('digest arm', e && 
 try { require('./emailretry').startRetryLoop(); } catch (e) { console.error('email retry loop', e.message); }   // retry failed signed-copy emails
 try { require('./samsara').start(); } catch (e) { console.error('samsara', e.message); }   // truck GPS -> arrive/depart times
 try { require('./checkon').start(); } catch (e) { console.error('check-on', e.message); }   // email the check-on list as loads become due
+try { require('./pickupclean').cleanRecent(); } catch (e) { console.error('pickup photos', e.message); }   // last week's pickup photos of the BOL: clean up once
 // On a deploy Render sends SIGTERM to the old server before starting the new one (the disk can't be shared).
 // Stop taking new requests but let ones already running finish, so a request is either fully done or never
 // started — the pages then safely retry anything that got a 502/503 while the new server boots.

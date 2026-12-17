@@ -561,6 +561,35 @@ test('driver issue report: saved, shown on the load and the driver card, resolve
   assert.equal((await api('GET', `/api/loads/${l.id}`)).body.load.openIssue, null);
 });
 
+// ---- a pickup photo of the BOL: cleaned up like a BOL photo and shown as the BOL signed at pickup ----
+test('pickup photo of the BOL: cleaned up (original kept), marked "Signed BOL at pickup"; a photo with no page stays as it came; dispatch can switch it', async () => {
+  const { photo } = require('./photo-fixture');
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Pickup BOL Driver' })).body.driver;
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const l = (await api('POST', '/api/loads', { poNumber: 'PUBOL-1' })).body.load;
+  assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  const nowhere = [{ x: -9, y: -9 }, { x: -8, y: -9 }, { x: -8, y: -8 }, { x: -9, y: -8 }];
+  const bol = photo(), plain = photo(1000, 1300, nowhere, { screen: false, thumb: false });   // freight: no page in it
+  const url = b => 'data:image/jpeg;base64,' + b.toString('base64');
+  const pu = await drv('POST', `/api/drivers/my-loads/${l.id}/pickup`, { photos: [url(bol), url(plain)] });
+  assert.equal(pu.status, 200);
+  const list = () => JSON.parse(db.prepare('SELECT pickedUpPhotos FROM loads WHERE id = ?').get(l.id).pickedUpPhotos);
+  for (let i = 0; i < 100 && !list().every(p => p.checked); i++) await new Promise(r => setTimeout(r, 100));
+  const [a, b] = list();
+  assert.deepEqual([a.kind, a.cleaned, b.kind, b.cleaned], ['bol', true, undefined, undefined]);
+  const lr = await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ship@test.example', password: PW }) });
+  const cookie = (lr.headers.get('set-cookie') || '').split(';')[0];
+  const get = async q => { const r = await fetch(B + `/api/loads/${l.id}/pickup-photo/${a.id}` + q, { headers: { cookie } }); assert.equal(r.status, 200); return Buffer.from(await r.arrayBuffer()); };
+  assert.ok((await get('?orig=1')).equals(bol), 'the driver\'s original photo is kept');
+  assert.ok(!(await get('')).equals(bol), 'the photo shown is the cleaned page');
+  // dispatch: the plain photo is the BOL after all, and back again
+  assert.equal((await api('POST', `/api/loads/${l.id}/pickup-photo/${b.id}/kind`, { bol: true })).body.photo.kind, 'bol');
+  const back = (await api('POST', `/api/loads/${l.id}/pickup-photo/${a.id}/kind`, { bol: false })).body.photo;
+  assert.deepEqual([back.kind, back.notBol], [undefined, true]);
+  assert.equal((await api('POST', `/api/loads/${l.id}/pickup-photo/nope/kind`, { bol: true })).status, 404);
+});
+
 // ---- driver buttons: the path a driver takes on a load, and what they can't touch ----
 test('driver buttons: on my way, pickup with a photo, delivery photos, undo; another company\'s driver is turned away', async () => {
   const api = await login('ship@test.example');

@@ -457,11 +457,18 @@ const MAX_WAITING = 3;
 let running = false;
 const waiting = [];
 function cleanPdfInWorker(buf, opts = {}) {
+  return inTurn(() => runWorker({ buf }, opts), { bytes: buf, cleaned: 0, error: 'busy' });
+}
+// One photo (JPEG bytes) on the worker, in the same line as the PDFs: { jpg } when a page was found and cleaned, else {}
+function cleanPhotoInWorker(jpg, opts = {}) {
+  return inTurn(() => runWorker({ jpg }, opts), { error: 'busy' });
+}
+function inTurn(job, busy) {
   return new Promise(resolve => {
-    if (running && waiting.length >= MAX_WAITING) return resolve({ bytes: buf, cleaned: 0, error: 'busy' });
+    if (running && waiting.length >= MAX_WAITING) return resolve(busy);
     const go = () => {
       running = true;
-      runWorker(buf, opts).then(r => {
+      job().then(r => {
         running = false;
         const next = waiting.shift();
         if (next) next();
@@ -471,25 +478,31 @@ function cleanPdfInWorker(buf, opts = {}) {
     if (running) waiting.push(go); else go();
   });
 }
-function runWorker(buf, { timeoutMs = 25000 } = {}) {
+function runWorker(data, { timeoutMs = 25000 } = {}) {
   const { Worker } = require('worker_threads');
+  const buf = data.buf, photo = !!data.jpg;
+  const none = error => (photo ? { error } : { bytes: buf, cleaned: 0, error });
   return new Promise(resolve => {
     let done = false, w;
     const finish = r => { if (done) return; done = true; clearTimeout(t); try { w && w.terminate(); } catch (e) {} resolve(r); };
-    const t = setTimeout(() => finish({ bytes: buf, cleaned: 0, error: 'took too long' }), timeoutMs);
+    const t = setTimeout(() => finish(none('took too long')), timeoutMs);
     try {
-      w = new Worker(__filename, { workerData: { buf }, resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 } });
-      w.on('message', m => finish(m && m.bytes ? { bytes: Buffer.from(m.bytes), cleaned: m.cleaned } : { bytes: buf, cleaned: 0 }));
-      w.on('error', e => finish({ bytes: buf, cleaned: 0, error: e.message }));
-      w.on('exit', () => finish({ bytes: buf, cleaned: 0 }));
-    } catch (e) { finish({ bytes: buf, cleaned: 0, error: e.message }); }
+      w = new Worker(__filename, { workerData: data, resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 } });
+      w.on('message', m => finish(photo ? (m && m.jpg ? { jpg: Buffer.from(m.jpg) } : {})
+        : (m && m.bytes ? { bytes: Buffer.from(m.bytes), cleaned: m.cleaned } : { bytes: buf, cleaned: 0 })));
+      w.on('error', e => finish(none(e.message)));
+      w.on('exit', () => finish(none()));
+    } catch (e) { finish(none(e.message)); }
   });
 }
 
 const wt = require('worker_threads');
-if (!wt.isMainThread && wt.workerData && wt.workerData.buf) {
+if (!wt.isMainThread && wt.workerData && wt.workerData.jpg) {
+  let out = null; try { const r = cleanPhoto(Buffer.from(wt.workerData.jpg)); out = r ? r.jpg : null; } catch (e) {}
+  wt.parentPort.postMessage({ jpg: out });
+} else if (!wt.isMainThread && wt.workerData && wt.workerData.buf) {
   cleanPdf(Buffer.from(wt.workerData.buf)).then(r => wt.parentPort.postMessage({ bytes: r.cleaned ? r.bytes : null, cleaned: r.cleaned }))
     .catch(() => wt.parentPort.postMessage({ bytes: null, cleaned: 0 }));
 }
 
-module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, photoCost, MAX_PIXELS, enhance } };
+module.exports = { cleanPdf, cleanPdfInWorker, cleanPhoto, cleanPhotoInWorker, findPage, _t: { grayGrid, detect, refine, contrast, photoOnPage, jpegSize, photoCost, MAX_PIXELS, enhance } };

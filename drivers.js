@@ -573,7 +573,10 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
   res.json({ ok: true, pickedUpAt: at, pickedUpGps: gps, photoCount: allPhotos.length, handedOffTo });
   // Tell the customer's contacts who asked for it ("Picked up" email, per contact in the customer list). Only on the
   // first pickup tap — a re-tap or an Undo-and-redo doesn't email them again.
-  if (!load.pickedUpAt && !load.pickupNoticeAt) emailPickupNotice(load, at, photoRefs).catch(e => console.error('[pickup notice]', load.id, e.message));
+  // Each new photo goes through the page clean-up first (a photo of the BOL comes out cropped and sharpened, marked as
+  // the BOL signed at pickup), then the customer's "Picked up" email goes with the cleaned photos.
+  const cleaning = photoRefs.length ? require('./pickupclean').cleanPickupPhotos(load.id, photoRefs.map(p => p.id)).catch(() => 0) : Promise.resolve(0);
+  if (!load.pickedUpAt && !load.pickupNoticeAt) cleaning.then(() => emailPickupNotice(load, at, photoRefs)).catch(e => console.error('[pickup notice]', load.id, e.message));
 });
 
 // The "picked up" email to the customer's contacts, with the driver's pickup photos attached when they fit.
@@ -774,6 +777,7 @@ router.post('/my-loads/:loadId/pickup/undo', (req, res) => {
   try {
     const photos = load.pickedUpPhotos ? JSON.parse(load.pickedUpPhotos) : [];
     (photos || []).forEach(p => { if (p && /^[a-f0-9-]{36}$/i.test(p.id)) { try { fs.unlinkSync(path.join(DATA_DIR, 'pickup-photos', p.id + '.jpg')); } catch (e) {} } });
+    try { require('./pickupclean').removeFiles(photos); } catch (e) {}
   } catch (e) {}
   try { db.prepare(`UPDATE loads SET pickedUpAt = NULL, pickedUpGps = NULL, pickedUpPhotos = NULL WHERE id = ?`).run(load.id); }
   catch (e) { try { db.prepare(`UPDATE loads SET pickedUpAt = NULL, pickedUpGps = NULL WHERE id = ?`).run(load.id); } catch (e2) {} }
