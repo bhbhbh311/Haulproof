@@ -1,13 +1,26 @@
 // Plans & billing (master admin): each company's subscription — free trial, paid, or free — and what it would be billed
-// this month. HaulProof tracks it here; payment itself is collected outside the app (invoice / card processor).
+// this month. HaulProof tracks it here; companies can pay online with Stripe (stripe.js), or by invoice.
 const express = require('express');
 const crypto = require('crypto');
 const { requireAuth, requireSuper } = require('./auth');
 const { db } = require('./db');
+const salestax = require('./salestax');
 
-const DEFAULTS = { trialDays: 60, priceUsd: 20, includedDrivers: 5, extraDriverUsd: 0 };
+// Standard price (Dec 2026): $19.99 a month for up to 5 drivers who ran one of the company's OWN loads that month, then
+// $20 more for every 5 more drivers (5 → $19.99, 10 → $39.99, 15 → $59.99, 20 → $79.99 …). Dispatchers, admins and AI are included. A price typed on a company in
+// Plans & billing replaces this with the older "price for N drivers + $ per extra driver" deal.
+const DEFAULTS = { trialDays: 30, priceUsd: 19.99, includedDrivers: 5, extraDriverUsd: 0, tierUsd: 19.99, stepUsd: 20, tierDrivers: 5 };
 const PLANS = ['trial', 'paid', 'free', 'paused'];
 const DAY = 864e5;
+// Companies that signed up before the 30-day trial started keep the 60 days they were promised.
+const OLD_TRIAL_DAYS = 60, NEW_TRIAL_FROM = new Date(2026, 11, 17).getTime();
+function trialDaysFor(o) { return (o.createdAt || Date.now()) < NEW_TRIAL_FROM ? OLD_TRIAL_DAYS : DEFAULTS.trialDays; }
+const round2 = v => Math.round(v * 100) / 100;
+// The standard monthly price for this many drivers (always at least one block of 5).
+function tierPrice(drivers) {
+  const blocks = Math.max(1, Math.ceil((Number(drivers) || 0) / DEFAULTS.tierDrivers));
+  return { priceUsd: round2(DEFAULTS.tierUsd + (blocks - 1) * DEFAULTS.stepUsd), includedDrivers: blocks * DEFAULTS.tierDrivers };
+}
 
 function monthStart(d) { d = d || new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
 function monthKey(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
@@ -79,43 +92,63 @@ try {
 
 function billingOf(o, now) {
   now = now || Date.now();
-  const plan = o.billingPlan || 'trial';
-  const trialEndsAt = o.trialEndsAt || ((o.createdAt || now) + DEFAULTS.trialDays * DAY);
-  const price = o.priceUsd != null ? Number(o.priceUsd) : DEFAULTS.priceUsd;
-  const included = o.includedDrivers != null ? Number(o.includedDrivers) : DEFAULTS.includedDrivers;
-  const extra = o.extraDriverUsd != null ? Number(o.extraDriverUsd) : DEFAULTS.extraDriverUsd;
-  const drivers = Number(o.drivers) || 0, over = Math.max(0, drivers - included);
+  let plan = o.billingPlan || 'trial';
+  let trialEndsAt = o.trialEndsAt || ((o.createdAt || now) + trialDaysFor(o) * DAY);
+  // Carriers: loads a broker or shipper puts them on are always free (the sponsor pays, or it's free for them). Until a
+  // carrier runs a load of its own it's "Sponsored" and owes nothing; its 30-day trial starts with its first own load.
+  if (o.kind === 'carrier' && plan === 'trial') {
+    if (!o.firstOwnLoadAt) plan = 'sponsored';
+    else trialEndsAt = Math.max(o.trialEndsAt || 0, o.firstOwnLoadAt + DEFAULTS.trialDays * DAY);
+  }
+  const custom = o.priceUsd != null;
+  const activeDrivers = Number(o.activeDrivers) || 0;
+  // Paying by card (Stripe): the bill is the plan they picked, which is what Stripe charges. Running more drivers than
+  // that plan covers is flagged (overPlan) so we can move them up; it does not change the card charge by itself.
+  const cardPlan = !custom && o.stripePlanDrivers && ['trialing', 'active', 'past_due', 'unpaid'].indexOf(o.stripeStatus) >= 0 ? Number(o.stripePlanDrivers) : 0;
+  const tier = tierPrice(cardPlan || activeDrivers);
+  const price = custom ? Number(o.priceUsd) : tier.priceUsd;
+  const included = custom ? (o.includedDrivers != null ? Number(o.includedDrivers) : DEFAULTS.includedDrivers) : tier.includedDrivers;
+  const extra = custom && o.extraDriverUsd != null ? Number(o.extraDriverUsd) : DEFAULTS.extraDriverUsd;
+  // A custom deal keeps counting drivers on the company's list; the standard price counts drivers who ran its own loads.
+  const drivers = custom ? (Number(o.drivers) || 0) : activeDrivers, over = custom ? Math.max(0, drivers - included) : 0;
   const aiCharge = (o.aiPlan === 'paid' || (!o.aiPlan && o.aiEnabled)) ? (Number(o.aiDocs) || 0) * (Number(o.aiPricePerDocUsd) || 0) : 0;
   const credited = plan === 'paid' && !!o.creditThisMonth;
   const base = plan === 'paid' && !credited ? price + over * extra : 0;
   const daysLeft = plan === 'trial' ? Math.ceil((trialEndsAt - now) / DAY) : null;
   return { plan, trialEndsAt: plan === 'trial' ? trialEndsAt : (o.trialEndsAt || null), trialDaysLeft: daysLeft, priceUsd: price, includedDrivers: included, extraDriverUsd: extra,
+    customPrice: custom, customPriceUsd: custom ? Number(o.priceUsd) : null, standardPriceUsd: tier.priceUsd, activeDrivers, rosterDrivers: Number(o.drivers) || 0,
+    cardPlanDrivers: cardPlan || null, overPlan: !!cardPlan && activeDrivers > cardPlan,
+    sponsoredLoads: Number(o.sponsoredLoads) || 0, firstOwnLoadAt: o.firstOwnLoadAt || null,
     drivers, overDrivers: over, referralCredit: credited, freeMonthsLeft: Number(o.creditsLeft) || 0, invitedBy: o.inviterName || null, invitedCount: Number(o.invitedCount) || 0, aiChargeUsd: plan === 'free' ? 0 : aiCharge, monthUsd: base + (plan === 'free' ? 0 : aiCharge), note: o.billingNote || '' };
 }
 function listBilling() {
   const from = monthStart(), key = monthKey();
   processReferrals(); applyCredits();
   const raw = db.prepare(`SELECT o.id, o.name, o.kind, o.createdAt, o.billingPlan, o.trialEndsAt, o.priceUsd, o.includedDrivers, o.extraDriverUsd, o.billingNote,
-      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail,
+      o.aiPlan, o.aiEnabled, o.aiPricePerDocUsd, o.state, o.taxExempt, o.taxRatePct, o.parentId, o.billToParent, o.volumeFrom, o.volumePriceUsd, o.contactName, o.contactEmail, o.stripeStatus, o.stripePlanDrivers, o.stripeTest, o.stripeLastPaidAt,
       (SELECT COUNT(*) FROM drivers d WHERE d.orgId = o.id AND d.active = 1) AS drivers,
-      (SELECT COUNT(DISTINCT podId) FROM ai_usage u WHERE u.orgId = o.id AND u.createdAt >= ?) AS aiDocs,
-      (SELECT MAX(createdAt) FROM loads l WHERE l.orgId = o.id OR l.brokerId = o.id) AS lastLoadAt,
-      (SELECT COUNT(*) FROM referral_credits c WHERE c.orgId = o.id AND c.usedMonth = ?) AS creditThisMonth,
+      (SELECT COUNT(DISTINCT LOWER(TRIM(l.driverName))) FROM loads l WHERE l.orgId = o.id AND l.createdAt >= @from AND TRIM(COALESCE(l.driverName,'')) <> '') AS activeDrivers,
+      (SELECT MIN(l.createdAt) FROM loads l WHERE l.orgId = o.id) AS firstOwnLoadAt,
+      (SELECT COUNT(*) FROM loads l WHERE l.carrierId = o.id AND l.orgId IS NOT o.id AND l.createdAt >= @from) AS sponsoredLoads,
+      (SELECT COUNT(DISTINCT podId) FROM ai_usage u WHERE u.orgId = o.id AND u.createdAt >= @from) AS aiDocs,
+      (SELECT MAX(createdAt) FROM loads l WHERE l.orgId = o.id OR l.brokerId = o.id OR l.carrierId = o.id) AS lastLoadAt,
+      (SELECT COUNT(*) FROM referral_credits c WHERE c.orgId = o.id AND c.usedMonth = @key) AS creditThisMonth,
       (SELECT COUNT(*) FROM referral_credits c WHERE c.orgId = o.id AND c.usedMonth IS NULL) AS creditsLeft,
       (SELECT COUNT(*) FROM orgs x WHERE x.referredBy = o.id) AS invitedCount,
       (SELECT name FROM orgs x WHERE x.id = o.referredBy) AS inviterName
-    FROM orgs o WHERE o.active = 1 AND o.kind IN ('customer','carrier','broker') ORDER BY o.name COLLATE NOCASE`).all(from, key);
+    FROM orgs o WHERE o.active = 1 AND o.kind IN ('customer','carrier','broker') ORDER BY o.name COLLATE NOCASE`).all({ from, key });
   const byId = {}; raw.forEach(o => { byId[o.id] = o; });
   // A location billed through its parent follows the parent's plan and trial; its charges roll into the parent's bill.
   const billedTo = o => (o.parentId && byId[o.parentId] && o.billToParent !== 0) ? byId[o.parentId] : null;
   const rows = raw.map(o => {
     const p = billedTo(o);
-    const b = billingOf(p ? Object.assign({}, o, { billingPlan: p.billingPlan, trialEndsAt: p.trialEndsAt || ((p.createdAt || Date.now()) + DEFAULTS.trialDays * DAY) }) : o);
+    const b = billingOf(p ? Object.assign({}, o, { billingPlan: p.billingPlan, trialEndsAt: p.trialEndsAt || ((p.createdAt || Date.now()) + trialDaysFor(p) * DAY) }) : o);
     return Object.assign({ orgId: o.id, name: o.name, kind: o.kind, createdAt: o.createdAt, lastLoadAt: o.lastLoadAt || null,
       parentId: o.parentId || null, parentName: o.parentId && byId[o.parentId] ? byId[o.parentId].name : null,
       billToParent: o.billToParent !== 0, billedToId: p ? p.id : null, billedTo: p ? p.name : null,
       volumeFrom: o.volumeFrom != null ? o.volumeFrom : null, volumePriceUsd: o.volumePriceUsd != null ? o.volumePriceUsd : null,
-      contactName: o.contactName || null, contactEmail: o.contactEmail || null }, b);
+      contactName: o.contactName || null, contactEmail: o.contactEmail || null,
+      stripeStatus: o.stripeStatus || null, stripePlanDrivers: o.stripePlanDrivers || null, stripeTest: !!o.stripeTest, stripeLastPaidAt: o.stripeLastPaidAt || null }, b);
   });
   const rowById = {}; rows.forEach(r => { rowById[r.orgId] = r; });
   rows.forEach(r => {
@@ -129,6 +162,15 @@ function listBilling() {
     r.locations = members.map(m => ({ orgId: m.orgId, name: m.name, monthUsd: m.monthUsd, volumePrice: !!m.volumePrice, referralCredit: !!m.referralCredit }));
     r.groupUsd = members.reduce((a, m) => a + m.monthUsd, 0);
   });
+  // Sales tax goes on the bill that's sent: a company's own, or its parent's for the whole group.
+  rows.forEach(r => {
+    const src = byId[r.orgId] || {};
+    r.state = src.state ? String(src.state).toUpperCase() : null; r.taxExempt = !!src.taxExempt;
+    const t = salestax.taxOn(src, r.billedToId ? 0 : (r.groupUsd != null ? r.groupUsd : r.monthUsd));
+    Object.assign(r, { taxUsd: t.taxUsd, taxRatePct: t.taxRatePct, taxable: t.taxable, taxCollecting: t.collecting, taxReason: t.reason,
+      taxNote: t.note, taxSuggestRatePct: t.suggestRatePct, taxUnsure: t.unsure });
+    r.totalUsd = Math.round(((r.groupUsd != null ? r.groupUsd : r.monthUsd) + r.taxUsd) * 100) / 100;
+  });
   return rows;
 }
 function summary(rows) {
@@ -136,9 +178,10 @@ function summary(rows) {
   // Locations billed through a parent are counted in the parent's bill, not on their own.
   const top = rows.filter(r => !r.billedToId);
   const paid = top.filter(r => r.plan === 'paid'), trial = top.filter(r => r.plan === 'trial');
-  return { monthlyUsd: paid.reduce((a, r) => a + (r.groupUsd != null ? r.groupUsd : r.monthUsd), 0), paying: paid.length, onTrial: trial.length,
+  return { monthlyUsd: paid.reduce((a, r) => a + (r.groupUsd != null ? r.groupUsd : r.monthUsd), 0), paying: paid.length, onTrial: trial.length, sponsored: top.filter(r => r.plan === 'sponsored').length,
     endingSoon: trial.filter(r => r.trialDaysLeft >= 0 && r.trialDaysLeft <= 14).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })),
-    ended: trial.filter(r => r.trialDaysLeft < 0).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })) };
+    ended: trial.filter(r => r.trialDaysLeft < 0).map(r => ({ orgId: r.orgId, name: r.name, daysLeft: r.trialDaysLeft })),
+    taxUsd: paid.reduce((a, r) => a + (r.taxUsd || 0), 0), taxStates: salestax.registeredStates(), nexusWatch: salestax.nexusWatch(rows) };
 }
 
 const router = express.Router();
@@ -169,6 +212,17 @@ router.put('/org/:id', requireAuth, requireSuper, express.json(), (req, res) => 
     set('includedDrivers', v);
   }
   if (b.note !== undefined) set('billingNote', String(b.note || '').slice(0, 300) || null);
+  if (b.state !== undefined) {
+    const st = String(b.state || '').trim().toUpperCase();
+    if (st && !/^[A-Z]{2}$/.test(st)) return res.status(400).json({ error: 'State must be 2 letters, like MO' });
+    set('state', st || null);
+  }
+  if (b.taxExempt !== undefined) set('taxExempt', b.taxExempt ? 1 : 0);
+  if (b.taxRatePct !== undefined) {
+    const v = (b.taxRatePct === '' || b.taxRatePct == null) ? null : Number(b.taxRatePct);
+    if (v !== null && !(Number.isFinite(v) && v >= 0 && v <= 20)) return res.status(400).json({ error: 'Tax rate must be a percent between 0 and 20' });
+    set('taxRatePct', v);
+  }
   if (b.parentId !== undefined) {
     const pid = String(b.parentId || '').trim() || null;
     if (pid) {
@@ -204,7 +258,8 @@ router.get('/invoice/:id', requireAuth, requireSuper, (req, res) => {
       aiChargeUsd: x.aiChargeUsd || 0, referralCredit: !!x.referralCredit, amountUsd: x.monthUsd || 0, loads, signed };
   });
   res.json({ billTo: { orgId: r.orgId, name: r.name, contactName: r.contactName, contactEmail: r.contactEmail }, plan: r.plan,
-    month: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }), monthKey: monthKey(d), lines, totalUsd: lines.reduce((a, l) => a + l.amountUsd, 0) });
+    month: d.toLocaleString('en-US', { month: 'long', year: 'numeric' }), monthKey: monthKey(d), lines, subtotalUsd: lines.reduce((a, l) => a + l.amountUsd, 0), taxUsd: r.taxUsd || 0, taxRatePct: r.taxUsd ? r.taxRatePct : null, taxState: r.taxUsd ? r.state : null,
+    totalUsd: lines.reduce((a, l) => a + l.amountUsd, 0) + (r.taxUsd || 0) });
 });
 
 // Company side: their invite link and what it has earned. Any login in the company can see and share it.
@@ -225,4 +280,4 @@ publicRouter.get('/:code', (req, res) => {
   res.json({ name: o.name });
 });
 
-module.exports = { router, publicRouter, summary, listBilling, DEFAULTS, processReferrals, applyCredits, startReferralTimer, referralStats };
+module.exports = { router, publicRouter, summary, listBilling, billingOf, tierPrice, DEFAULTS, processReferrals, applyCredits, startReferralTimer, referralStats };

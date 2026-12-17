@@ -1032,6 +1032,16 @@ router.post('/for-carrier/:carrierId/:driverId/text-link', requireAuth, requireD
   return textDriverLink(req, res, d, g.carrier.name);
 });
 
+// How a text from "Text link" went: the button asks a few times after sending, so a text the driver's phone company
+// refused shows as "Not delivered" right there instead of "Texted ✓" (it used to land only in the load's history).
+// Readable by whoever sent it or anyone in the sending company.
+router.get('/text-status/:sid', requireAuth, requireDriverManager, (req, res) => {
+  const row = db.prepare(`SELECT * FROM sms_log WHERE twilioSid = ?`).get(String(req.params.sid || ''));
+  const mine = row && (req.user.role === 'superadmin' || (row.orgId && row.orgId === req.user.orgId) || (row.sentBy && row.sentBy === req.user.email));
+  if (!mine) return res.status(404).json({ error: 'Text not found' });
+  res.json(require('./twilio').textResult(row));
+});
+
 // The signed-in office login's own driver record, if they also drive (same company, same email).
 router.get('/me', requireAuth, (req, res) => {
   const d = driverForLogin(req.user.orgId, req.user.email);
@@ -1206,7 +1216,7 @@ async function textDriverLink(req, res, d, orgName) {
     const r = await T.sendText({ to: d.phone, body: driverLinkSms(first, orgName, link), orgId: req.user.orgId || null, driverId: d.id, sentBy: me || null,
       loadId: cur ? cur.id : null, notifyEmail: me && !/^haulproofhelp\+/i.test(me) ? me : (process.env.SUPERADMIN_EMAIL || null), link, driverName: d.name,
       callbackBase: require('./invite').originOf(req) });
-    return res.json({ ok: true, sentTo: r.to, status: r.status });
+    return res.json({ ok: true, sentTo: r.to, status: r.status, sid: r.sid });
   } catch (e) {
     if (e instanceof T.SmsError) return res.status(502).json({ error: e.message });
     console.error('text-link', e); return res.status(500).json({ error: 'The text could not be sent right now' });

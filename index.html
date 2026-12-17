@@ -902,6 +902,7 @@
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="search" id="blSearch" placeholder="Search companies…" style="width:220px;font-size:14px;padding:8px 10px;"><button class="ghost" id="blRefresh" type="button">Refresh</button></div>
       </div>
       <div id="blSummary" style="margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;"></div>
+      <div id="blNexus" style="margin-top:12px;"></div>
       <style>#blTable th,#blTable td{padding:10px 7px;} #blTable th{font-size:11px;} #blTable td:first-child{min-width:170px;}</style><div id="blTable" style="margin-top:14px;overflow-x:auto;"><div class="empty">Loading…</div></div>
       <p class="sub" style="margin:10px 0 0;font-size:12.5px;">HaulProof keeps track of plans here; it doesn't charge cards. Send invoices (or set up a card processor) for the <b>Bills this month</b> amounts. AI charges come from the AI usage &amp; cost card.</p>
     </div>
@@ -1893,6 +1894,11 @@
 
     <!-- Settings tab: the account's toggles (Simplify + Brokers) relocate here from the Team card on load. -->
     <!-- Settings tab: this company's permanent invite link — a free month for every company that joins through it. -->
+    <!-- Settings tab: this company's HaulProof plan, and paying for it online (Stripe checkout and billing page; see stripe.js). -->
+    <div class="card hide" id="planCard">
+      <h1>💳 Your plan</h1>
+      <div id="planBox"><div class="empty">Loading…</div></div>
+    </div>
     <div class="card hide" id="referCard">
       <h1>🎁 Invite a company, get a free month</h1>
       <p class="sub" style="margin-bottom:10px;">Share your link with another trucking company, shipper or broker. When a company that joins through it has been on a paid plan for a month, you get a <b>free month</b> of HaulProof. There's no limit: every company you bring in earns another one, and your link never expires.</p>
@@ -2375,6 +2381,7 @@
       show('aiConnCard', u.role !== 'superadmin' && !!u.orgId);
       show('aiCreditCard', u.role !== 'superadmin' && !!u.orgId);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadReferral(); else show('referCard', false);
+      if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadPlan(); else show('planCard', false);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadHq(true);
       if (u.role !== 'superadmin' && !!u.orgId) loadAiPromo(); else show('aiPromoCard', false);
     } catch(e){}
@@ -2498,7 +2505,7 @@
     { key:'custcarriers', label:'Carriers / Brokers', cards:['custCarriersCard'] },
     { key:'approvedcarriers', label:'Approved carriers', cards:['brokerCarriersCard'] },
     { key:'team',      label:'Team logins', cards:['teamCard'] },
-    { key:'settings',  label:'Settings',   cards:['referCard','settingsCard','aiCreditCard','aiConnCard'] },
+    { key:'settings',  label:'Settings',   cards:['planCard','referCard','settingsCard','aiCreditCard','aiConnCard'] },
     { key:'mycustomers', label:'Customers', cards:['myCustomersCard'] },
     // Super-admin management: each company type is its own top tab (click straight to what you want),
     // and the drill-in "Manage" view (custManageCard) lives in whichever of them you opened it from.
@@ -2711,6 +2718,53 @@
   if ($('hqLoc')) $('hqLoc').onchange = loadHqLoads;
   if ($('hqQ')) $('hqQ').addEventListener('input', () => { clearTimeout(_hqTimer); _hqTimer = setTimeout(loadHqLoads, 350); });
 
+  // Your plan: what the company pays, its trial, and paying online. Stripe's own pages take the card; we never see it.
+  const _planBack = new URLSearchParams(location.search).get('billing');   // back from Stripe (read before the address is cleaned up)
+  async function loadPlan(){
+    const box = $('planBox'); if (!box) return;
+    let r; try { r = await api('/api/stripe/mine'); } catch (e) { $('planCard').classList.add('hide'); return; }
+    if (!r.applies) { $('planCard').classList.add('hide'); return; }
+    $('planCard').classList.remove('hide');
+    const m = v => '$' + Number(v || 0).toFixed(2), dt = ts => ts ? new Date(ts).toLocaleDateString() : '';
+    const back = _planBack;
+    const st = r.stripeStatus, onFile = ['trialing', 'active', 'past_due', 'unpaid'].indexOf(st) >= 0;
+    let html = '';
+    if (r.testMode) html += '<div class="aiwarn" style="margin-bottom:10px;">Test mode: payments use Stripe test cards (4242 4242 4242 4242) and no money moves.</div>';
+    if (back === 'done') html += '<div style="color:var(--ok);font-weight:700;margin-bottom:10px;">✓ Thanks! Your payment is set up. It can take a minute to show here.</div>';
+    if (back === 'cancel') html += '<div class="sub" style="margin-bottom:10px;">Payment wasn\'t finished. Nothing was charged.</div>';
+    const planTxt = r.billedThrough ? 'Billed through <b>' + esc(r.billedThrough) + '</b>'
+      : r.plan === 'sponsored' ? '<b>Free</b>: loads a broker or shipper gives you through HaulProof never cost you anything. Your 30-day free trial starts with your first load of your own.'
+      : r.plan === 'trial' ? '<b>Free trial</b>' + (r.trialDaysLeft != null ? (r.trialDaysLeft >= 0 ? ' · ' + r.trialDaysLeft + ' day' + (r.trialDaysLeft === 1 ? '' : 's') + ' left (ends ' + dt(r.trialEndsAt) + ')' : ' · ended ' + dt(r.trialEndsAt)) : '')
+      : r.plan === 'paid' ? '<b>Paid</b>' + (r.planDrivers ? ' · up to ' + r.planDrivers + ' drivers' : '') + ' · ' + m(r.monthUsd) + ' this month' + (r.taxUsd ? ' + ' + m(r.taxUsd) + ' tax' : '')
+      : r.plan === 'free' ? '<b>Free</b> (no charge)' : '<b>Paused</b>';
+    html += '<div style="font-size:15px;">' + planTxt + '</div>';
+    html += '<div class="sub" style="margin:6px 0 12px;">' + r.activeDrivers + ' driver' + (r.activeDrivers === 1 ? '' : 's') + ' ran your own loads this month. Dispatchers, admins and AI are included at no extra cost.</div>';
+    if (r.overPlan) html += '<div class="aiwarn" style="margin-bottom:10px;">' + r.activeDrivers + ' drivers ran your loads this month, more than your ' + r.planDrivers + '-driver plan. HaulProof will be in touch about moving you up a plan.</div>';
+    if (st === 'past_due' || st === 'unpaid') html += '<div class="aiwarn" style="margin-bottom:10px;">Your last payment didn\'t go through. Update your card with Manage billing.</div>';
+    if (onFile) html += '<div class="sub" style="margin:0 0 10px;">💳 Card on file' + (st === 'trialing' ? ' · first charge when your trial ends' : '') + (r.lastPaidAt ? ' · last paid ' + dt(r.lastPaidAt) : '') + '</div>';
+    if (!r.billedThrough) {
+      if (!r.configured) html += '<div class="sub" style="margin:0;">Paying online is coming soon. Until then HaulProof will send you a bill.</div>';
+      else if (!r.canManage) html += '<div class="sub" style="margin:0;">Your company\'s admin can set up payment here.</div>';
+      else if (onFile || r.hasCustomer) html += '<button type="button" id="planPortal">Manage billing</button> <span class="sub" style="margin:0 0 0 6px;">Change your card, see past bills, or cancel.</span>'
+        + (onFile ? '' : '<div style="margin-top:12px;"><button type="button" class="ghost" id="planStartAgain">Start a plan again</button></div>');
+      if (r.configured && r.canManage && !onFile) {
+        const want = Math.max(5, r.activeDrivers), pick = (r.tiers.find(t => t.drivers >= want) || r.tiers[r.tiers.length - 1]).drivers;
+        const opts = r.customPriceUsd != null ? '' : r.tiers.map(t => '<option value="' + t.drivers + '"' + (t.drivers === pick ? ' selected' : '') + '>Up to ' + t.drivers + ' drivers · ' + m(t.priceUsd) + '/month</option>').join('');
+        html += '<div id="planPick" style="margin-top:12px;display:' + (r.hasCustomer ? 'none' : 'flex') + ';gap:8px;flex-wrap:wrap;align-items:center;">'
+          + (r.customPriceUsd != null ? '<span>Your price: <b>' + m(r.customPriceUsd) + '/month</b></span>' : '<select id="planDrivers" style="width:auto;">' + opts + '</select>')
+          + '<button type="button" id="planPay">Pay online</button>'
+          + '<span class="sub" style="margin:0;">' + (r.plan === 'trial' && r.trialDaysLeft > 2 ? 'Your trial days are kept: the first charge is when it ends.' : 'Secure checkout by Stripe. Cancel anytime.') + '</span></div>';
+      }
+    }
+    html += '<div id="planMsg" class="sub" style="margin:8px 0 0;"></div>';
+    box.innerHTML = html;
+    const go = async (path, body, btn) => { if (btn) btn.disabled = true; $('planMsg').textContent = 'Opening Stripe…';
+      try { const x = await api(path, { method: 'POST', body: JSON.stringify(body || {}) }); location.href = x.url; }
+      catch (e) { $('planMsg').textContent = e.message || 'Could not open Stripe'; if (btn) btn.disabled = false; } };
+    if ($('planPay')) $('planPay').onclick = () => go('/api/stripe/checkout', { drivers: $('planDrivers') ? Number($('planDrivers').value) : 5 }, $('planPay'));
+    if ($('planPortal')) $('planPortal').onclick = () => go('/api/stripe/portal', {}, $('planPortal'));
+    if ($('planStartAgain')) $('planStartAgain').onclick = () => { $('planPick').style.display = 'flex'; $('planStartAgain').style.display = 'none'; };
+  }
   // Invite a company: this company's permanent referral link and what it has earned.
   async function loadReferral(){
     let r; try { r = await api('/api/billing/mine'); } catch (e) { $('referCard').classList.add('hide'); return; }
@@ -3007,18 +3061,29 @@
     const box = $('blTable'); if (!box) return;
     let r; try { r = await api('/api/billing'); } catch (e) { box.innerHTML = '<div class="empty">' + esc(e.message || 'Could not load plans') + '</div>'; return; }
     const d = r.defaults || {}, sm = r.summary || {}, rows = r.orgs || [];
-    $('blDefaults').innerHTML = 'New companies start on a <b>' + d.trialDays + '-day free trial</b>, then <b>' + money(d.priceUsd) + '/month</b> for up to ' + d.includedDrivers + ' drivers'
-      + (d.extraDriverUsd ? ' plus ' + money(d.extraDriverUsd) + ' per extra driver' : '') + '. Change any company below.';
+    $('blDefaults').innerHTML = 'New companies get a <b>' + d.trialDays + '-day free trial</b>, then <b>' + money(d.tierUsd) + '/month for up to ' + d.tierDrivers + ' drivers</b> who ran their own loads that month, plus ' + money(d.stepUsd) + ' for every ' + d.tierDrivers + ' more. '
+      + 'Carriers are <b>Sponsored</b> (free) on loads a broker or shipper gives them; their trial starts with their first own load. Type a price to give a company its own deal.';
     const tile = (v, l, c) => '<div style="background:var(--card2,var(--sunk));border:1px solid var(--line);border-radius:12px;padding:12px 14px;"><div style="font-size:22px;font-weight:800;line-height:1;' + (c ? 'color:' + c + ';' : '') + '">' + v + '</div><div style="font-size:12px;color:var(--muted);margin-top:6px;text-transform:uppercase;letter-spacing:.03em;">' + l + '</div></div>';
-    $('blSummary').innerHTML = tile(money(sm.monthlyUsd || 0), 'Billed this month', 'var(--ok)') + tile(sm.paying || 0, 'Paying') + tile(sm.onTrial || 0, 'On free trial')
+    $('blSummary').innerHTML = tile(money(sm.monthlyUsd || 0), 'Billed this month', 'var(--ok)') + tile(sm.paying || 0, 'Paying') + tile(sm.onTrial || 0, 'On free trial') + tile(sm.sponsored || 0, 'Sponsored carriers')
       + tile((sm.endingSoon || []).length, 'Trials ending ≤ 14 days', (sm.endingSoon || []).length ? 'var(--warn)' : null) + tile((sm.ended || []).length, 'Trials ended', (sm.ended || []).length ? 'var(--danger)' : null);
+    // Sales tax: which states we collect in, and paying customers by state against the economic-nexus line.
+    const nx = (sm.nexusWatch || []), taxSt = (sm.taxStates || []);
+    $('blNexus').innerHTML = '<div style="font-size:12.5px;color:var(--muted);">Sales tax: collecting in <b>' + (taxSt.length ? esc(taxSt.join(', ')) : 'no states yet') + '</b>'
+      + (sm.taxUsd ? ' · ' + money(sm.taxUsd) + ' tax on this month’s bills' : '') + '. Most states require registering once a year’s sales there pass $100,000 (some also count 200 sales).</div>'
+      + (nx.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">' + nx.map(n => '<span title="' + esc((n.note || (n.taxable ? 'SaaS taxable' : 'SaaS not taxable')) + ' · ' + n.companies + ' paying · ' + money(n.yearUsd) + '/yr') + '" style="font-size:12px;padding:4px 9px;border-radius:999px;border:1px solid ' + (n.warn ? 'var(--warn)' : 'var(--line)') + ';color:' + (n.warn ? 'var(--warn)' : 'var(--muted)') + ';">'
+          + esc(n.state) + ' · ' + money(n.yearUsd) + '/yr · ' + n.nexusPct + '% of nexus' + (n.registered ? ' · collecting' : n.taxable ? ' · taxable' : '') + '</span>').join('') + '</div>' : '');
     if (!rows.length) { box.innerHTML = '<div class="empty">No companies yet.</div>'; return; }
     const ymd = ts => { if (!ts) return ''; const x = new Date(ts); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
     const inp = (cls, v, w, step, ph) => '<input class="' + cls + '" type="number" min="0" step="' + step + '" value="' + (v != null ? v : '') + '"' + (ph ? ' placeholder="' + ph + '"' : '') + ' style="width:' + w + 'px;font-size:13px;padding:6px 8px;">';
     // Locations billed through a parent sit right under it.
     const ordered = []; rows.filter(o => !o.billedToId).forEach(o => { ordered.push(o); rows.filter(k => k.billedToId === o.orgId).forEach(k => ordered.push(k)); });
     const others = id => rows.filter(x => x.orgId !== id);
-    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Bills this month</th></tr></thead><tbody>'
+    // Paying online (Stripe): card on file, failed payment, cancelled. Set by Stripe's webhook, not edited here.
+    const stripeTag = o => { const st = o.stripeStatus; if (!st) return '';
+      const t = { active: ['💳 Paying by card', 'var(--ok)'], trialing: ['💳 Card on file · charged when trial ends', 'var(--ok)'], past_due: ['💳 Card payment failed', 'var(--danger)'], unpaid: ['💳 Card payment failed', 'var(--danger)'], canceled: ['💳 Cancelled online', 'var(--muted)'] }[st] || ['💳 Stripe: ' + st, 'var(--muted)'];
+      return '<div style="color:' + t[1] + ';font-size:11.5px;font-weight:700;margin-top:4px;">' + t[0] + (o.stripePlanDrivers ? ' · ' + o.stripePlanDrivers + '-driver plan' : '') + (o.stripeTest ? ' · test' : '') + '</div>'
+        + (o.stripeLastPaidAt ? '<div style="color:var(--muted);font-size:11px;">Last paid ' + new Date(o.stripeLastPaidAt).toLocaleDateString() + '</div>' : '') + (o.overPlan ? '<div style="color:var(--warn);font-size:11.5px;font-weight:700;">' + o.activeDrivers + ' drivers ran loads: over their ' + o.cardPlanDrivers + '-driver plan</div>' : ''); };
+    box.innerHTML = '<table><thead><tr><th>Company</th><th>Plan</th><th>Trial ends</th><th>Price / month</th><th>Drivers this month</th><th>Included</th><th>$ / extra driver</th><th>AI charges</th><th>Sales tax</th><th>Bills this month</th></tr></thead><tbody>'
       + ordered.map(o => {
         const kid = !!o.billedToId;
         const trialTxt = o.plan === 'trial' ? (o.trialDaysLeft < 0 ? '<div style="color:var(--danger);font-size:11.5px;font-weight:700;margin-top:3px;">Ended ' + (-o.trialDaysLeft) + 'd ago</div>' : '<div style="color:' + (o.trialDaysLeft <= 14 ? 'var(--warn)' : 'var(--muted)') + ';font-size:11.5px;margin-top:3px;">' + o.trialDaysLeft + ' days left</div>') : '';
@@ -3030,15 +3095,23 @@
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--muted);">Location of <select class="blParent" style="flex:1;min-width:0;font-size:12px;padding:4px 6px;"><option value="">— none —</option>' + others(o.orgId).map(x => '<option value="' + esc(x.orgId) + '"' + (o.parentId === x.orgId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></div>'
           + (o.parentId ? '<label style="display:flex;gap:6px;align-items:center;margin:4px 0 0;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);"><input type="checkbox" class="blBillParent"' + (o.billToParent ? ' checked' : '') + ' style="width:auto;"> Billed through ' + esc(o.parentName || 'parent') + '</label>' : '')
           + '</td>'
-          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>') + '</td>'
+          + '<td>' + (kid ? '<span style="color:var(--muted);font-size:12.5px;">Follows ' + esc(o.billedTo) + '</span>' : (o.plan === 'sponsored' ? '<div style="color:var(--ok);font-size:12.5px;font-weight:700;margin-bottom:4px;">Sponsored · free</div><div style="color:var(--muted);font-size:11.5px;margin-bottom:4px;">' + o.sponsoredLoads + ' broker/shipper load' + (o.sponsoredLoads === 1 ? '' : 's') + ' this month · no own loads yet</div>' : '') + '<select class="blPlan" style="width:auto;font-size:13px;padding:6px 8px;">' + [['trial', 'Free trial'], ['paid', 'Paid'], ['free', 'Free (no charge)'], ['paused', 'Paused']].map(x => '<option value="' + x[0] + '"' + (o.plan === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' + stripeTag(o)) + '</td>'
           + '<td>' + (!kid && o.plan === 'trial' ? '<input class="blTrial" type="date" value="' + ymd(o.trialEndsAt) + '" style="width:auto;font-size:13px;padding:6px 8px;">' + trialTxt : '<span style="color:var(--muted);">—</span>') + '</td>'
-          + '<td>' + inp('blPrice', o.priceUsd, 80, '1') + '</td>'
-          + '<td>' + o.drivers + (o.overDrivers ? '<div style="color:var(--warn);font-size:11.5px;">+' + o.overDrivers + ' over</div>' : '') + '</td>'
-          + '<td>' + inp('blIncl', o.includedDrivers, 64, '1') + '</td>'
-          + '<td>' + inp('blExtra', o.extraDriverUsd, 72, '0.5') + '</td>'
+          + '<td>' + inp('blPrice', o.customPriceUsd, 80, '0.01', String(o.standardPriceUsd)) + '<div style="color:var(--muted);font-size:11.5px;margin-top:3px;">' + (o.customPrice ? 'Own deal' : 'Standard') + '</div></td>'
+          + '<td>' + o.drivers + (o.customPrice ? '<div style="color:var(--muted);font-size:11.5px;">on their list</div>' : '<div style="color:var(--muted);font-size:11.5px;">ran own loads · ' + o.rosterDrivers + ' on list</div>') + (o.overDrivers ? '<div style="color:var(--warn);font-size:11.5px;">+' + o.overDrivers + ' over</div>' : '') + '</td>'
+          + '<td>' + (o.customPrice ? inp('blIncl', o.includedDrivers, 64, '1') : '<span style="color:var(--muted);">' + o.includedDrivers + '</span>') + '</td>'
+          + '<td>' + (o.customPrice ? inp('blExtra', o.extraDriverUsd, 72, '0.5') : '<span style="color:var(--muted);">—</span>') + '</td>'
           + '<td>' + money(o.aiChargeUsd) + '</td>'
+          + '<td style="min-width:150px;">' + (kid ? '<span style="color:var(--muted);font-size:12px;">On ' + esc(o.billedTo) + '’s bill</span>'
+            : '<div style="display:flex;gap:4px;align-items:center;"><input class="blState" type="text" maxlength="2" value="' + esc(o.state || '') + '" placeholder="ST" style="width:44px;font-size:13px;padding:6px;text-transform:uppercase;">'
+              + inp('blTaxRate', o.taxRatePct, 58, '0.001', o.taxSuggestRatePct != null ? String(o.taxSuggestRatePct) : '%') + '<span style="color:var(--muted);font-size:12px;">%</span></div>'
+              + '<label style="display:flex;gap:5px;align-items:center;margin:4px 0 0;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);"><input type="checkbox" class="blTaxEx"' + (o.taxExempt ? ' checked' : '') + ' style="width:auto;"> Exempt (certificate on file)</label>'
+              + (o.taxUsd ? '<div style="color:var(--warn);font-size:11.5px;font-weight:700;margin-top:3px;">+' + money(o.taxUsd) + ' tax</div>' : '<div style="color:var(--muted);font-size:11.5px;margin-top:3px;">' + esc(o.taxReason || 'No tax') + '</div>')
+              + (o.taxNote ? '<div style="color:' + (o.taxable ? 'var(--warn)' : 'var(--muted)') + ';font-size:11px;margin-top:2px;">' + (o.taxUnsure ? '⚠ ' : '') + esc(o.taxNote) + '</div>' : ''))
+            + '</td>'
           + '<td style="font-weight:800;color:' + (o.monthUsd > 0 ? 'var(--ok)' : 'var(--muted)') + ';">'
             + (o.locations ? '<div style="font-size:15px;">' + money(o.groupUsd) + '</div><div style="color:var(--muted);font-size:11.5px;font-weight:400;">' + o.locations.length + ' locations on one bill</div>' : money(o.monthUsd))
+            + (o.taxUsd ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">+ ' + money(o.taxUsd) + ' tax = <b>' + money(o.totalUsd) + '</b></div>' : '')
             + (kid ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">on ' + esc(o.billedTo) + '’s bill' + (o.volumePrice ? ' · volume price' : '') + '</div>' : '')
             + (o.referralCredit ? '<div style="color:var(--ok);font-size:11.5px;font-weight:700;">🎁 Free month (referral)</div>' : '') + (!o.locations && !kid && o.plan !== 'paid' && o.plan !== 'free' && o.plan !== 'paused' ? '<div style="color:var(--muted);font-size:11.5px;font-weight:400;">' + money(o.priceUsd + o.overDrivers * o.extraDriverUsd) + ' once paid</div>' : '')
             + (o.locations ? '<div style="display:flex;gap:4px;align-items:center;margin-top:6px;font-size:11.5px;font-weight:400;color:var(--muted);">After ' + inp('blVolFrom', o.volumeFrom, 46, '1', '—') + ' locations</div>'
@@ -3052,7 +3125,8 @@
     box.querySelectorAll('tr[data-org]').forEach(tr => {
       const on = (cls, key) => { const el = tr.querySelector('.' + cls); if (el) el.onchange = () => save(tr, { [key]: el.value }); };
       on('blPlan', 'plan'); on('blTrial', 'trialEndsAt'); on('blPrice', 'priceUsd'); on('blIncl', 'includedDrivers'); on('blExtra', 'extraDriverUsd'); on('blNote', 'note');
-      on('blParent', 'parentId'); on('blVolFrom', 'volumeFrom'); on('blVolPrice', 'volumePriceUsd');
+      on('blParent', 'parentId'); on('blVolFrom', 'volumeFrom'); on('blVolPrice', 'volumePriceUsd'); on('blState', 'state'); on('blTaxRate', 'taxRatePct');
+      const tx = tr.querySelector('.blTaxEx'); if (tx) tx.onchange = () => save(tr, { taxExempt: tx.checked });
       const bp = tr.querySelector('.blBillParent'); if (bp) bp.onchange = () => save(tr, { billToParent: bp.checked });
       const inv = tr.querySelector('.blInvoice'); if (inv) inv.onclick = () => openInvoice(tr.dataset.org);
     });
@@ -3075,7 +3149,7 @@
       + '<div class="top"><div><h1>Haul<span style="color:#2F6FE0">Proof</span></h1><div class="s">HaulProof LLC · 3708 NW 52nd Terrace, Kansas City, MO 64151 · brian@haulproofepod.com</div></div>'
       + '<div style="text-align:right"><b>Invoice</b><div class="s">' + esc(r.month) + '</div><div class="s">Issued ' + today + '</div></div></div>'
       + '<div style="margin-top:28px"><div class="s">Bill to</div><b>' + esc(r.billTo.name) + '</b>' + (r.billTo.contactName ? '<div>' + esc(r.billTo.contactName) + '</div>' : '') + (r.billTo.contactEmail ? '<div class="s">' + esc(r.billTo.contactEmail) + '</div>' : '') + '</div>'
-      + '<table><thead><tr><th>Location</th><th>Charges</th><th class="r">Amount</th></tr></thead><tbody>' + lines + '<tr class="tot"><td></td><td class="r">Total</td><td class="r">' + m(r.totalUsd) + '</td></tr></tbody></table>'
+      + '<table><thead><tr><th>Location</th><th>Charges</th><th class="r">Amount</th></tr></thead><tbody>' + lines + (r.taxUsd ? '<tr><td></td><td class="r">Subtotal</td><td class="r">' + m(r.subtotalUsd) + '</td></tr><tr><td></td><td class="r">Sales tax (' + esc(r.taxState || '') + ' ' + r.taxRatePct + '%)</td><td class="r">' + m(r.taxUsd) + '</td></tr>' : '') + '<tr class="tot"><td></td><td class="r">Total</td><td class="r">' + m(r.totalUsd) + '</td></tr></tbody></table>'
       + '<p class="s" style="margin-top:24px">' + r.lines.length + ' location' + (r.lines.length === 1 ? '' : 's') + ' on one bill. Thank you for using HaulProof.</p>'
       + '<p class="noprint" style="margin-top:20px"><button onclick="window.print()" style="padding:9px 16px;font-size:14px;">Print or save as PDF</button></p></body></html>');
     w.document.close();
@@ -3868,7 +3942,7 @@
   function drvTextHtml(d, url, pad) {
     if (!d.link) return '';
     const nt = d.noText ? ' data-notext="' + esc(noTextAsk(d)) + '"' : '';
-    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : 'Texts ' + esc(d.phone) + ' their link from HaulProof') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</button>';
+    if (window.__textingOn && d.phone) return '<button class="ghost drvText" data-url="' + esc(url) + '" data-sms="' + esc(drvSmsHref(d)) + '" data-who="' + esc(d.name || 'the driver') + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : 'Texts ' + esc(d.phone) + ' their link from HaulProof') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</button>';
     return '<a class="ghost btnlink drvSmsA" href="' + esc(drvSmsHref(d)) + '"' + nt + ' title="' + (d.noText ? 'Asked not to be texted the link' : d.phone ? 'Opens Messages on your phone with their number and link filled in; you press send' : 'No phone # saved: Messages opens with the link filled in and you pick who to send it to') + '" style="padding:' + pad + ';font-size:12px;">' + (d.noText ? '🚫 ' : '') + 'Text link</a>';
   }
   // The Messages-on-this-phone link: ask first for a driver who asked not to be texted.
@@ -3886,7 +3960,25 @@
     const seen = d.linkLastOpenedAt
       ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin || !d.pinsOn ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
       : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
-    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>';
+    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>' + lastTextHtml(d);
+  }
+  // Under the driver on the load screen: how HaulProof's last text to them went. A refused text (e.g. their phone company
+  // blocks texts from our toll-free number) used to show only in the load's history while the button said "Texted ✓".
+  function lastTextHtml(d) {
+    const t = d && d.lastText; if (!t || !t.at) return '';
+    const when = new Date(t.at).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    if (t.failed) return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--bad,#dc2626);font-weight:600;">✗ HaulProof’s text didn’t reach them (' + esc(when) + ')' + (t.why ? ': ' + esc(t.why) : '') + '.'
+      + (d.phone && d.link ? ' <a class="btnlink" href="' + esc(drvSmsHref(d)) + '" style="font-weight:600;">Text it from your phone</a>' : '') + '</div>';
+    if (t.delivered) return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--muted);">✓ Link text delivered ' + esc(when) + '</div>';
+    return '<div id="ldDrvText" style="font-size:12.5px;margin-top:3px;color:var(--muted);">Link texted ' + esc(when) + ', waiting to hear it was delivered</div>';
+  }
+  // After a server text: ask how it went for up to ~45 s (Twilio reports back in a few seconds).
+  async function waitForText(sid) {
+    for (let i = 0; i < 15; i++) {
+      await new Promise(r => setTimeout(r, 3000));
+      try { const t = await api('/api/drivers/text-status/' + encodeURIComponent(sid)); if (t && t.final) return t; } catch (e) { return null; }
+    }
+    return null;
   }
   // One handler for every server "Text link" button on the page.
   document.addEventListener('click', async function (e) {
@@ -3905,10 +3997,25 @@
         if (!confirm(err.message.replace(/^NO_TEXT:\s*/, '') + '\n\nText them anyway?')) { b.textContent = label; b.disabled = false; return; }
         r = await send(true);
       }
-      b.textContent = 'Texted ✓'; b.title = 'Sent to ' + (r.sentTo || '');
+      b.textContent = 'Sent, checking…'; b.title = 'Sent to ' + (r.sentTo || '');
+      const t = r.sid ? await waitForText(r.sid) : null;
+      if (t && t.failed) {
+        b.textContent = 'Not delivered';
+        const who = b.dataset.who || 'the driver';
+        if (b.dataset.sms && confirm('HaulProof’s text didn’t reach ' + who + (t.why ? ': ' + t.why : '') + '.\n\nOpen Messages to text them the link from your own phone instead?')) location.href = b.dataset.sms;
+        else if (!b.dataset.sms) alert('HaulProof’s text didn’t reach ' + who + (t.why ? ': ' + t.why : '') + '. Send them the link from your own phone.');
+      } else b.textContent = (t && t.delivered) ? 'Delivered ✓' : 'Texted ✓';
+      // the load screen's line under the driver shows the new result too
+      try {
+        if (t && _ldDriverInfo && b.dataset.url === _ldDriverInfo.textUrl) {
+          _ldDriverInfo.lastText = Object.assign({}, t, { at: Date.now() });
+          const old = $('ldDrvText'), html = lastTextHtml(_ldDriverInfo);
+          if (old) old.outerHTML = html; else if ($('ldDrvSeen')) $('ldDrvSeen').insertAdjacentHTML('afterend', html);
+        }
+      } catch (e) {}
     }
     catch (err) { b.textContent = 'Failed'; alert(err.message); }
-    setTimeout(function () { b.textContent = label; b.disabled = false; }, 2200);
+    setTimeout(function () { b.textContent = label; b.disabled = false; }, 4000);
   });
   // --- Drivers (shared: customer admin uses own org; super passes an orgId) ---
   // Driver PINs are off unless the server turns them back on (DRIVER_PINS=on): then no PIN chips or PIN box show.
@@ -4874,7 +4981,32 @@
     carrier: l => String(l.carrierName || '').toUpperCase(),
     driver: l => String(l.driverName || '').toUpperCase(),
     status: l => _ldStatusOrder[loadCat(l)],
+    added: l => (typeof l.createdAt === 'number' ? l.createdAt : _ldDay(l.createdAt)),
   };
+  // The "Sort" picker above the list: the date sorts people look for, plus whatever column header is on now,
+  // so it's always clear how the list is ordered and one pick gets back to newest first.
+  const LD_SORT_PICKS = [
+    ['', 1, 'Newest activity first'], ['added', -1, 'Newest added first'],
+    ['pickup', -1, 'Pickup date, newest first'], ['pickup', 1, 'Pickup date, oldest first'],
+    ['delivery', -1, 'Delivery date, newest first'],
+  ];
+  const LD_SORT_NAMES = { po: 'PO #', customer: 'Customer', pickup: 'Pickup', delivery: 'Delivery', carrier: 'Carrier', driver: 'Driver', status: 'Status', added: 'Date added' };
+  function ldSortPicker() {
+    const cur = (_ldSort.key || '') + ':' + (_ldSort.key ? (_ldSort.dir === -1 ? -1 : 1) : 1);
+    const opts = LD_SORT_PICKS.map(([k, d, t]) => [k + ':' + d, t]);
+    if (!opts.some(o => o[0] === cur)) opts.push([cur, (LD_SORT_NAMES[_ldSort.key] || _ldSort.key) + (_ldSort.dir === -1 ? ', Z to A' : ', A to Z')]);
+    return `<label style="display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;">Sort
+      <select id="ldSortPick" style="padding:4px 8px;font-size:13px;width:auto;">${opts.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  }
+  function wireLdSortPicker() {
+    const s = $('ldSortPick'); if (!s) return;
+    s.onchange = () => {
+      const [k, d] = s.value.split(':');
+      _ldSort = k ? { key: k, dir: Number(d) === -1 ? -1 : 1 } : { key: '', dir: 1 };
+      try { localStorage.setItem('hp_ld_sort', JSON.stringify(_ldSort)); } catch (e) {}
+      _loadsShown = 10; loadLoads();
+    };
+  }
   function sortLoads(list) {
     const f = LD_SORT[_ldSort.key]; if (!f) return list;
     const dir = _ldSort.dir === -1 ? -1 : 1;
@@ -4957,13 +5089,13 @@
         : (archCount ? `<a href="#" id="lArchShow" style="color:var(--muted);text-decoration:none;font-weight:600;">🗄 Archived (${archCount})</a>` : '');
       const trashLink = (!_showArchived && !q && isAdmin())
         ? `<a href="#" id="lTrashShow" style="color:var(--muted);text-decoration:none;font-weight:600;">🗑 Recovery bin</a>` : '';
-      const rightLinks = [archToggle, trashLink].filter(Boolean).map(x => '<span>' + x + '</span>').join('<span style="color:var(--divider);">·</span>');
+      const rightLinks = [ldSortPicker(), archToggle, trashLink].filter(Boolean).map(x => '<span>' + x + '</span>').join('<span style="color:var(--divider);">·</span>');
       const headText = _showArchived
         ? `${all.length} archived load${all.length === 1 ? '' : 's'} · hidden from your list only`
         : (q
           ? `${all.length} match${all.length === 1 ? '' : 'es'} for "${esc(q)}"`
           : _loadFilter === 'attn' ? `${showing.length} load${showing.length === 1 ? ' needs' : 's need'} attention — the same list as on the Dashboard`
-          : `${showing.length} load${showing.length === 1 ? '' : 's'}${needAction ? ' · ' + needAction + ' not finished yet' : ' · all signed ✓'}${all.length > showing.length ? ' · most recent shown — search above to find older ones' : ''}`);
+          : `${showing.length} load${showing.length === 1 ? '' : 's'}${needAction ? ' · ' + needAction + ' not finished yet' : ' · all signed ✓'}${all.length > showing.length ? (_ldSort.key ? ' · first ' + showing.length + ' in this order — Show more below, or search above' : ' · most recent shown — search above to find older ones') : ''}`);
       const heading = `<div class="sub" style="margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"><span>${headText}</span>${rightLinks ? '<span style="display:flex;gap:10px;align-items:center;">' + rightLinks + '</span>' : ''}</div>`;
       const isCB = r.viewerKind === 'carrier' || r.viewerKind === 'broker';
       // Tick boxes for deleting several loads at once (anyone allowed to delete loads).
@@ -4992,7 +5124,7 @@
         (all.length > showing.length ? `<div style="margin-top:10px;text-align:center;"><button class="ghost" id="lShowMore" type="button" style="padding:7px 14px;font-size:13px;">Show ${Math.min(10, all.length - showing.length)} more</button></div>` : '');
       const moreBtn = $('lShowMore'); if (moreBtn) moreBtn.onclick = () => { _loadsShown += 10; loadLoads(); };
       if (canBulk) wireLoadBulk(box, showing);
-      wireLdSort(box);
+      wireLdSort(box); wireLdSortPicker();
       box.querySelectorAll('.ldOpen').forEach(b => b.onclick = () => openLoad(b.dataset.id));
       // Guide the dispatcher to the single next action: pulse the FIRST load that's waiting to be set up.
       const firstSetup = box.querySelector('.ldOpen[data-needsetup="1"]'); if (firstSetup) firstSetup.classList.add('lead-cta');

@@ -51,6 +51,7 @@ const _jsonPhotos = express.json({ limit: '28mb' });
 app.use((req, res, next) => {
   if (/(?:\/pickup|\/delivery-photos)(?:$|[/?])/.test(req.path)) return _jsonPhotos(req, res, next);
   if (req.path === '/mcp') return _jsonPhotos(req, res, next);   // AI connector: attach_document carries a base64 PDF
+  if (req.path === '/api/stripe/webhook') return next();   // Stripe signs the raw body (stripe.js reads it itself)
   return _jsonSmall(req, res, next);
 });
 
@@ -314,6 +315,7 @@ app.use('/api/backup', require('./backup').router);
 app.use('/api/hq', require('./hq').router);   // headquarters view: a parent company's locations, read-only
 app.use('/api/billing', require('./billing').router);   // master admin: plans & billing; /mine = a company's invite link
 app.use('/api/referral', require('./billing').publicRouter);   // public: who sent this invite link
+app.use('/api/stripe', require('./stripe').router);   // pay online: a company's plan card, Stripe checkout and billing page, Stripe's webhook
 app.use('/api/samsara', require('./samsara').router);   // carrier truck GPS: tokens, the load's truck, poll now
 app.use('/api/growth', require('./growth').router);   // account setup checklist, monthly summary preview   // master admin: nightly backup status, run now, download the database
 
