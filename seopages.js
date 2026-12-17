@@ -117,6 +117,43 @@ const PHOTOS = {
   ],
 };
 
+// ---------- no app for drivers (the driver link) ----------
+const NOAPP = {
+  path: '/no-app-for-drivers', short: 'No app for drivers',
+  title: 'ePOD With No Driver App to Download: Drivers Sign BOLs From a Text Link | HaulProof ePOD',
+  description: 'Drivers don\'t download an app or remember a password. They get a text with their HaulProof link, open it on any phone, and their loads are ready to check in, sign and photograph.',
+  eyebrow: 'Nothing for drivers to install',
+  h1: 'Proof of delivery with no app for drivers to download',
+  lead: 'The hardest part of any driver app is getting drivers to install it, sign in and keep using it, especially owner-operators and your carriers\' drivers. With HaulProof, drivers get a text with a link. They tap it, and their loads are there.',
+  sections: [
+    ['A link by text, not an app store', '<p>When you add a driver, HaulProof texts them their own link. It opens in the phone\'s browser on iPhone or Android. There\'s no download, no account to create and no password to forget.</p>'],
+    ['Their loads, ready to go', '<p>The link opens straight to the driver\'s loads, listed by PO #, with each stop ready. They tap "On my way," check in, get the BOL signed or photograph the signed paper, and they\'re done.</p>'],
+    ['Works where the signal doesn\'t', '<p>Docks and rural receivers often have weak coverage. The driver can keep working without signal, and everything uploads when the phone reconnects.</p>'],
+    ['On the home screen if they want it', '<p>After a day of use, drivers are offered a shortcut on their home screen so HaulProof opens like an app, without an app store.</p>'],
+    ['Easy for your carriers\' drivers too', '<p>Brokers can put a carrier on a load and HaulProof asks the carrier for the driver\'s name and cell, then texts that driver the link. A driver who has never heard of HaulProof can sign their first BOL a few minutes later. <a href="/for-brokers">ePOD for freight brokers</a>.</p>'],
+    ['Lost the link? Send it again', '<p>Dispatch can text a driver their link again at any time.</p>'],
+  ],
+};
+
+// ---------- electronic BOL / e-signature on your own BOL ----------
+const EBOL = {
+  path: '/e-sign-bol', short: 'Electronic BOL (eBOL)',
+  title: 'Electronic BOL App: E-Sign Your Own Bill of Lading on the Driver\'s Phone | HaulProof ePOD',
+  description: 'Get your own BOL e-signed at pickup and delivery on the driver\'s phone. The receiver signs right where the signature boxes are, with the time and location recorded, and the signed eBOL is emailed right away.',
+  eyebrow: 'Electronic bill of lading with e-signatures',
+  h1: 'Electronic BOL: get your own bill of lading e-signed on the driver\'s phone',
+  lead: 'An electronic BOL shouldn\'t mean switching to someone else\'s form. With HaulProof, the receiver e-signs your BOL, or your customer\'s, exactly where the signature boxes are, and the signed copy is emailed the moment the stop is done.',
+  sections: [
+    ['Works with your own BOL', '<p>Attach the BOL you already use: your form, your customer\'s form, a multi-page packet. HaulProof doesn\'t replace your paperwork with a generic template.</p>'],
+    ['Signature boxes placed for you', '<p>AI finds where the signatures, dates and names belong on a new document. A saved layout then sets up every later load from the same customer instantly. You can remove pages nobody signs, like terms and mill certs, before it goes to the driver.</p>'],
+    ['E-signed on the driver\'s phone', '<p>The receiver signs on the driver\'s phone at the dock. Each signature is time-stamped, and the phone\'s location is read at check-in and signing, so you can show when and where the BOL was signed.</p>'],
+    ['Emailed the moment it\'s signed', '<p>The signed eBOL goes straight to the customer\'s document recipients, the sales rep on the stop and anyone subscribed to the load. If an email bounces, HaulProof retries it and flags it with a one-click Resend.</p>'],
+    ['Multi-stop loads, one PO', '<p>Each stop keeps its own document and signature under one load, so you always know which drops are signed.</p>'],
+    ['Are e-signatures on a BOL valid?', '<p>In the United States, the federal ESIGN Act and state UETA laws generally give electronic signatures the same legal effect as handwritten ones. Some shippers have their own document rules, so check theirs before you switch a lane. <a href="/guides/paper-bol-vs-electronic-bol">Paper BOL vs. electronic BOL</a>.</p>'],
+    ['Customers not ready yet?', '<p>Run those customers on Paper BOL: the receiver signs paper and the driver photographs it. Switch them to eBOL whenever they\'re ready. <a href="/paper-bol">How the Paper BOL option works</a>.</p>'],
+  ],
+};
+
 // ---------- guides ----------
 const GUIDES = [
   {
@@ -280,7 +317,7 @@ const PRICING = {
   tiers: [[5, 19.99], [10, 39.99], [15, 59.99]],
 };
 
-const PATHS = [...AUDIENCES, PAPER, PHOTOS, PRICING, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
+const PATHS = [...AUDIENCES, PAPER, PHOTOS, NOAPP, EBOL, PRICING, ...GUIDES, ...HELP_TOPICS].map(p => p.path).concat('/guides');
 
 // ---------- shared template ----------
 const CSS = `:root{color-scheme:dark;--bg:#172b58;--surface:#213662;--ink:#e8effc;--muted:#b4c4de;--line:#3b5487;--primary:#4d8dff;--primary-ink:#04112e;--ok:#4cc282}
@@ -344,7 +381,7 @@ function footer() {
   return `<footer class="wrap"><div class="cols">
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
-<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/freight-photos">Pickup &amp; delivery photos</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
+<div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/freight-photos">Pickup &amp; delivery photos</a><a href="/e-sign-bol">Electronic BOL (eBOL)</a><a href="/no-app-for-drivers">No app for drivers</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
 </div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
 }
 
@@ -472,9 +509,11 @@ const send = (render) => (_req, res) => { res.set('Cache-Control', 'no-cache'); 
 for (const a of AUDIENCES) router.get(a.path, send(() => audiencePage(a)));
 router.get(PAPER.path, send(() => audiencePage(PAPER)));
 router.get(PHOTOS.path, send(() => audiencePage(PHOTOS)));
+router.get(NOAPP.path, send(() => audiencePage(NOAPP)));
+router.get(EBOL.path, send(() => audiencePage(EBOL)));
 router.get(PRICING.path, send(pricingPage));
 for (const g of GUIDES) router.get(g.path, send(() => guidePage(g)));
 for (const t of HELP_TOPICS) router.get(t.path, send(() => helpTopicPage(t)));
 router.get('/guides', send(guidesIndex));
 
-module.exports = { router, PATHS, AUDIENCES, PAPER, PHOTOS, PRICING, GUIDES, HELP_TOPICS };
+module.exports = { router, PATHS, AUDIENCES, PAPER, PHOTOS, NOAPP, EBOL, PRICING, GUIDES, HELP_TOPICS };
