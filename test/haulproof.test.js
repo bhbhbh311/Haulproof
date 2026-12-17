@@ -1699,6 +1699,39 @@ test('connector: the carrier on a broker’s load files its signed BOL (add_sign
   assert.equal(db.prepare(`SELECT COUNT(*) n FROM pods WHERE loadId = ?`).get(lid).n, 2);
 });
 
+test('connector: add_pickup_photos adds emailed photos (JPEG or upload link) to a load’s pickup photos; not-a-photo, too many and other carriers are refused', async () => {
+  const other = org('Photo Other Hauler', 'carrier');
+  createUser({ email: 'other.photo@test.example', name: 'Other', role: 'admin', password: PW, orgId: other });
+  const lid = id();
+  db.prepare(`INSERT INTO loads (id, orgId, carrierId, loadNumber, poNumber, status, podMode, createdAt) VALUES (?,?,?,?,?,'assigned','paper',?)`).run(lid, broker, carrier, '125936', '125936-T', Date.now());
+  const jpg = (n) => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]), Buffer.from('photo ' + n), Buffer.from([0xFF, 0xD9])]);
+  const brkCall = mcpToken('brk@test.example');
+  const r = await brkCall('add_pickup_photos', { load: '125936-T', taken_at: '2026-12-17T10:18', note: 'OnTrack email: seal 1107405',
+    files: [{ file_base64: jpg(1).toString('base64') }, { file_base64: 'data:image/jpeg;base64,' + jpg(2).toString('base64') }] });
+  assert.equal(r.err, false, JSON.stringify(r.out));
+  assert.deepEqual([r.out.added, r.out.pickup_photos_on_load, r.out.marked_picked_up], [2, 2, true]);
+  const L = () => db.prepare('SELECT pickedUpAt, pickedUpPhotos FROM loads WHERE id = ?').get(lid);
+  const ph = JSON.parse(L().pickedUpPhotos);
+  assert.equal(L().pickedUpAt, Date.UTC(2026, 11, 17, 16, 18), '10:18 AM Central');
+  assert.ok(fs.readFileSync(path.join(DATA_DIR, 'pickup-photos', ph[0].id + '.jpg')).equals(jpg(1)));
+  assert.match(db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND type = 'picked_up'").get(lid).detail, /2 pickup photos added by brk@test\.example · OnTrack email: seal 1107405/);
+  // the carrier adds one through an upload link; picked-up time stays
+  const cory = mcpToken('cory.signed@test.example');
+  const link = await cory('get_upload_link', { load: '125936-T', doc_type: 'PICKUP_PHOTO' });
+  assert.equal(link.err, false, JSON.stringify(link.out));
+  const bad = await fetch(link.out.upload_url, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: Buffer.from('\x89PNG nope') });
+  assert.equal(bad.status, 415, 'not a JPEG — and the link still works after');
+  const up = await fetch(link.out.upload_url, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpg(3) }).then(async x => ({ status: x.status, body: await x.json() }));
+  assert.equal(up.status, 200, JSON.stringify(up.body)); assert.equal(up.body.pickup_photos_on_load, 3);
+  assert.equal(L().pickedUpAt, Date.UTC(2026, 11, 17, 16, 18));
+  // at most 12; another carrier can't; no documents were made
+  const many = await brkCall('add_pickup_photos', { load: '125936-T', files: Array.from({ length: 10 }, (_, i) => ({ file_base64: jpg(10 + i).toString('base64') })) });
+  assert.equal(many.err, true); assert.match(String(many.out), /at most 12/);
+  assert.equal((await mcpToken('other.photo@test.example')('add_pickup_photos', { load: lid, files: [{ file_base64: jpg(9).toString('base64') }] })).err, true);
+  assert.equal(JSON.parse(L().pickedUpPhotos).length, 3);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM pods WHERE loadId = ?').get(lid).n, 0);
+});
+
 test('a phone photo of a signed BOL filed by the office is cropped and sharpened; the original is kept and staff can switch back and forth', async () => {
   const { photo, photoPdf } = require('./photo-fixture');
   const lid = id();

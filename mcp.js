@@ -493,6 +493,15 @@ async function fetchPdfFromUrl(url) {
   return buf;
 }
 
+// add_pickup_photos taken_at: an ISO time with a zone as given, "YYYY-MM-DDTHH:MM" as Central time, else now.
+function parseTakenAt(v) {
+  const s = String(v || '').trim(); if (!s) return Date.now();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/);
+  const t = m ? require('./checkon').ctToEpoch(+m[1], +m[2], +m[3], +m[4], +m[5]) : Date.parse(s);
+  if (!Number.isFinite(t)) throw new ToolError('taken_at isn’t a time I can read — use e.g. "2026-12-17T10:18".');
+  return Math.min(t, Date.now());
+}
+
 const str = (description) => ({ type: 'string', description });
 // Where the load picks up and delivers, and each end's own PO # (the shipper's / receiver's), shown on the load page
 const STOP_PROPS = {
@@ -671,6 +680,33 @@ const TOOLS = [
       const d = await resolveLoad(user, a.load);
       const r = await api(user, 'POST', '/api/pods/' + encodeURIComponent(String(a.document).trim()) + '/file-as-pickup-photo', { json: { loadId: d.load.id } });
       return { filed: true, po_number: r.poNumber, photos_added: r.photos, pickup_photos_on_load: r.totalPickupPhotos, removed_empty_load: r.removedLoad || null };
+    } },
+
+  { name: 'add_pickup_photos', title: 'Add pickup photos from an email or file',
+    description: 'Adds photos taken at PICKUP that came in some other way than the driver app (the carrier emailed the seal, reefer setting, temperature reading or loaded freight) '
+      + 'to a load’s pickup photos, where they show on the load and travel with the signed BOL. Each file is a JPEG photo, or a PDF whose pages are photos; '
+      + 'give them as files (each file_base64 or a public https file_url). For files on disk, use get_upload_link with doc_type PICKUP_PHOTO and POST each JPEG (Content-Type: image/jpeg) instead. '
+      + 'A load keeps at most 12 pickup photos. If the load wasn’t picked up yet it shows as picked up at taken_at (default now). Nothing is emailed. '
+      + 'The carrier or broker on another company’s load can add them too. Skip a photo that is already on the load (e.g. the BOL).',
+    inputSchema: { type: 'object', properties: { load: str('PO #, load #, or load id'),
+      files: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', properties: { file_base64: str('The JPEG (or PDF of photos), base64-encoded'), file_url: str('Public https link to it') } } },
+      taken_at: str('When they were taken, e.g. "2026-12-17T10:18" Central or ISO time (default now)'),
+      note: str('Where they came from / what they show, e.g. "OnTrack email 10:18: seal 1107405, reefer 44°F, pulp 40.8°F"') }, required: ['load', 'files'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    run: async (user, a, base) => {
+      needCompany(user);
+      const d = await resolveLoad(user, a.load); const from = needSignedFiler(user, d.load);
+      const bufs = [];
+      for (const f of a.files || []) {
+        if (f && f.file_base64) { const b = Buffer.from(String(f.file_base64).replace(/^data:[^,]*,/, ''), 'base64'); if (b.length > MAX_DOC_BYTES) throw new ToolError('A file is too large (max 20 MB).'); bufs.push(b); }
+        else if (f && f.file_url) bufs.push(await fetchPdfFromUrl(f.file_url));
+        else throw new ToolError('Each file needs file_base64 or file_url — or use get_upload_link with doc_type PICKUP_PHOTO.');
+      }
+      const at = parseTakenAt(a.taken_at);
+      try {
+        const r = await require('./pods').addPickupPhotos({ load: d.load, files: bufs, at, who: user.email || user.name || 'dispatch', note: [from, a.note].filter(Boolean).join(' · ') });
+        return { added: r.photos, pickup_photos_on_load: r.totalPickupPhotos, marked_picked_up: r.markedPickedUp, po_number: d.load.poNumber, portal_link: base + '/app?load=' + d.load.id };
+      } catch (e) { if (e.status) throw new ToolError(e.message); throw e; }
     } },
 
   { name: 'restore_load', title: 'Restore a deleted load',
@@ -1310,11 +1346,11 @@ const TOOLS = [
       return attachPdf(user, d.load, buf, { stop: a.stop_number, docType: a.doc_type, filename: a.filename }, base);
     } },
   { name: 'get_upload_link', title: 'Get a document upload link',
-    description: 'Makes a one-time link (good for 30 minutes) for attaching a BOL/POD PDF to a stop on a load — use it when the PDF is a file you have but can\'t pass as file_url. Send the PDF bytes to upload_url with an HTTP POST (Content-Type: application/pdf), or give the link to the user to open and pick the file. The document lands as "needs signature setup".',
+    description: 'Makes a one-time link (good for 30 minutes) for attaching a BOL/POD PDF to a stop on a load — use it when the PDF is a file you have but can\'t pass as file_url. Send the PDF bytes to upload_url with an HTTP POST (Content-Type: application/pdf), or give the link to the user to open and pick the file. The document lands as "needs signature setup". With doc_type PICKUP_PHOTO the link instead takes ONE photo taken at pickup (a JPEG, Content-Type: image/jpeg, or a PDF of photos) and adds it to the load\'s pickup photos (see add_pickup_photos); make one link per photo.',
     inputSchema: { type: 'object', properties: {
       load: str('PO #, load #, or load id'), filename: str('File name, e.g. "BOL-4821.pdf"'),
       stop_number: { type: 'integer', minimum: 1, description: 'Stop number (default 1)' },
-      doc_type: { type: 'string', enum: ['BOL', 'POD', 'LUMPER', 'OTHER'], description: 'Document type (default BOL)' },
+      doc_type: { type: 'string', enum: ['BOL', 'POD', 'LUMPER', 'OTHER', 'PICKUP_PHOTO'], description: 'Document type (default BOL). PICKUP_PHOTO = a photo taken at pickup, added to the load\'s pickup photos' },
       signed: { type: 'boolean', description: 'true = the PDF is a BOL that is ALREADY SIGNED (a paper copy the carrier sent in): it is filed as the stop’s signed paper BOL instead of “needs signature setup”, and an unsigned BOL on that stop is set aside as not used. Confirm with the user first.' },
       signed_date: str('With signed: the date it was signed/delivered, YYYY-MM-DD (default today)'),
       email: { type: 'boolean', description: 'With signed: email the signed copy to the load’s contacts as usual (default false: AP already has it)' },
@@ -1322,7 +1358,9 @@ const TOOLS = [
     run: async (user, a, base) => {
       needCompany(user);
       const d = await resolveLoad(user, a.load);
-      const from = a.signed ? needSignedFiler(user, d.load) : needOwner(user, d.load);
+      const photo = a.doc_type === 'PICKUP_PHOTO';
+      if (photo && a.signed) throw new ToolError('A pickup photo isn’t a signed BOL: leave out signed.');
+      const from = (a.signed || photo) ? needSignedFiler(user, d.load) : needOwner(user, d.load);
       const note = [from, a.note ? String(a.note) : ''].filter(Boolean).join(' · ');
       const token = crypto.randomBytes(24).toString('base64url'), exp = Date.now() + UPLOAD_LINK_MS;
       const sd = String(a.signed_date || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1330,8 +1368,8 @@ const TOOLS = [
         .run(sha(token), user.id, d.load.id, Math.max(1, parseInt(a.stop_number, 10) || 1), a.doc_type || 'BOL', String(a.filename || 'document.pdf').slice(0, 120), exp,
           a.signed ? 1 : 0, sd ? Date.UTC(+sd[1], +sd[2] - 1, +sd[3], 18) : null, a.email ? 0 : 1, note ? note.slice(0, 200) : null);
       return { upload_url: base + '/u/' + token, expires_at: new Date(exp).toISOString(), po_number: d.load.poNumber,
-        files_as: a.signed ? 'the stop’s signed paper BOL' + (a.email ? ' (emailed)' : ' (not emailed)') : 'needs signature setup',
-        how_to_use: 'POST the PDF to upload_url with Content-Type: application/pdf (one file, max 20 MB, one use). Or open upload_url in a browser to choose the file.' };
+        files_as: photo ? 'a pickup photo (JPEG or PDF of photos)' : a.signed ? 'the stop’s signed paper BOL' + (a.email ? ' (emailed)' : ' (not emailed)') : 'needs signature setup',
+        how_to_use: photo ? 'POST the photo to upload_url with Content-Type: image/jpeg (one file, one use). Or open upload_url in a browser to choose it.' : 'POST the PDF to upload_url with Content-Type: application/pdf (one file, max 20 MB, one use). Or open upload_url in a browser to choose the file.' };
     } },
   { name: 'add_signed_bol', title: 'File an already-signed BOL',
     description: 'Files a BOL that was ALREADY SIGNED (the paper copy a carrier sent to AP, a scan) on a load’s stop as its signed paper BOL, given as file_base64 or a public file_url. For a file on disk, use get_upload_link with signed: true instead. An unsigned BOL still on that stop is set aside as not used (it leaves the driver’s phone); a stop that already has a signed copy is refused. Not emailed unless email: true. The carrier or broker on another company’s load can file its signed BOL too. Confirm with the user first.',
@@ -1581,10 +1619,11 @@ router.get('/u/:token', (req, res) => {
   const row = uploadLink(req.params.token);
   if (!row) return res.status(404).send(page('Link expired', '<p class="sub">This upload link has expired or was already used. Ask for a new one.</p>'));
   const load = db.prepare(`SELECT poNumber FROM loads WHERE id = ?`).get(row.loadId) || {};
-  res.send(page('Upload a document', '<p class="sub">Attach a PDF to <b>PO ' + esc(load.poNumber || '') + '</b> · Stop ' + row.stopNumber + ' (' + esc(row.docType || 'BOL') + ').</p>' +
-    '<input type="file" id="f" accept="application/pdf" style="margin-top:10px"><div class="err" id="m"></div><div class="row"><button class="btn" id="go">Upload</button></div>' +
+  const isPhoto = row.docType === 'PICKUP_PHOTO';
+  res.send(page(isPhoto ? 'Upload a pickup photo' : 'Upload a document', '<p class="sub">' + (isPhoto ? 'Add a pickup photo (JPEG) to <b>PO ' + esc(load.poNumber || '') + '</b>.' : 'Attach a PDF to <b>PO ' + esc(load.poNumber || '') + '</b> · Stop ' + row.stopNumber + ' (' + esc(row.docType || 'BOL') + ').') + '</p>' +
+    '<input type="file" id="f" accept="' + (isPhoto ? 'image/jpeg,application/pdf' : 'application/pdf') + '" style="margin-top:10px"><div class="err" id="m"></div><div class="row"><button class="btn" id="go">Upload</button></div>' +
     '<script>document.getElementById("go").onclick=async function(){var f=document.getElementById("f").files[0],m=document.getElementById("m");if(!f){m.textContent="Choose a PDF first.";return;}this.disabled=true;m.style.color="#5c6b7a";m.textContent="Uploading…";' +
-    'try{var r=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/pdf"},body:f});var j=await r.json().catch(function(){return{};});if(!r.ok)throw new Error(j.error||"Upload failed");m.style.color="#12784a";m.textContent="✓ Uploaded. Dispatch can place the signature boxes now. You can close this page.";}catch(e){m.style.color="#c0392b";m.textContent=e.message;this.disabled=false;}};</script>'));
+    'try{var r=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":f.type||"application/pdf"},body:f});var j=await r.json().catch(function(){return{};});if(!r.ok)throw new Error(j.error||"Upload failed");m.style.color="#12784a";m.textContent="✓ Uploaded. You can close this page.";}catch(e){m.style.color="#c0392b";m.textContent=e.message;this.disabled=false;}};</script>'));
 });
 router.post('/u/:token', express.raw({ type: () => true, limit: '21mb' }), async (req, res) => {
   const row = uploadLink(req.params.token);
@@ -1596,6 +1635,10 @@ router.post('/u/:token', express.raw({ type: () => true, limit: '21mb' }), async
   const claim = db.prepare(`UPDATE upload_links SET usedAt = ? WHERE tokenHash = ? AND usedAt IS NULL`).run(Date.now(), row.tokenHash);
   if (!claim.changes) return res.status(404).json({ error: 'This upload link was already used.' });
   try {
+    if (row.docType === 'PICKUP_PHOTO') {   // a photo taken at pickup: into the load's pickup photos
+      const out = await require('./pods').addPickupPhotos({ load, files: [buf], at: Date.now(), who: user.email || user.name || 'dispatch', note: row.note });
+      return res.json({ ok: true, po_number: load.poNumber, added: out.photos, pickup_photos_on_load: out.totalPickupPhotos });
+    }
     if (row.signed) {   // an already-signed BOL: filed as the stop's signed paper BOL
       if (buf.length > MAX_DOC_BYTES) throw new ToolError('That file is too large (max 20 MB).');
       const out = await require('./pods').fileSignedBol({ load, buf, stop: row.stopNumber, filename: row.filename, signedAt: row.signedAt, note: row.note, actor: user.email || user.name, email: !row.noEmail });

@@ -827,6 +827,40 @@ router.post('/:id/file-as-pickup-photo', requireAuth, express.json(), async (req
   res.json({ ok: true, loadId: target.id, poNumber: target.poNumber, photos: refs.length, totalPickupPhotos: all.length, removedLoad });
 });
 
+// ---- Add pickup photos sent in some other way (the carrier emailed them: seal, reefer setting, loaded freight). ----
+// Used by the connector's add_pickup_photos tool and its pickup-photo upload link. Each file is a JPEG photo, or a PDF
+// whose pages are JPEG photos. Kept like the driver's own pickup photos (max 12 on a load); nothing is emailed.
+const MAX_PICKUP_PHOTOS = 12;
+async function addPickupPhotos({ load, files, at, who, note }) {
+  const err = (status, message) => Object.assign(new Error(message), { status });
+  const jpgs = [];
+  for (const buf of files || []) {
+    if (!buf || !buf.length) continue;
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) { jpgs.push(buf); continue; }
+    if (buf.slice(0, 5).toString('latin1') === '%PDF-') {
+      let inPdf = []; try { inPdf = await jpegsInPdf(buf); } catch (e) {}
+      if (!inPdf.length) throw err(422, 'No photo found inside that PDF. Send the photo itself (a JPEG).');
+      jpgs.push(...inPdf); continue;
+    }
+    throw err(415, 'Pickup photos must be JPEG photos (.jpg). Convert other formats (PNG, HEIC) to JPEG first.');
+  }
+  if (!jpgs.length) throw err(400, 'No photo was sent.');
+  if (jpgs.some(b => b.length > 15 * 1024 * 1024)) throw err(413, 'A photo is too large (max 15 MB each).');
+  let have = []; try { have = JSON.parse(load.pickedUpPhotos || '[]') || []; } catch (e) {}
+  if (have.length + jpgs.length > MAX_PICKUP_PHOTOS) throw err(409, 'Load ' + (load.poNumber || load.id) + ' already has ' + have.length + ' pickup photo' + (have.length === 1 ? '' : 's') + '; a load keeps at most ' + MAX_PICKUP_PHOTOS + '.');
+  const when = Number(at) || Date.now();
+  const dir = path.join(DATA_DIR, 'pickup-photos'); fs.mkdirSync(dir, { recursive: true });
+  const refs = jpgs.map(b => { const id = crypto.randomUUID(); fs.writeFileSync(path.join(dir, id + '.jpg'), b); return { id, at: when, filedBy: who }; });
+  const all = have.concat(refs);
+  db.transaction(() => {
+    db.prepare(`UPDATE loads SET pickedUpPhotos = ? WHERE id = ?`).run(JSON.stringify(all), load.id);
+    if (!load.pickedUpAt) db.prepare(`UPDATE loads SET pickedUpAt = ? WHERE id = ?`).run(when, load.id);
+  })();
+  logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'picked_up',
+    detail: refs.length + ' pickup photo' + (refs.length === 1 ? '' : 's') + ' added by ' + who + (note ? ' · ' + String(note).slice(0, 200) : ''), actor: who });
+  return { photos: refs.length, photoIds: refs.map(r => r.id), totalPickupPhotos: all.length, markedPickedUp: !load.pickedUpAt };
+}
+
 // ---- SEARCH (portal). Session auth; scoped to caller's customer (super-admin may pass ?orgId). ----
 // ---- Count of LOADS with driver uploads still waiting for dispatch to set up (for the tab badge). ----
 // Counts loads, not documents, so the badge matches the "N loads needing action" list right below it —
@@ -1610,6 +1644,7 @@ router.post('/office-signed', requireAuth, raw, async (req, res) => {
 
 router.canAccess = canAccess;
 router.fileSignedBol = fileSignedBol;
+router.addPickupPhotos = addPickupPhotos;
 router.combinedPodBytes = combinedPodBytes;   // used by emailretry.js to resend   // shared with the AI placement routes (aiplace.js)
 module.exports = router;
 module.exports.signedPodRecipients = signedPodRecipients;
