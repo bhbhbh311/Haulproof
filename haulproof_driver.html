@@ -2954,7 +2954,7 @@ window.__startApp=function(){
           (s.notes?'<div style="font-size:12.5px;margin-top:2px;">'+esc(s.notes)+'</div>':'')+
           '<div style="display:flex;gap:8px;margin-top:8px;">'+
             (q?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="'+esc(mapsUrl(q))+'">🧭 Directions</a>':'')+
-            (tel?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" href="'+tel+'">📞 '+esc(s.phone)+'</a>':'')+
+            (tel?'<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" href="'+tel+'">📞 '+esc((function(p){var d=String(p||"").replace(/\D/g,"");if(d.length===11&&d[0]==="1")d=d.slice(1);return d.length===10&&!/[a-z]/i.test(p)?d.slice(0,3)+"-"+d.slice(3,6)+"-"+d.slice(6):String(p||"");})(s.phone))+'</a>':'')+
           '</div></div>';
       });
       var det=[li&&li.equipment, li&&li.commodity, li&&li.weight, li&&li.miles&&(li.miles+" miles")].filter(Boolean).join(" · ");
