@@ -1,6 +1,6 @@
 // "Load info": what the driver needs from the rate con, shown on the driver's load card (tap to open) with a
 // Directions button per stop and a tap-to-call phone. Saved on the load as JSON (loads.stopInfo):
-//   { stops: [{ type: 'pickup'|'delivery', name, addr, city, state, zip, phone, contact, date, time, hours,
+//   { stops: [{ type: 'pickup'|'delivery', name, addr, city, state, zip, phone, contact, email, date, time, hours,
 //               apptNeeded, appt, refs, notes }], equipment, commodity, weight, miles, notes, source, at, by }
 // Filled by FMS when it books a load, or by Claude reading the rate con PDF that dispatch drops on the load
 // (POST /api/loads/:id/read-ratecon). Money is never kept: the reader is told to skip rates/pay, and only the
@@ -18,7 +18,7 @@ function cleanStop(x) {
   const st = {
     type: x.type === 'delivery' ? 'delivery' : 'pickup',
     name: s(x.name), addr: s(x.addr, 160), city: s(x.city, 60), state: (s(x.state, 2) || '').toUpperCase() || null, zip: s(x.zip, 10),
-    phone: s(x.phone, 40), contact: s(x.contact, 80),
+    phone: s(x.phone, 40), contact: s(x.contact, 80), email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s(x.email, 120) || '') ? s(x.email, 120) : null,
     date: s(x.date, 30), time: s(x.time, 60), hours: s(x.hours, 120),
     apptNeeded: !!x.apptNeeded, appt: s(x.appt, 60),
     refs: noMoney(s(x.refs, 200)), notes: noMoney(s(x.notes, 400)),
