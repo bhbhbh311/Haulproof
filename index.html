@@ -3451,7 +3451,7 @@
     const osm = $('onSiteMinutes'), lim = String((r.rules && r.rules.onSiteMinutes) || 120);
     if (osm && document.activeElement !== osm) { if (![...osm.options].some(o => o.value === lim)) osm.add(new Option(lim + ' minutes', lim)); osm.value = lim; }
     const tel = p => p ? ` <a href="tel:${esc(p)}">${esc(p)}</a>` : '';
-    const col = { late_pickup: 'var(--bad)', on_site: 'var(--bad)', not_en_route: 'var(--warn)', no_driver: 'var(--violet)' };
+    const col = { late_pickup: 'var(--bad)', on_site: 'var(--bad)', late_risk: 'var(--bad)', not_en_route: 'var(--warn)', no_driver: 'var(--violet)' };
     wrap.innerHTML = (r.items || []).length ? r.items.map(i => `<div class="hli"><span class="dot" style="background:${col[i.stage] || 'var(--warn)'}"></span><div class="t"><b>${esc(i.reason)}</b> · ${esc(i.loadNumber || i.poNumber)}${i.stage === 'on_site' ? '' : ' · pickup ' + esc(i.pickupText)}
         <div class="s">${esc(i.carrier || 'No carrier')}${tel(i.carrierPhone)} · driver ${esc(i.driver || '—')}${tel(i.driverPhone)}${i.customer ? ' · ' + esc(i.customer) : ''}</div>${noteLine(i)}</div>
         <button type="button" class="ghost cNote" data-id="${esc(i.id)}" title="Save a note: what you found out when you called">📝 Note</button><button type="button" class="ghost cOpen" data-id="${esc(i.id)}">Open</button></div>`).join('')

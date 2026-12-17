@@ -24,7 +24,9 @@ const REASON = {
   no_driver: 'No driver on the load yet',
   not_en_route: 'Driver hasn’t tapped “On my way” yet',
   late_pickup: 'Past the pickup time and not picked up',
+  late_risk: 'Driver may be late: still on another load',
 };
+const LEAD_LATE_RISK = 24 * 60 * MIN;   // back-to-back loads: warn up to a day ahead when the timing says he can't make it
 const ON_SITE_DEFAULT = 120;   // minutes a driver can be checked in at a stop before it's flagged (detention building)
 function onSiteMinutes(orgId) {
   try { const o = db.prepare(`SELECT onSiteMinutes FROM orgs WHERE id = ?`).get(orgId); const n = o && Number(o.onSiteMinutes); return n > 0 ? n : ON_SITE_DEFAULT; } catch (e) { return ON_SITE_DEFAULT; }
@@ -104,27 +106,45 @@ function dueList(orgId, now = Date.now()) {
       (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed')) AS signed
     FROM loads l LEFT JOIN drivers d ON d.id = l.assignedDriverId LEFT JOIN orgs c ON c.id = l.carrierId
     WHERE (l.orgId = ? OR l.brokerId = ?) AND l.pickupAt IS NOT NULL AND l.pickedUpAt IS NULL
-      AND l.pickupAt <= ? AND l.pickupAt >= ?`).all(orgId, orgId, now + LEAD_NO_DRIVER, now - 3 * 24 * 60 * MIN);
+      AND l.pickupAt <= ? AND l.pickupAt >= ?`).all(orgId, orgId, now + LEAD_LATE_RISK, now - 3 * 24 * 60 * MIN);
   const out = onSiteList(orgId, now);
   const onSite = new Set(out.map(i => i.id));   // a driver already at the shipper isn't also "late for pickup"
   for (const l of rows) {
     if (onSite.has(l.id)) continue;
     if (l.completeNotifiedAt || (l.docs > 0 && l.signed >= l.docs)) continue;   // done
     const until = l.pickupAt - now;
-    let stage = null;
-    if (!l.driverName && !l.assignedDriverId) stage = 'no_driver';
-    else if (until <= -LATE_PICKUP) stage = 'late_pickup';
-    else if (!l.enRouteAt && until <= LEAD_EN_ROUTE) stage = 'not_en_route';
+    let stage = null, reason = null, b2b = null;
+    if (!l.driverName && !l.assignedDriverId) { if (until <= LEAD_NO_DRIVER) stage = 'no_driver'; }
+    else if (!l.enRouteAt) {
+      // Back-to-back: is he still running another load first? Then "not on the way" is expected — flag it only
+      // when the timing says he can't make our pickup.
+      try { b2b = require('./backtoback').estimate(l, orgId, now); } catch (e) { b2b = null; }
+      if (b2b && b2b.known && b2b.late) { stage = 'late_risk'; reason = lateRiskText(b2b); }
+      else if (until <= -LATE_PICKUP) stage = 'late_pickup';
+      else if (until <= LEAD_EN_ROUTE && !(b2b && b2b.known && b2b.using)) {
+        stage = 'not_en_route';
+        if (b2b) reason = REASON.not_en_route + (b2b.using ? ' (still on another load' + (b2b.prior.deliveryCity ? ' delivering in ' + b2b.prior.deliveryCity : '') + ')' : ' · no app updates on his other load either');
+      }
+    } else if (until <= -LATE_PICKUP) stage = 'late_pickup';
     if (!stage) continue;
     out.push({ id: l.id, poNumber: l.poNumber, loadNumber: l.loadNumber, customer: l.customer, origin: l.origin,
       pickupAt: l.pickupAt, pickupNote: l.pickupNote, pickupText: fmtCT(l.pickupAt) + (l.pickupNote && l.pickupNote !== 'date only' ? ' (' + l.pickupNote + ')' : l.pickupNote === 'date only' ? ' (date only)' : ''),
-      minutesUntilPickup: Math.round(until / MIN), stage, reason: REASON[stage],
+      minutesUntilPickup: Math.round(until / MIN), stage, reason: reason || REASON[stage],
+      priorLoad: b2b ? Object.assign({}, b2b.prior, { usingApp: b2b.using }, b2b.known ? { freeAt: b2b.freeAt, eta: b2b.eta, etaText: fmtCT(b2b.eta), driveMiles: b2b.miles, lateMinutes: Math.round(b2b.lateMs / MIN) } : {}) : null,
       carrier: l.carrierName || null, carrierPhone: fmtPhone(l.carrierPhone), driver: l.driverName || null, driverPhone: fmtPhone(l.driverPhone),
       enRouteAt: l.enRouteAt || null, alerted: l.checkOnStage === stage, alertKey: stage,
       ...notes.visibleNote(l, orgId) });
   }
-  const rank = { late_pickup: 0, on_site: 1, not_en_route: 2, no_driver: 3 };
+  const rank = { late_pickup: 0, on_site: 1, late_risk: 2, not_en_route: 3, no_driver: 4 };
   return out.sort((a, b) => rank[a.stage] - rank[b.stage] || (a.pickupAt || 0) - (b.pickupAt || 0));
+}
+
+// "Driver may be late: still on another load delivering in Shawnee, KS (appt Fri 7:00 AM); ~180 mi to our pickup → about Fri 4:10 PM, 1 h 10 m after the pickup window"
+function lateRiskText(e) {
+  const p = e.prior;
+  return 'Driver may be late: still on another load' + (p.deliveryCity ? ' delivering in ' + p.deliveryCity : '') +
+    (p.deliveryAt ? ' (appt ' + fmtCT(p.deliveryAt) + ')' : '') + '; ~' + e.miles + ' mi to our pickup → about ' + fmtCT(e.eta) +
+    ', ' + hm(e.lateMs) + ' after the pickup' + (e.deadline > 0 ? ' window' : '') + (e.using ? '' : ' · no app updates on his other load');
 }
 
 // "On site too long": the driver checked in at the shipper or a receiver (in/out times) and hasn't checked out after
@@ -170,7 +190,7 @@ function emailFor(items, fresh) {
   const table = list => `<table style="border-collapse:collapse;font-size:14px;width:100%"><tr style="text-align:left;color:#5a6b82;font-size:12px"><th style="padding:6px 8px">Load</th><th style="padding:6px 8px">Pickup</th><th style="padding:6px 8px">Why</th><th style="padding:6px 8px">Carrier</th><th style="padding:6px 8px">Driver</th></tr>${list.map(row).join('')}</table>`;
   const others = items.filter(i => !fresh.includes(i));
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0e1a2d;max-width:760px">
-    <p>${fresh.length === 1 ? 'This load needs' : 'These loads need'} a check-in call: ${fresh.every(i => i.stage === 'on_site') ? 'the driver has been checked in at the stop past the free time and hasn\'t checked out, so detention may be building' : 'the pickup time is close or past and the driver hasn\'t shown "On my way" (or picked up) in HaulProof' + (fresh.some(i => i.stage === 'on_site') ? ', or the driver has been on site past the free time' : '')}.</p>
+    <p>${fresh.length === 1 ? 'This load needs' : 'These loads need'} a check-in call: ${fresh.every(i => i.stage === 'on_site') ? 'the driver has been checked in at the stop past the free time and hasn\'t checked out, so detention may be building' : 'the pickup time is close or past and the driver hasn\'t shown "On my way" (or picked up) in HaulProof' + (fresh.some(i => i.stage === 'on_site') ? ', or the driver has been on site past the free time' : '') + (fresh.some(i => i.stage === 'late_risk') ? ', or the driver is still on another load and the drive time says he may not make the pickup' : '')}.</p>
     ${table(fresh)}
     ${others.length ? '<p style="margin-top:18px;color:#5a6b82">Still on the list from earlier:</p>' + table(others) : ''}
     <p style="margin-top:18px"><a href="${portalBase()}/app" style="display:inline-block;background:#1655d1;color:#fff;font-weight:700;text-decoration:none;padding:10px 18px;border-radius:9px">Open the check-on list</a></p>
@@ -180,6 +200,7 @@ function emailFor(items, fresh) {
     `\n\n${portalBase()}/app`;
   const subject = fresh.length === 1 ? `Check on load ${fresh[0].loadNumber || fresh[0].poNumber}: ${fresh[0].reason}`
     : fresh.every(i => i.stage === 'on_site') ? `Check on ${fresh.length} loads: drivers on site past the free time`
+    : fresh.every(i => i.stage === 'late_risk') ? `Check on ${fresh.length} loads: drivers may be late from another load`
     : `Check on ${fresh.length} loads: pickup close and driver not on the way`;
   return { subject, html, text };
 }
@@ -190,6 +211,7 @@ async function tick(now = Date.now(), { anyHour = false } = {}) {
   const orgs = db.prepare(`SELECT id, name, checkOnEmails FROM orgs WHERE checkOnEmails IS NOT NULL AND checkOnEmails != '' AND active = 1`).all();
   const sent = [];
   for (const o of orgs) {
+    try { await require('./backtoback').warm(o.id, now); } catch (e) {}
     const items = dueList(o.id, now);
     const fresh = items.filter(i => !i.alerted);
     // loads no longer due drop their mark, so a later reason emails again
@@ -219,8 +241,9 @@ router.get('/check-on', requireAuth, (req, res) => {
   if (!['admin', 'dispatcher', 'superadmin', 'sales'].includes(req.user.role)) return res.status(403).json({ error: 'Not allowed' });
   const org = orgOf(req); if (!org) return res.json({ items: [], emails: [] });
   const o = db.prepare(`SELECT checkOnEmails FROM orgs WHERE id = ?`).get(org);
+  require('./backtoback').warm(org).catch(() => {});   // map points for back-to-back loads: ready for the next look
   res.json({ items: dueList(org), emails: String((o && o.checkOnEmails) || '').split(/[;,\s]+/).filter(Boolean),
-    rules: { notEnRouteMinutesBefore: LEAD_EN_ROUTE / MIN, noDriverMinutesBefore: LEAD_NO_DRIVER / MIN, latePickupMinutesAfter: LATE_PICKUP / MIN, onSiteMinutes: onSiteMinutes(org) } });
+    rules: { notEnRouteMinutesBefore: LEAD_EN_ROUTE / MIN, noDriverMinutesBefore: LEAD_NO_DRIVER / MIN, latePickupMinutesAfter: LATE_PICKUP / MIN, lateRiskHoursBefore: LEAD_LATE_RISK / 60 / MIN, onSiteMinutes: onSiteMinutes(org) } });
 });
 // A call note on a load ("Called Kenny at J5, driver is Mike, ETA 2 PM"): shown as the load's latest note on the Dashboard
 // and the check-on list/email, and kept in the load's history. Empty text clears the latest note (history stays).
