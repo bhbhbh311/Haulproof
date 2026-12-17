@@ -281,7 +281,7 @@ function head({ title, description, path: p, type, ld }) {
 <link rel="icon" href="/icons/icon-192.png"><meta name="theme-color" content="#1a2f60">
 <meta property="og:type" content="${type || 'website'}"><meta property="og:site_name" content="HaulProof ePOD">
 <meta property="og:url" content="${SITE}${p}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">
-<meta property="og:image" content="${SITE}/icons/share-card.png"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="${SITE}/icons/marketing-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="HaulProof ePOD: signed BOLs and PODs the day of delivery"><meta name="twitter:card" content="summary_large_image">
 ${FONTS}
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`;
 }

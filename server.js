@@ -653,6 +653,9 @@ const SHARE_IMAGE_TAGS = '<meta property="og:image" content="' + SHARE_BASE + '/
   + '<meta name="twitter:card" content="summary_large_image">';
 let SHARE_CARD = null; try { SHARE_CARD = fs.readFileSync(path.join(__dirname, 'assets', 'share-card.png')); } catch (e) {}
 app.get('/icons/share-card.png', (_req, res) => { if (!SHARE_CARD) return res.status(404).end(); res.set('Cache-Control', 'public, max-age=86400'); res.type('png').send(SHARE_CARD); });
+// The link-preview card for the public marketing pages (homepage, ePOD, guides, Help): written for prospects, not drivers.
+let MARKETING_CARD = null; try { MARKETING_CARD = fs.readFileSync(path.join(__dirname, 'assets', 'marketing-card.png')); } catch (e) {}
+app.get('/icons/marketing-card.png', (_req, res) => { if (!MARKETING_CARD) return res.status(404).end(); res.set('Cache-Control', 'public, max-age=86400'); res.type('png').send(MARKETING_CARD); });
 // Link-preview fetchers (iMessage, Facebook/WhatsApp, Slack, etc.) get the card without following the driver's key.
 const PREVIEW_BOT = /facebookexternalhit|Facebot|Twitterbot|Slackbot|WhatsApp|TelegramBot|Discordbot|LinkedInBot|SkypeUriPreview|Applebot|Google-PageRenderer|redditbot|Embedly|vkShare|Pinterest|bingbot|preview/i;
 // "CALLAHAN TRANSPORTATION INC" -> "Callahan Transportation"
