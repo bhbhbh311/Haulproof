@@ -503,6 +503,20 @@ router.post('/ingest', requireApiKey, enforceDriverPin, raw, async (req, res) =>
         gps: meta.gps, gpsSource: meta.gpsSource, gpsAcc: meta.gpsAcc, signedAt: meta.signedAt, recipients: JSON.stringify(meta.recipients), driver: meta.driver, clientId: meta.clientId || null,
         status: asPrepared ? (forDispatch ? 'awaiting_build' : 'prepared') : 'signed', dupWarn, uploadedAt: Date.now() });
     if (paperSigned) { try { db.prepare(`UPDATE pods SET paperSigned = 1 WHERE id = ?`).run(id); } catch (e) {} }
+    // The driver retook this stop's POD photo from the load's card (X-POD-Replaces): the earlier photo is set aside as
+    // "not used", so only the new one counts. Only the driver's own paper POD on this load, sent in the last day.
+    const replaces = paperSigned ? (dec(h['x-pod-replaces']) || '').trim() : '';
+    if (replaces) {
+      try {
+        const old = db.prepare(`SELECT id, stopNumber FROM pods WHERE id = ? AND id <> ? AND loadId = ? AND paperSigned = 1 AND status IN ('signed','emailed') AND uploadedAt > ?`)
+          .get(replaces, id, load.id, Date.now() - 24 * 3600e3);
+        if (old && (!req.driver || db.prepare('SELECT 1 FROM pods WHERE id = ? AND (signedByDriverId IS NULL OR signedByDriverId = ?)').get(old.id, req.driver.id))) {
+          db.prepare(`UPDATE pods SET status = 'not_used' WHERE id = ?`).run(old.id);
+          if (old.stopNumber && !meta.stopNumber) db.prepare('UPDATE pods SET stopNumber = ? WHERE id = ?').run(old.stopNumber, id);
+          logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'signed', detail: `Driver retook the signed BOL photo${old.stopNumber ? ' for stop ' + old.stopNumber : ''}: the new one replaces the earlier photo`, actor: meta.driver || (req.driver && req.driver.name) || 'Driver' });
+        }
+      } catch (e) { console.error('paper POD replace', e.message); }
+    }
     // Remember which driver signed this, so their app can list their own recent documents.
     if (req.driver && req.driver.id) { try { db.prepare(`UPDATE pods SET signedByDriverId = ? WHERE id = ?`).run(req.driver.id, id); } catch (e) {} }
     // A document created by a named driver is automatically assigned to that driver.

@@ -581,6 +581,10 @@ function resetLoad(load, actor) {
     db.prepare(`DELETE FROM pods WHERE id = ?`).run(p.id);
     done.signedRemoved++;
   }
+  // a POD photo the driver later retook (set aside as not used) goes to the recovery bin with the rest
+  for (const p of db.prepare("SELECT * FROM pods WHERE loadId = ? AND status = 'not_used' AND paperSigned = 1").all(load.id)) {
+    try { stashDoc(p, 'doc', actor); } catch (e) {} db.prepare('DELETE FROM pods WHERE id = ?').run(p.id);
+  }
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'load_reset', actor,
     detail: 'Load reset by dispatch (test run): On my way, pickup, in/out times and photos cleared'
       + (done.signedRemoved ? '; ' + done.signedRemoved + ' signed document' + (done.signedRemoved === 1 ? '' : 's') + ' moved to the recovery bin' : '')

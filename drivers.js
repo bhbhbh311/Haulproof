@@ -384,6 +384,8 @@ function dispatchedBy(loadId, driverOrgId) {
   const by = l.brokerId || l.orgId;
   return (by && (db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(by) || {}).name) || l.brokerName || null;
 }
+// How long after the last POD photo of a paper load the driver can still retake or add a page
+const FIX_HOURS = 12;
 router.get('/my-loads', (req, res) => {
   const r = resolveKey(req);
   if (!r || !r.driver) return res.json({ loads: [] });
@@ -419,9 +421,11 @@ router.get('/my-loads', (req, res) => {
   try {
     db.prepare(`SELECT l.id AS loadId, l.poNumber, l.loadNumber, l.consignee, l.orgId AS loadOrgId, l.customerId AS loadCustomerId,
         COALESCE(NULLIF(l.customer,''), c.name) AS loadCustomer FROM loads l LEFT JOIN customers c ON c.id = l.customerId
-      WHERE l.assignedDriverId = ? AND (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed'))
+      WHERE l.assignedDriverId = ? AND ((SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed'))
         < (CASE WHEN l.podMode = 'paper' THEN COALESCE(l.paperStops, 1) ELSE 1 END)
-      ORDER BY l.createdAt DESC LIMIT 50`).all(r.driver.id)
+        -- a paper load whose POD photos are all in stays FIX_HOURS more, so the driver can retake or add a page (James, Bri-Zel 12/17)
+        OR (l.podMode = 'paper' AND (SELECT MAX(p.uploadedAt) FROM pods p WHERE p.loadId = l.id AND p.paperSigned = 1 AND p.status IN ('signed','emailed')) > ?))
+      ORDER BY l.createdAt DESC LIMIT 50`).all(r.driver.id, Date.now() - FIX_HOURS * 3600e3)
       .filter(l => !loadIds.includes(l.loadId))
       .forEach(l => { loadIds.push(l.loadId); rows.push({ ...l, id: 'load:' + l.loadId, noDoc: true, status: 'none', stopNumber: null, receiverName: null, docType: null, filename: null, fields: null }); });
   } catch (e) {}
@@ -473,10 +477,17 @@ router.get('/my-loads', (req, res) => {
   const lane = {};   // pickup and delivery city/state, shown next to the load # so drivers can tell loads apart
   const info = {};   // Load info from the rate con (stops, phones, hours) — no money, see loadinfo.js
   const loadPo = {}; // the LOAD's own PO #: a document filed on it can carry another (12/15: "PO.1" from a re-filed upload)
-  if (loadIds.length) db.prepare(`SELECT id, poNumber, instructions, podMode, paperStops, origin, destination, stopInfo, paperBolAt FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
-    .forEach(l => { loadPo[l.id] = (l.poNumber || '').trim() || null; instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null, paperBol: l.podMode === 'paper' && !!l.paperBolAt }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null }; });
+  if (loadIds.length) db.prepare(`SELECT id, poNumber, instructions, podMode, paperStops, origin, destination, stopInfo, paperBolAt, pickupAt, deliveryDate FROM loads WHERE id IN (${loadIds.map(() => '?').join(',')})`).all(...loadIds)
+    .forEach(l => { loadPo[l.id] = (l.poNumber || '').trim() || null; instr[l.id] = l.instructions || null; info[l.id] = require('./loadinfo').parse(l.stopInfo); mode[l.id] = { podMode: l.podMode || null, paperStops: l.podMode === 'paper' ? (l.paperStops || 1) : null, paperBol: l.podMode === 'paper' && !!l.paperBolAt }; lane[l.id] = { origin: l.origin || null, destination: l.destination || null, pickupAt: l.pickupAt || null, deliveryDate: l.deliveryDate || null }; });
+  const sent = {};
+  if (loadIds.length) db.prepare(`SELECT id, loadId, stopNumber, uploadedAt FROM pods WHERE paperSigned = 1 AND status IN ('signed','emailed') AND loadId IN (${loadIds.map(() => '?').join(',')}) ORDER BY uploadedAt`).all(...loadIds)
+    .forEach(x => { (sent[x.loadId] = sent[x.loadId] || []).push({ podId: x.id, stop: x.stopNumber || 1, at: x.uploadedAt }); });
   const loads = rows.map(p => ({ id: p.id, loadId: p.loadId, poNumber: loadPo[p.loadId] || p.poNumber, loadNumber: p.loadNumber, consignee: p.consignee, noDoc: !!p.noDoc, instructions: instr[p.loadId] || null,
     loadInfo: info[p.loadId] ? { stops: info[p.loadId].stops, equipment: info[p.loadId].equipment, commodity: info[p.loadId].commodity, weight: info[p.loadId].weight, miles: info[p.loadId].miles, notes: info[p.loadId].notes } : null,    origin: (lane[p.loadId] || {}).origin || null, destination: (lane[p.loadId] || {}).destination || null,
+    // dates on the card, and the list in pickup order (James, Bri-Zel 12/17: "dates not visible or not in order")
+    pickupAt: (lane[p.loadId] || {}).pickupAt || null, deliveryDate: (lane[p.loadId] || {}).deliveryDate || null,
+    // POD photos already sent on a paper load: each can be retaken until fixUntil
+    sentPods: p.noDoc ? (sent[p.loadId] || []) : undefined, fixUntil: p.noDoc && (sent[p.loadId] || []).length ? Math.max(...sent[p.loadId].map(x => x.at)) + FIX_HOURS * 3600e3 : undefined,
     // 'paper' = send a photo of the signed paper BOL; 'epod' = sign on the phone; null = not set
     podMode: (mode[p.loadId] || {}).podMode || null, paperStops: (mode[p.loadId] || {}).paperStops || null,
     // the BOL dispatch put on a paper load, to show or print from Load info (paperbol.js)
@@ -501,7 +512,7 @@ router.get('/my-loads', (req, res) => {
   // Per-org "Simple mode" field flags so the driver app hides the same optional inputs dispatch turned off.
   let uiFlags = {}; try { uiFlags = resolveUiFlags(org); } catch (e) {}
   let labels = {}; try { labels = LF.labels(org); } catch (e) {}
-  res.json({ loads, uiFlags, labels });
+  res.json({ loads, uiFlags, labels, fixHours: FIX_HOURS });
 });
 
 // Driver taps "Pickup complete" — stamp the load with a GPS + timestamp pickup event. No signature: this is a

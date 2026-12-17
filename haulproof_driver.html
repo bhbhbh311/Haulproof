@@ -601,6 +601,11 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
 "Color":["Color","Цвет"],
 "Grayscale":["Gris","Ч/б"],
 "Retake":["Repetir","Переснять"],
+"✓ POD sent":["✓ POD enviado","✓ POD отправлен"],
+"Something wrong with a page? Retake it — take every page again and it replaces the one you sent.":["¿Algo mal en una página? Repítala: tome todas las páginas otra vez y reemplaza la que envió.","Что-то не так со страницей? Переснимите — снимите все страницы заново, и это заменит отправленное."],
+"📷 Retake or add pages":["📷 Repetir o agregar páginas","📷 Переснять или добавить страницы"],
+"You can fix it until":["Puede corregirlo hasta","Можно исправить до"],
+"tap to fix a page until":["toque para corregir una página hasta","нажмите, чтобы исправить страницу до"],
 "📷 Next page":["📷 Siguiente página","📷 Следующая страница"],
 "Next ›":["Siguiente ›","Далее ›"],
 "✕ Close":["✕ Cerrar","✕ Закрыть"],
@@ -1926,6 +1931,16 @@ window.__startApp=function(){
   // The pickup date for an auto "Pickup date" field: taken from when the driver marked the load picked up in the
   // app (carried on the prepared-doc meta). Empty when the load hasn't been marked picked up yet.
   function pickupDateStr(){ try{ var t=(typeof pulledMeta!=="undefined"&&pulledMeta&&pulledMeta.pickedUpAt)||0; return t?dateStrMs(t):""; }catch(e){ return ""; } }
+  // "📅 Pickup Thu 12/17 · Delivery Fri 12/18" on a load card. Labels and dates are separate pieces so each translates.
+  function ldDates(g){
+    var pu=0, dd=""; g.docs.forEach(function(d){ if(d.pickupAt && (!pu || d.pickupAt<pu)) pu=d.pickupAt; if(!dd && d.deliveryDate) dd=d.deliveryDate; });
+    if(!pu && !dd) return "";
+    var lg=(window.hpLang&&window.hpLang())||"en", loc=lg==="es"?"es-US":lg==="ru"?"ru-RU":"en-US";
+    var f=function(dt){ try{ return dt.toLocaleDateString(loc,{weekday:"short",month:"numeric",day:"numeric"}); }catch(e){ return (dt.getMonth()+1)+"/"+dt.getDate(); } };
+    var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(dd||""), ddt=m?new Date(+m[1],+m[2]-1,+m[3]):null;
+    var parts=[]; if(pu) parts.push('<span>Pickup</span> <b>'+esc(f(new Date(pu)))+'</b>'); if(ddt) parts.push('<span>Delivery</span> <b>'+esc(f(ddt))+'</b>');
+    return '<div class="ldsub lddates">📅 '+parts.join(' · ')+'</div>';
+  }
   function timeStr(d){ d=d||new Date(); var h=d.getHours(),m=d.getMinutes(),ap=h>=12?"PM":"AM"; h=h%12; if(h===0)h=12; return h+":"+(m<10?"0":"")+m+" "+ap; }
   // Auto in/out time fields, filled from the driver's check-ins on this load (carried on the prepared-doc meta).
   // "Pickup out" falls back to when the load was marked picked up, and "Delivery out" to the signing time — sending
@@ -2005,7 +2020,7 @@ window.__startApp=function(){
           if(p.forDispatch) hdrs["X-POD-Build"]="dispatch"; // handed to dispatch to set up (awaiting build)
           hdrs["X-POD-App-Build"]=APP_BUILD;                 // which driver-app build sent this → shown in the load history
           if(p.stopNum) hdrs["X-POD-Stop"]=String(p.stopNum); // one upload split into per-stop docs on the same load
-          if(p.paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(p.loadId||""); }   // photo of the signed paper BOL: the POD for that stop
+          if(p.paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(p.loadId||""); if(p.replaces) hdrs["X-POD-Replaces"]=he(p.replaces); }   // photo of the signed paper BOL: the POD for that stop
           else if(p.loadId) hdrs["X-POD-LoadId"]=he(p.loadId);   // shipper's BOL scanned from a load's card: goes on that load
           var body0=await podBlob(p);
           if(!body0){ p.error="This document's file isn't on this phone any more — scan it again"; p.errorAt=Date.now(); changed=true; continue; }
@@ -2726,10 +2741,16 @@ window.__startApp=function(){
       // Group by PO#/load so a multi-stop load shows as ONE entry; tapping it lets the driver pick the stop.
       var groups=[], gmap={};
       loads.forEach(function(d){ var key=d.loadId||("po:"+(d.poNumber||"")); var g=gmap[key]; if(!g){ g=gmap[key]={key:key,poNumber:d.poNumber,loadNumber:d.loadNumber,consignee:d.consignee,docs:[]}; groups.push(g);} g.docs.push(d); });
+      // Pickup order, soonest first, so 3–4 days of loads read in order (James, Bri-Zel 12/17); a paper load whose POD
+      // is already sent (kept for a few hours so a page can be retaken) goes to the bottom
+      var _gPu=function(g){ var t=0; g.docs.forEach(function(d){ if(d.pickupAt && (!t || d.pickupAt<t)) t=d.pickupAt; }); return t; };
+      var _gSent=function(g){ return g.docs.some(function(d){ return d.fixUntil; }) && g.docs.every(function(d){ return d.noDoc; }) && (g.docs.reduce(function(m,d){ return Math.max(m,d.loadSigned||0); },0) >= Math.max(1, g.docs.reduce(function(m,d){ return Math.max(m,d.paperStops||0); },0))); };
+      groups.forEach(function(g,i){ g._i=i; g._pu=_gPu(g); g._sent=_gSent(g); });
+      groups.sort(function(a,b){ if(a._sent!==b._sent) return a._sent?1:-1; if(!!a._pu!==!!b._pu) return a._pu?-1:1; return (a._pu-b._pu)||(a._i-b._i); });
       $("myLoadsCount").textContent="("+groups.length+")";
       var box=$("myLoadsList"); box.innerHTML="";
       // A load the driver can act on opens when tapped; with only one such load, open it straight away.
-      var actionable = groups.filter(function(g){ return g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt || d.loadId; }); });
+      var actionable = groups.filter(function(g){ return !g._sent && g.docs.some(function(d){ return !d.awaiting || d.reupload || d.pickedUpAt || d.loadId; }); });
       // Once a load drops off the list (the driver just finished it), the next one stays closed until the driver opens
       // it, so he doesn't take it for the load he just finished (Brian 12/15). A lone load still opens by itself on a fresh start.
       var nowKeys={}; groups.forEach(function(g){ nowKeys[g.key]=1; });
@@ -2779,6 +2800,7 @@ window.__startApp=function(){
         else { stat=""; }   // (no "New load — tap to start" line: drivers read it as "start a new load"; the Open button says what to tap)
         if(withDispatch && !stat && !puAt){ stat="⏳ BOL is with dispatch"; statColor="var(--warn)"; }
         if(signed>0 && total>0) stat=(stat?stat+" · ":"")+"✓ "+signed+" of "+total+" signed";
+        if(g._sent){ var fu=g.docs.reduce(function(m,d){ return Math.max(m,d.fixUntil||0); },0); stat="✓ POD sent"+(fu?" · tap to fix a page until "+timeStr(new Date(fu)):""); statColor="var(--ok, #157347)"; }
         var cardEl=document.createElement("div"); cardEl.className="ldcard"+(reup.length?" reup":"");
         var isOpen = canOpen && (_openLoads[g.key]!=null ? _openLoads[g.key] : (actionable.length===1 && actionable[0]===g && !_loadFinished));
         if(isOpen) cardEl.classList.add("open");
@@ -2787,7 +2809,7 @@ window.__startApp=function(){
           : '<span style="background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn-line);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700;white-space:nowrap;">⏳ Waiting on dispatch</span>';
         cardEl.innerHTML='<div class="ldhead'+(canOpen?'':' static')+'"'+(canOpen?' role="button" tabindex="0" aria-expanded="'+isOpen+'"':'')+'><div style="min-width:0;flex:1;">'+
           '<div class="ldpo">'+ownerShort(g,"poNumber")+' '+esc(g.poNumber||"—")+(g.loadNumber&&String(g.loadNumber).trim()!==String(g.poNumber||"").trim()&&String(g.poNumber||"").indexOf(String(g.loadNumber).trim()+"-")!==0?(" · "+ownerShort(g,"loadNumber")+" "+esc(g.loadNumber)):"")+'</div>'+
-          (lane?'<div class="ldlane">'+esc(lane)+'</div>':'')+
+          (lane?'<div class="ldlane">'+esc(lane)+'</div>':'')+ldDates(g)+
           (sub?'<div class="ldsub">'+esc(sub)+'</div>':'')+
           (podMode?'<div class="ldmode '+podMode+'">'+(podMode==="paper"?"📄 Paper BOL":"✍ ePOD")+'</div>':'')+
           (stat?'<div class="ldstat" style="color:'+statColor+';">'+esc(stat)+'</div>':'')+
@@ -2892,11 +2914,28 @@ window.__startApp=function(){
             if(many) renderDrops(slot("2px 0 4px"), loadId, g, paperStops);
             else renderStopTimes(slot("2px 0 4px"), loadId, "delivery", nextStop, "delivery", ndT);
           }
+          var sentPods=(g.docs.find(function(d){ return d.sentPods; })||{}).sentPods||[];
+          var fixUntil=g.docs.reduce(function(m,d){ return Math.max(m,d.fixUntil||0); },0);
+          // Every stop's POD is in: nothing left to send, but a page can still be retaken for a few hours (James, Bri-Zel 12/17)
+          if(g._sent){
+            var dn=slot("2px 0 6px");
+            dn.innerHTML='<div style="color:var(--ok, #157347);font-weight:800;font-size:15px;">✓ POD sent</div><div class="muted" style="font-size:13px;margin-top:2px;">Something wrong with a page? Retake it — take every page again and it replaces the one you sent.</div>'+(fixUntil?'<div class="muted" style="font-size:12px;margin-top:2px;"><span>You can fix it until</span> '+esc(timeStr(new Date(fixUntil)))+'</div>':'');
+          }
+          // One "Retake" per POD already sent (the newest per stop)
+          var lastPer={}; sentPods.forEach(function(x){ lastPer[x.stop||1]=x; });
+          Object.keys(lastPer).sort(function(a,b){ return a-b; }).forEach(function(k){
+            var x=lastPer[k], rb=slot("2px 0 4px");
+            rb.innerHTML='<button class="btn sm" type="button">📷 Retake or add pages'+(many?(' · Stop '+k):'')+'</button>';
+            rb.querySelector("button").addEventListener("click", function(){ scanPaperBol(g, many?Number(k):null, x.podId); });
+          });
+          if(g._sent){ /* nothing left to send */ }
+          else {
           var pc=slot("2px 0 8px");
           if(timesOn && drvFieldOn("requireStopTimes") && !(ndT && ndT.inAt)){ blockedNote(pc, "Check in at "+(many?("Stop "+nextStop):"delivery")+" first — then you can send the POD"); }
           else {
           pc.innerHTML='<button class="btn primary sm" type="button">📷 Photo of the POD (signed BOL)'+(many?(' · Stop '+nextStop+' of '+paperStops):'')+'</button>';   // (no small print under it — Brian 12/9: drivers found it hard to read)
           pc.querySelector("button").addEventListener("click", function(){ scanPaperBol(g, many?nextStop:null); });
+          }
           }
         }
         else if(noDoc && !ready.length && !waiting.length){
@@ -3626,8 +3665,8 @@ window.__startApp=function(){
   if($("drvCustModal")) $("drvCustModal").addEventListener("click", function(e){ if(e.target===$("drvCustModal")) drvCloseCustModal(); });
 
   // Paper BOL: photograph the BOL the receiver signed on paper. It goes up as that stop's finished POD (not to dispatch).
-  function scanPaperBol(g, stopNum){
-    _dispatchUpload=false; _paperUpload={ loadId:g.docs[0]&&g.docs[0].loadId, stop:stopNum||null, po:g.poNumber||"" }; pulledMeta=null; enterSign(null);
+  function scanPaperBol(g, stopNum, replaces){
+    _dispatchUpload=false; _paperUpload={ loadId:g.docs[0]&&g.docs[0].loadId, stop:stopNum||null, po:g.poNumber||"", replaces:replaces||null }; pulledMeta=null; enterSign(null);
     setBackToLoad(g.key);
     fillDetails({ poNumber: g.poNumber||"", loadNumber: g.loadNumber||"", consignee: g.consignee||"" });
     if(g.poNumber) setDetailsMode(false, false);
@@ -5417,7 +5456,7 @@ window.__startApp=function(){
           var he=function(v){ return encodeURIComponent(v==null?"":String(v)); };
           var hdrs={ "Content-Type":"application/pdf","X-POD-Enc":"uri","X-POD-Name":he((paper?"Signed BOL - PO ":"PO ")+poNum+(paper&&paper.stop?(" stop "+paper.stop):"")),
             "X-POD-PO":he(poNum),"X-POD-Load":he(loadVal),"X-POD-Consignee":he(consVal),"X-POD-CustomerId":he(custVal),"X-POD-ClientId":he(cid) };
-          if(paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(paper.loadId||""); hdrs["X-POD-SignedAt"]=String(Date.now()); if(paper.stop) hdrs["X-POD-Stop"]=String(paper.stop); }
+          if(paper){ hdrs["X-POD-Paper"]="1"; hdrs["X-POD-LoadId"]=he(paper.loadId||""); hdrs["X-POD-SignedAt"]=String(Date.now()); if(paper.stop) hdrs["X-POD-Stop"]=String(paper.stop); if(paper.replaces) hdrs["X-POD-Replaces"]=he(paper.replaces); }
           else { hdrs["X-POD-Status"]="prepared"; if(onLoadId) hdrs["X-POD-LoadId"]=he(onLoadId); }
           // Stamp WHO sent it so dispatch uploads from a shared device still land on this driver's "Your loads".
           if(driverName()) hdrs["X-POD-Driver"]=he(driverName());
@@ -5441,7 +5480,7 @@ window.__startApp=function(){
     // OFFLINE (or no endpoint / upload hiccup): queue it in the outbox to upload when signal returns.
     var pod={ id:cid, name:(paper?"Signed BOL - PO ":"PO ")+poNum+(consVal?(" - "+consVal):""), poNumber:poNum, loadNumber:loadVal, consignee:consVal, customerId:custVal,
       forDispatch:_dispatchUpload, driver:driverName(), stopId:currentStop?currentStop.id:null, prepId:(pulledMeta&&pulledMeta.id)||null, createdAt:Date.now(), signedAt:Date.now(),
-      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:(onLoadId||null), stopNum:paper?paper.stop:null };
+      gps:lastGps, size:bytes.length, status:"pending", unsigned:!paper, paper:!!paper, loadId:paper?paper.loadId:(onLoadId||null), stopNum:paper?paper.stop:null, replaces:paper?(paper.replaces||null):null };
     await stashPodBytes(pod, bytes);   // the file goes to IndexedDB (plenty of room); only this small entry goes in the list
     if(fullBytes){ try{ if(await bytesPut(cid+":full", fullBytes)) pod.fullIdb=true; }catch(_){} }   // its full photos go up after it
     var arr=loadPods(); arr.unshift(pod);

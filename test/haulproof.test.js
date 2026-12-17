@@ -966,7 +966,23 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   assert.ok((await photo(2, 'paper-s2')).status < 300);
   row = await listed();
   assert.deepEqual([row.stopsDone, row.stopsTotal, row.complete], [2, 2, true], 'both photos in: Completed');
-  assert.equal((await card()).length, 0, 'every stop has its photo: done');
+  // every stop has its photo: done, but the load stays on the phone for a few hours so a page can be retaken (James 12/17)
+  mine = await card();
+  assert.equal(mine.length, 1); assert.equal(mine[0].loadSigned, 2); assert.ok(mine[0].fixUntil > Date.now() + 11 * 3600e3, 'fixable for 12 hours');
+  assert.deepEqual(mine[0].sentPods.map(x => x.stop), [1, 2]);
+  // retake stop 1 from the card: the new photo replaces the old one, which is set aside
+  const old1 = mine[0].sentPods[0].podId;
+  const again1 = await fetch(B + '/api/pods/ingest', { method: 'POST', body: Buffer.concat([pdf, Buffer.from('\n% better\n')]), headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
+    'X-POD-PO': 'PAPER-1', 'X-POD-Paper': '1', 'X-POD-LoadId': l.id, 'X-POD-Stop': '1', 'X-POD-Replaces': old1, 'X-POD-ClientId': 'paper-s1-fix', 'X-POD-Name': 'Signed BOL - PO PAPER-1' } });
+  assert.ok(again1.status < 300);
+  assert.equal(db.prepare('SELECT status FROM pods WHERE id = ?').get(old1).status, 'not_used');
+  mine = await card();
+  assert.equal(mine[0].loadSigned, 2, 'still 2 of 2, not 3');
+  assert.equal(mine[0].sentPods.length, 2); assert.notEqual(mine[0].sentPods.find(x => x.stop === 1).podId, old1);
+  assert.match(db.prepare("SELECT detail FROM load_events WHERE loadId = ? AND detail LIKE 'Driver retook%'").get(l.id).detail, /stop 1/);
+  // a stranger's pod id can't be set aside this way
+  db.prepare('UPDATE pods SET uploadedAt = ? WHERE loadId = ? AND paperSigned = 1 AND status IN (\'signed\',\'emailed\')').run(Date.now() - 13 * 3600e3, l.id);
+  assert.equal((await card()).length, 0, '12 hours after the last photo it drops off');
   // the load page shows the photo as signed on paper; the history says so
   const hist = db.prepare('SELECT detail FROM load_events WHERE loadId = ?').all(l.id).map(e => e.detail).join('\n');
   assert.match(hist, /Photo of the paper BOL signed by the receiver \(Stop 2\)/);
@@ -980,7 +996,7 @@ test('paper BOL load: the driver sees it as paper; each stop\'s photo is its sig
   const sharper = Buffer.concat([pdf, Buffer.from('\n% retake\n')]);
   assert.ok((await fetch(B + '/api/pods/ingest', { method: 'POST', body: sharper, headers: { 'X-Api-Key': tok, 'Content-Type': 'application/pdf',
     'X-POD-PO': 'PAPER-1', 'X-POD-Paper': '1', 'X-POD-LoadId': l.id, 'X-POD-Stop': '2', 'X-POD-ClientId': 'paper-s2-retake', 'X-POD-Name': 'Signed BOL - PO PAPER-1' } })).status < 300);
-  assert.equal((await card()).length, 0, 'done again');
+  assert.equal((await card()).length, 1, 'done again (kept a few hours to fix a page)'); assert.ok((await card())[0].fixUntil);
   // the Drivers page "Loads" button: one driver's loads, by their driver record
   const byDriver = (await api('GET', '/api/loads?driverId=' + d.id)).body.results;
   assert.deepEqual(byDriver.map(x => x.id), [l.id]);
@@ -2319,4 +2335,22 @@ test('instant updates: a connected app registers its address and gets one signed
   assert.equal(hookHits.length, 0);
   assert.equal((await api('GET', '/api/hooks')).body.hooks.length, 1);
   assert.equal((await api('DELETE', '/api/hooks', { url })).body.removed, 1);
+});
+
+test('driver load list carries each load\'s pickup and delivery dates, so the phone shows them and lists loads by pickup', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Dated Driver' })).body.driver;
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const later = (await api('POST', '/api/loads', { poNumber: 'DATE-LATER', podMode: 'paper' })).body.load;
+  const sooner = (await api('POST', '/api/loads', { poNumber: 'DATE-SOONER', podMode: 'paper' })).body.load;
+  db.prepare('UPDATE loads SET pickupAt = ?, deliveryDate = ? WHERE id = ?').run(Date.UTC(2026, 11, 20, 14), '2026-12-21', later.id);
+  db.prepare('UPDATE loads SET pickupAt = ?, deliveryDate = ? WHERE id = ?').run(Date.UTC(2026, 11, 18, 14), '2026-12-18', sooner.id);
+  for (const l of [later, sooner]) await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const mine = (await drv('GET', '/api/drivers/my-loads')).body.loads;
+  const s = mine.find(x => x.loadId === sooner.id), l2 = mine.find(x => x.loadId === later.id);
+  assert.equal(s.pickupAt, Date.UTC(2026, 11, 18, 14)); assert.equal(s.deliveryDate, '2026-12-18');
+  assert.equal(l2.deliveryDate, '2026-12-21');
+  // the phone draws the dates and sorts by pickup (haulproof_driver.html)
+  const app = fs.readFileSync(path.join(__dirname, '..', 'haulproof_driver.html'), 'utf8');
+  assert.match(app, /function ldDates\(g\)/); assert.match(app, /groups\.sort\(function\(a,b\)\{ if\(a\._sent!==b\._sent\)/);
 });
