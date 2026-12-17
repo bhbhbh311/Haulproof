@@ -52,33 +52,41 @@ function planLines(drivers, customPriceUsd) {
   if (blocks > 1) lines.push({ price_data: { currency: 'usd', unit_amount: Math.round(d.stepUsd * 100), recurring: month, product_data: { name: 'HaulProof — ' + d.tierDrivers + ' more drivers' } }, quantity: blocks - 1 });
   return lines;
 }
+function effectivePct(state, ratePct) { return Math.round(Number(ratePct) * (salestax.info(state).share || 1) * 10000) / 10000; }
 // A Stripe tax rate for this company's sales tax (made once per state + rate), or null when no tax applies.
 async function taxRateFor(o, amountUsd) {
   const t = salestax.taxOn(o, amountUsd);
   if (!t.taxUsd) return null;
-  const st = String(o.state).toUpperCase(), k = (testMode() ? 'test:' : 'live:') + st + ':' + t.taxRatePct;
+  // Stripe's rate is what is actually charged on the whole bill, so a state that taxes only part of it (Texas: 80%)
+  // gets the effective rate (8.25% × 0.8 = 6.6%), matching the tax shown in Plans & billing.
+  const st = String(o.state).toUpperCase(), pct = effectivePct(o.state, t.taxRatePct), k = (testMode() ? 'test:' : 'live:') + st + ':' + pct;
   const have = db.prepare(`SELECT id FROM stripe_tax_rates WHERE k = ?`).get(k);
   if (have) return have.id;
-  const r = await stripe('POST', 'tax_rates', { display_name: 'Sales tax', jurisdiction: st, country: 'US', state: st, percentage: t.taxRatePct, inclusive: 'false' });
+  const r = await stripe('POST', 'tax_rates', { display_name: 'Sales tax', jurisdiction: st, country: 'US', state: st, percentage: pct, inclusive: 'false' });
   db.prepare(`INSERT OR REPLACE INTO stripe_tax_rates (k, id) VALUES (?, ?)`).run(k, r.id);
   return r.id;
 }
 
-const LIVE = ['trialing', 'active', 'past_due', 'unpaid', 'incomplete'];
+const LIVE = ['trialing', 'active', 'past_due', 'unpaid', 'incomplete', 'paused'];   // a paused plan still exists: no second checkout
 function orgOf(id) { return db.prepare(`SELECT * FROM orgs WHERE id = ?`).get(id); }
 // Apply a Stripe subscription to the company: active → Paid, trialing → card on file (trial keeps running), ended → Paused.
 function applySubscription(orgId, sub) {
   const o = orgOf(orgId); if (!o) return false;
-  const status = sub.status, drivers = Number(sub.metadata && sub.metadata.drivers) || o.stripePlanDrivers || null;
+  // "Pause payments" on Stripe's billing page keeps the subscription active but stops charging (pause_collection):
+  // HaulProof treats that the same as a paused plan. Resuming brings it back to active → Paid.
+  const status = (sub.status === 'active' && sub.pause_collection) ? 'paused' : sub.status, drivers = Number(sub.metadata && sub.metadata.drivers) || o.stripePlanDrivers || null;
   db.prepare(`UPDATE orgs SET stripeSubscriptionId = ?, stripeCustomerId = COALESCE(?, stripeCustomerId), stripeStatus = ?, stripePlanDrivers = ?, stripeTest = ? WHERE id = ?`)
     .run(sub.id, typeof sub.customer === 'string' ? sub.customer : (sub.customer && sub.customer.id) || null, status, drivers, sub.livemode ? 0 : 1, orgId);
   if (status === 'active' && o.billingPlan !== 'free') db.prepare(`UPDATE orgs SET billingPlan = 'paid', paidSince = COALESCE(paidSince, ?) WHERE id = ?`).run(Date.now(), orgId);
   if (status === 'trialing' && sub.trial_end && (!o.billingPlan || o.billingPlan === 'trial')) db.prepare(`UPDATE orgs SET billingPlan = 'trial', trialEndsAt = ? WHERE id = ?`).run(sub.trial_end * 1000, orgId);
-  if ((status === 'canceled' || status === 'incomplete_expired') && o.billingPlan === 'paid') db.prepare(`UPDATE orgs SET billingPlan = 'paused' WHERE id = ?`).run(orgId);
+  if ((status === 'canceled' || status === 'incomplete_expired' || status === 'paused') && o.billingPlan === 'paid') db.prepare(`UPDATE orgs SET billingPlan = 'paused' WHERE id = ?`).run(orgId);
   return true;
 }
 function orgForStripe(obj) {
-  const meta = obj.metadata || {}, sub = typeof obj.subscription === 'string' ? obj.subscription : obj.id, cust = typeof obj.customer === 'string' ? obj.customer : null;
+  // Newer Stripe API versions put an invoice's subscription and its metadata under parent.subscription_details.
+  const sd = (obj.parent && obj.parent.subscription_details) || {};
+  const meta = Object.assign({}, sd.metadata || {}, obj.metadata || {});
+  const sub = typeof obj.subscription === 'string' ? obj.subscription : (typeof sd.subscription === 'string' ? sd.subscription : (obj.object === 'subscription' || !obj.object ? obj.id : null)), cust = typeof obj.customer === 'string' ? obj.customer : null;
   if (meta.orgId && orgOf(meta.orgId)) return meta.orgId;
   const r = db.prepare(`SELECT id FROM orgs WHERE stripeSubscriptionId = ? OR (? IS NOT NULL AND stripeCustomerId = ?)`).get(sub || '', cust, cust);
   return r ? r.id : null;
@@ -190,4 +198,4 @@ router.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, 
   catch (e) { console.error('[stripe] webhook', ev.type, e.message); res.status(500).json({ error: 'Could not apply' }); }   // Stripe retries
 });
 
-module.exports = { router, verifySignature, handleEvent, applySubscription, planLines, form, configured, testMode };
+module.exports = { router, verifySignature, handleEvent, applySubscription, planLines, form, configured, testMode, effectivePct, orgForStripe };

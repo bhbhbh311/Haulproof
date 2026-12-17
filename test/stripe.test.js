@@ -114,3 +114,35 @@ test('checkout.session.completed links the Stripe customer to the company', asyn
   assert.strictEqual(o.stripeCustomerId, 'cus_3');
   assert.strictEqual(o.stripeSubscriptionId, 'sub_3');
 });
+
+test('Texas sales tax sent to Stripe is the effective rate on the whole bill (80% taxed): 8.25% → 6.6%; other states unchanged', () => {
+  assert.strictEqual(stripe.effectivePct('TX', 8.25), 6.6);
+  assert.strictEqual(stripe.effectivePct('tx', 6.25), 5);
+  assert.strictEqual(stripe.effectivePct('OH', 7.25), 7.25);
+  // Same tax as Plans & billing shows: $59.99 × 6.6% = $3.96
+  assert.strictEqual(Math.round(59.99 * stripe.effectivePct('TX', 8.25)) / 100, 3.96);
+});
+
+test('"Pause payments" on Stripe\'s billing page pauses the plan; resuming makes it Paid again; no second checkout while paused', async () => {
+  const id = org('PAUSE TEST CARRIER', { billingPlan: 'trial' });
+  const sub = { id: 'sub_p', customer: 'cus_p', status: 'active', livemode: false, metadata: { orgId: id, drivers: '5' } };
+  await stripe.handleEvent(ev('customer.subscription.updated', sub));
+  assert.strictEqual(get(id).billingPlan, 'paid');
+  await stripe.handleEvent(ev('customer.subscription.updated', Object.assign({}, sub, { pause_collection: { behavior: 'void', resumes_at: null } })));
+  assert.strictEqual(get(id).billingPlan, 'paused');
+  assert.strictEqual(get(id).stripeStatus, 'paused');
+  await stripe.handleEvent(ev('customer.subscription.updated', Object.assign({}, sub, { pause_collection: null })));
+  assert.strictEqual(get(id).billingPlan, 'paid');
+  assert.strictEqual(get(id).stripeStatus, 'active');
+});
+
+test('invoice events in Stripe\'s newer format (subscription under parent.subscription_details) still find the company', async () => {
+  const id = org('NEW FORMAT FREIGHT', { billingPlan: 'paid', stripeSubscriptionId: 'sub_nf' });
+  const inv = { id: 'in_nf', object: 'invoice', customer: 'cus_other', amount_paid: 1999,
+    parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_nf', metadata: { orgId: id } } } };
+  assert.strictEqual(stripe.orgForStripe(inv), id);
+  assert.strictEqual(stripe.orgForStripe({ id: 'in_x', object: 'invoice', customer: 'cus_none', parent: { subscription_details: { subscription: 'sub_nf', metadata: {} } } }), id, 'by subscription id alone');
+  assert.strictEqual(await stripe.handleEvent(ev('invoice.paid', inv)), 'applied');
+  assert.ok(get(id).stripeLastPaidAt);
+  assert.strictEqual(stripe.orgForStripe({ id: 'in_y', object: 'invoice', customer: 'cus_none' }), null, 'an invoice id is never taken for a subscription id');
+});
