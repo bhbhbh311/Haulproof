@@ -294,6 +294,7 @@ app.post('/api/auth/help', (req, res) => {
 // --- resources ---
 app.use('/api/loads', require('./driverrequest').router);   // POST /:id/request-driver: ask the carrier who's driving
 app.use('/api/loads', require('./checkon').router);   // GET /check-on: pickups close/past with the driver not on the way
+app.use('/api/loads', require('./paperbol').router);   // PUT/DELETE /:id/paper-bol: the BOL the driver shows or prints (paper loads)
 app.use('/api/loads', loadsRouter);
 app.use('/api/driver-request', require('./driverrequest').publicRouter);
 app.use('/api/sms', require('./smsconsent').publicRouter);
@@ -304,6 +305,7 @@ app.use('/api/pods', require('./emailretry').router);   // POST /:id/resend-emai
 app.use('/api/pods', podsRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/orgs', orgsRouter);
+app.use('/api/drivers', require('./paperbol').driverRouter);   // GET /my-loads/:loadId/bol.pdf from Load info
 app.use('/api/drivers', driversRouter);
 app.use('/api/carriers', carriersRouter);
 app.use('/api/brokers', brokersRouter);

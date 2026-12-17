@@ -2162,3 +2162,46 @@ test('Text link that the driver’s phone company refuses shows as not delivered
   assert.equal((await (await login('ship@test.example'))('GET', '/api/drivers/text-status/' + r.body.sid)).status, 404);
   assert.equal((await brk('GET', '/api/drivers/text-status/SMnope')).status, 404);
 });
+
+test('paper BOL for the driver: dispatch puts it on a paper load, only that load\'s driver opens it from Load info; not on ePOD loads', async () => {
+  const { PDFDocument } = require('pdf-lib');
+  const doc = await PDFDocument.create(); doc.addPage([612, 792]); const pdf = Buffer.from(await doc.save());
+  const api = await login('ship@test.example');
+  const lr = await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ship@test.example', password: PW }) });
+  const cookie = (lr.headers.get('set-cookie') || '').split(';')[0];
+  const put = (loadId, body, name) => fetch(B + `/api/loads/${loadId}/paper-bol`, { method: 'PUT', body, headers: { cookie, 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(name || 'BOL 900.pdf') } });
+  const d = (await api('POST', '/api/drivers', { name: 'Bol Driver' })).body.driver, other = (await api('POST', '/api/drivers', { name: 'Other Driver' })).body.driver;
+  const tok = id => db.prepare('SELECT token FROM drivers WHERE id = ?').get(id).token;
+  const l = (await api('POST', '/api/loads', { poNumber: 'PBOL-1', podMode: 'paper' })).body.load;
+  await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id });
+  const mine = async () => (await asDriver(tok(d.id))('GET', '/api/drivers/my-loads')).body.loads.find(x => x.loadId === l.id);
+  assert.equal((await mine()).paperBolUrl, null, 'none yet');
+  assert.equal((await put(l.id, Buffer.from('not a pdf'))).status, 400, 'PDFs only');
+  const ok = await put(l.id, pdf); assert.equal(ok.status, 200); assert.equal((await ok.json()).name, 'BOL 900.pdf');
+  const url = (await mine()).paperBolUrl;
+  assert.equal(url, `/api/drivers/my-loads/${l.id}/bol.pdf`);
+  // the driver opens it with their link's cookie (a plain link on the phone) or the app's key
+  const open = await fetch(B + url, { headers: { cookie: 'hp_driver_key=' + tok(d.id) } });
+  assert.equal(open.status, 200); assert.equal(open.headers.get('content-type'), 'application/pdf'); assert.equal(Buffer.from(await open.arrayBuffer()).length, pdf.length);
+  assert.match((await fetch(B + url + '?download=1', { headers: { 'X-Api-Key': tok(d.id) } })).headers.get('content-disposition'), /^attachment; filename="BOL 900\.pdf"/);
+  assert.equal((await fetch(B + url, { headers: { 'X-Api-Key': tok(other.id) } })).status, 404, 'another driver can\'t open it');
+  assert.equal((await fetch(B + url)).status, 401, 'no link, no BOL');
+  assert.ok((await api('GET', `/api/loads/${l.id}/history`)).body.events.some(e => /BOL added for the driver/.test(e.detail)), 'noted on the load');
+  // a second load gets its own BOL, never this one's
+  const l2 = (await api('POST', '/api/loads', { poNumber: 'PBOL-2', podMode: 'paper' })).body.load;
+  await api('POST', `/api/loads/${l2.id}/assign-driver`, { driverId: d.id });
+  const doc2 = await PDFDocument.create(); doc2.addPage([300, 300]); doc2.addPage([300, 300]); const pdf2 = Buffer.from(await doc2.save());
+  assert.equal((await put(l2.id, pdf2, 'BOL two.pdf')).status, 200);
+  assert.equal(Buffer.from(await (await fetch(B + url, { headers: { 'X-Api-Key': tok(d.id) } })).arrayBuffer()).length, pdf.length, 'the first load still has its own');
+  assert.equal(Buffer.from(await (await fetch(B + `/api/drivers/my-loads/${l2.id}/bol.pdf`, { headers: { 'X-Api-Key': tok(d.id) } })).arrayBuffer()).length, pdf2.length);
+  // taken off: gone from the phone
+  assert.equal((await fetch(B + `/api/loads/${l.id}/paper-bol`, { method: 'DELETE', headers: { cookie } })).status, 200);
+  assert.equal((await mine()).paperBolUrl, null);
+  assert.equal((await fetch(B + url, { headers: { 'X-Api-Key': tok(d.id) } })).status, 404);
+  // an ePOD load's BOL is set up for signatures instead
+  const e = (await api('POST', '/api/loads', { poNumber: 'PBOL-E', podMode: 'epod' })).body.load;
+  assert.equal((await put(e.id, pdf)).status, 400);
+  // another company can't put one on our load
+  const brk = await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'brk@test.example', password: PW }) });
+  assert.equal((await fetch(B + `/api/loads/${l.id}/paper-bol`, { method: 'PUT', body: pdf, headers: { cookie: (brk.headers.get('set-cookie') || '').split(';')[0], 'Content-Type': 'application/pdf' } })).status, 404);
+});

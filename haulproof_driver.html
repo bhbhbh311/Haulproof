@@ -1989,7 +1989,8 @@ window.__startApp=function(){
         if(lf.length){ var lfb=document.createElement("div"); lfb.style.cssText="display:flex;flex-wrap:wrap;gap:6px 14px;padding:4px 0 8px;font-size:13px;";
           lfb.innerHTML=lf.map(function(f){ return '<span><span style="color:var(--muted);">'+esc(f.name)+':</span> <b>'+esc(f.value)+'</b></span>'; }).join(""); body.appendChild(lfb); }
         var li=(g.docs.find(function(d){ return d.loadInfo; })||{}).loadInfo||null, liIns=(g.docs.find(function(d){ return d.instructions; })||{}).instructions||"";
-        if(li || liIns){ var lib=document.createElement("div"); body.appendChild(lib); renderLoadInfo(lib, g.key, li, liIns, puAt, signed); }
+        var liBol=(g.docs.find(function(d){ return d.paperBolUrl; })||{}).paperBolUrl||"";
+        if(li || liIns || liBol){ var lib=document.createElement("div"); body.appendChild(lib); renderLoadInfo(lib, g.key, li, liIns, puAt, signed, liBol); }
         function sec(t){ var h=document.createElement("div"); h.className="ldsec"; h.textContent=t; body.appendChild(h); }
         function slot(pad){ var d=document.createElement("div"); d.style.cssText="padding:"+(pad||"2px 0 6px")+";"; body.appendChild(d); return d; }
         if(reup.length){
@@ -2102,18 +2103,26 @@ window.__startApp=function(){
   var _infoOpen={};
   function mapsUrl(q){ return (/iPhone|iPad|iPod/i.test(navigator.userAgent) ? "https://maps.apple.com/?daddr=" : "https://www.google.com/maps/dir/?api=1&destination=")+encodeURIComponent(q); }
   function telHref(p){ var d=String(p||"").replace(/[^\d]/g,""); if(d.length===11&&d[0]==="1") d=d.slice(1); return d.length>=10 ? "tel:+1"+d.slice(0,10) : ""; }
-  function renderLoadInfo(box, key, li, ins, puAt, signed){
+  function renderLoadInfo(box, key, li, ins, puAt, signed, bolUrl){
     var stops=(li&&li.stops)||[], dels=stops.filter(function(s){ return s.type==="delivery"; });
     var next = !puAt ? stops.find(function(s){ return s.type==="pickup"; }) : (dels[Math.min(signed||0, Math.max(0,dels.length-1))]||null);
     var open=!!_infoOpen[key];
     var where=function(s){ return [s.city, s.state].filter(Boolean).join(", "); };
     var when=function(s){ return [s.date, s.time].filter(Boolean).join(" · "); };
-    var summary = next ? ((next.type==="pickup"?"Pickup: ":"Deliver: ")+[next.name, where(next), when(next)].filter(Boolean).join(" · ")) : "Stops, phone numbers and instructions";
+    var summary = next ? ((next.type==="pickup"?"Pickup: ":"Deliver: ")+[next.name, where(next), when(next)].filter(Boolean).join(" · ")) : (bolUrl ? "BOL to show or print" : "Stops, phone numbers and instructions");
     var h='<div class="liHead" role="button" tabindex="0" aria-expanded="'+open+'" style="display:flex;align-items:center;gap:8px;cursor:pointer;">'+
       '<div style="flex:1;min-width:0;"><div style="font-weight:800;font-size:14px;">📋 Load info</div>'+
       (open?'':'<div style="font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(summary)+'</div>')+'</div>'+
       '<span style="font-size:18px;color:var(--muted);">'+(open?"▴":"▾")+'</span></div>';
     if(open){
+      // Paper BOL: the shipping papers dispatch put on the load, to show if stopped, download or print (not signed here)
+      if(bolUrl) h+='<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px;">'+
+        '<div style="font-size:11.5px;font-weight:800;letter-spacing:.03em;color:var(--muted);">BOL (SHIPPING PAPERS)</div>'+
+        '<div style="font-size:12.5px;color:var(--muted);margin:2px 0 8px;">Show it if you\'re stopped. Print it if the shipper doesn\'t hand you one. The receiver signs the paper copy.</div>'+
+        '<div style="display:flex;gap:8px;">'+
+          '<a class="btn ghost sm" id="liBolOpen" style="flex:1;text-align:center;text-decoration:none;" target="_blank" rel="noopener" href="'+esc(bolUrl)+'">📄 Open the BOL</a>'+
+          '<a class="btn ghost sm" style="flex:1;text-align:center;text-decoration:none;" href="'+esc(bolUrl)+'?download=1" download>⬇ Download / print</a>'+
+        '</div></div>';
       var n=0;
       stops.forEach(function(s){
         var isPu=s.type==="pickup", lbl=isPu?"PICKUP":("DELIVERY"+(dels.length>1?(" "+(++n)):""));
@@ -2143,7 +2152,7 @@ window.__startApp=function(){
     }
     box.innerHTML='<div style="border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:2px 0 10px;background:var(--surface,#fff);">'+h+'</div>';
     var hd=box.querySelector(".liHead");
-    function tg(){ _infoOpen[key]=!_infoOpen[key]; renderLoadInfo(box, key, li, ins, puAt, signed); }
+    function tg(){ _infoOpen[key]=!_infoOpen[key]; renderLoadInfo(box, key, li, ins, puAt, signed, bolUrl); }
     hd.addEventListener("click", tg);
     hd.addEventListener("keydown", function(e){ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); tg(); } });
   }
