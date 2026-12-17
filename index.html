@@ -5033,11 +5033,12 @@
     ['pickup', -1, 'Pickup date, newest first'], ['pickup', 1, 'Pickup date, oldest first'],
     ['delivery', -1, 'Delivery date, newest first'],
   ];
+  const LD_DATE_KEYS = new Set(['pickup', 'delivery', 'added']);
   const LD_SORT_NAMES = { po: 'PO #', customer: 'Customer', pickup: 'Pickup', delivery: 'Delivery', carrier: 'Carrier', driver: 'Driver', status: 'Status', added: 'Date added' };
   function ldSortPicker() {
     const cur = (_ldSort.key || '') + ':' + (_ldSort.key ? (_ldSort.dir === -1 ? -1 : 1) : 1);
     const opts = LD_SORT_PICKS.map(([k, d, t]) => [k + ':' + d, t]);
-    if (!opts.some(o => o[0] === cur)) opts.push([cur, (LD_SORT_NAMES[_ldSort.key] || _ldSort.key) + (_ldSort.dir === -1 ? ', Z to A' : ', A to Z')]);
+    if (!opts.some(o => o[0] === cur)) opts.push([cur, (LD_SORT_NAMES[_ldSort.key] || _ldSort.key) + (LD_DATE_KEYS.has(_ldSort.key) ? (_ldSort.dir === -1 ? ', newest first' : ', oldest first') : (_ldSort.dir === -1 ? ', Z to A' : ', A to Z'))]);
     return `<label style="display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;">Sort
       <select id="ldSortPick" style="padding:4px 8px;font-size:13px;width:auto;">${opts.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
   }
@@ -5068,8 +5069,11 @@
   function wireLdSort(box) {
     box.querySelectorAll('.ldSortTh').forEach(th => th.onclick = () => {
       const k = th.dataset.sort;
-      if (_ldSort.key !== k) _ldSort = { key: k, dir: 1 };
-      else if (_ldSort.dir === 1) _ldSort = { key: k, dir: -1 };
+      // Date columns start newest first (today's and the next pickups on top, Brian 12/17); text columns A to Z.
+      // The second click flips it, the third goes back to newest activity first.
+      const first = LD_DATE_KEYS.has(k) ? -1 : 1;
+      if (_ldSort.key !== k) _ldSort = { key: k, dir: first };
+      else if (_ldSort.dir === first) _ldSort = { key: k, dir: -first };
       else _ldSort = { key: '', dir: 1 };
       try { localStorage.setItem('hp_ld_sort', JSON.stringify(_ldSort)); } catch (e) {}
       loadLoads();
