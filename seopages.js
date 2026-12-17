@@ -365,7 +365,7 @@ function head({ title, description, path: p, type, ld }) {
 <link rel="icon" href="/icons/icon-192.png"><meta name="theme-color" content="#1a2f60">
 <meta property="og:type" content="${type || 'website'}"><meta property="og:site_name" content="HaulProof ePOD">
 <meta property="og:url" content="${SITE}${p}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">
-<meta property="og:image" content="${SITE}/icons/share-card.png"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="${SITE}/icons/marketing-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="HaulProof ePOD: signed BOLs and PODs the day of delivery"><meta name="twitter:card" content="summary_large_image">
 ${FONTS}
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`;
 }
@@ -382,7 +382,7 @@ function footer() {
 ${col('HaulProof ePOD for', AUDIENCES)}
 ${col('Guides', GUIDES)}
 <div><b>HaulProof ePOD</b><a href="/">Home</a><a href="/pricing">Pricing</a><a href="/electronic-proof-of-delivery">Electronic proof of delivery</a><a href="/paper-bol">Paper BOL, same day</a><a href="/freight-photos">Pickup &amp; delivery photos</a><a href="/e-sign-bol">Electronic BOL (eBOL)</a><a href="/no-app-for-drivers">No app for drivers</a><a href="/help">Help</a><a href="/request">Request a demo</a><a href="/privacy">Privacy</a><a href="https://www.linkedin.com/company/haulproof-epod" rel="noopener">LinkedIn</a></div>
-</div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p></footer>`;
+</div><p style="margin-top:22px">© 2026 HaulProof ePOD · Electronic proof of delivery for trucking: signed BOLs &amp; PODs on any phone.</p><p style="font-size:13px">HaulProof ePOD is an independent product. It isn&rsquo;t affiliated with HaulProof AI or any other product named HaulProof.</p></footer>`;
 }
 
 const CTA = `<section class="card cta"><h2>See HaulProof ePOD on your own loads</h2><p class="lead">We'll walk you through the driver flow, multi-stop signatures and automatic POD emails.</p><p><a class="btn" href="/request">Request a demo</a></p></section>`;
@@ -500,7 +500,7 @@ function helpTopicPage(t) {
 ${section}
 <h2 style="margin-top:30px">More help topics</h2>${toc}
 ${support}
-<footer>HaulProof ePOD · Electronic proof of delivery for trucking · <a href="/">Home</a> · <a href="/electronic-proof-of-delivery">What is ePOD?</a> · <a href="/guides">Guides</a></footer>
+<footer>HaulProof ePOD · Electronic proof of delivery for trucking · <a href="/">Home</a> · <a href="/electronic-proof-of-delivery">What is ePOD?</a> · <a href="/guides">Guides</a><br><span style="font-size:13px">HaulProof ePOD is an independent product. It isn&rsquo;t affiliated with HaulProof AI or any other product named HaulProof.</span></footer>
 </div></body></html>`;
 }
 
