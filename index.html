@@ -1576,7 +1576,8 @@
         </div>
         <div id="bcResults" style="margin-top:10px;"></div>
       </div>
-      <div id="bcList" style="margin-top:16px;"></div>
+      <input type="search" id="bcFilter" class="listFilter" placeholder="🔍 Search your approved carriers by name, MC#, or DOT#" style="width:100%;box-sizing:border-box;margin-top:16px;">
+      <div id="bcList" style="margin-top:10px;"></div>
     </div>
 
     <!-- CARRIERS ROSTER (customer) — "the carriers you work with", saved from FMCSA and reusable on loads -->
@@ -3363,6 +3364,7 @@
     try { new MutationObserver(function () { if (!busy && inp.value.trim()) apply(); }).observe(box, { childList: true }); } catch (e) {}
   }
   wireListFilter('carFilter', 'carrierList');
+  wireListFilter('bcFilter', 'bcList');   // a broker's Approved carriers list (Brian 12/17)
   wireListFilter('custFilter', 'custList');
   wireListFilter('brFilter', 'brokerList');
   wireListFilter('recvFilter', 'receiverRows');
