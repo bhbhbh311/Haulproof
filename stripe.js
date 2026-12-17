@@ -18,6 +18,8 @@ const API = 'https://api.stripe.com/v1/';
 const key = () => (process.env.STRIPE_SECRET_KEY || '').trim();
 const configured = () => !!key();
 const testMode = () => /^(sk|rk)_test_/.test(key());
+// Publishable key (pk_…, not secret): with it, Stripe's card form opens inside HaulProof instead of on Stripe's site.
+const publishableKey = () => { const k = (process.env.STRIPE_PUBLISHABLE_KEY || '').trim(); return /^pk_(test|live)_/.test(k) && (/^pk_test_/.test(k) === testMode()) ? k : ''; };
 const DAY = 864e5;
 
 db.exec(`CREATE TABLE IF NOT EXISTS stripe_events (id TEXT PRIMARY KEY, type TEXT, receivedAt INTEGER)`);
@@ -111,6 +113,9 @@ async function handleEvent(ev) {
       db.prepare(`UPDATE orgs SET stripeCustomerId = ?, stripeSubscriptionId = ? WHERE id = ?`).run(obj.customer || null, obj.subscription || null, orgId);
       if (obj.subscription && configured()) applySubscription(orgId, await stripe('GET', 'subscriptions/' + obj.subscription));
     }
+  } else if (ev.type === 'checkout.session.completed' && obj.mode === 'setup') {
+    orgId = obj.client_reference_id || (obj.metadata && obj.metadata.orgId);
+    if (orgId && orgOf(orgId)) await useNewCard(orgId, obj); else orgId = null;
   } else if (/^customer\.subscription\.(created|updated|deleted)$/.test(ev.type)) {
     orgId = orgForStripe(obj);
     if (orgId) applySubscription(orgId, obj);
@@ -140,7 +145,7 @@ router.get('/mine', requireAuth, (req, res) => {
   if (!o || ['customer', 'carrier', 'broker'].indexOf(o.kind) < 0 || req.user.role === 'superadmin') return res.json({ applies: false });
   const row = billing.listBilling().find(r => r.orgId === o.id) || {};
   const d = billing.DEFAULTS;
-  res.json({ applies: true, configured: configured(), testMode: testMode(), canManage: isCompanyAdmin(req.user),
+  res.json({ applies: true, configured: configured(), testMode: testMode(), publishableKey: publishableKey() || null, canManage: isCompanyAdmin(req.user),
     plan: row.plan || 'trial', trialEndsAt: row.trialEndsAt || null, trialDaysLeft: row.trialDaysLeft, activeDrivers: row.activeDrivers || 0,
     monthUsd: row.monthUsd || 0, taxUsd: row.taxUsd || 0, customPriceUsd: row.customPrice ? row.customPriceUsd : null, standardPriceUsd: row.standardPriceUsd,
     sponsoredLoads: row.sponsoredLoads || 0, billedThrough: billedThrough(o), overPlan: !!row.overPlan,
@@ -168,16 +173,44 @@ router.post('/checkout', requireAuth, express.json(), async (req, res) => {
     const row = billing.listBilling().find(r => r.orgId === o.id) || {};
     let trialEnd = row.plan === 'trial' && row.trialEndsAt ? row.trialEndsAt : (row.plan === 'sponsored' ? Date.now() + billing.DEFAULTS.trialDays * DAY : null);
     if (trialEnd && trialEnd < Date.now() + 2.1 * DAY) trialEnd = null;
-    const params = { mode: 'subscription', client_reference_id: o.id, line_items: lines, allow_promotion_codes: 'true',
-      success_url: origin(req) + '/app?billing=done', cancel_url: origin(req) + '/app?billing=cancel',
+    // Cards only (Apple Pay and Google Pay still show: they pay with a card). Embedded = the form opens inside HaulProof.
+    const embedded = !!publishableKey() && !!(req.body || {}).embedded;
+    const params = { mode: 'subscription', client_reference_id: o.id, line_items: lines, allow_promotion_codes: 'true', payment_method_types: ['card'],
       metadata: { orgId: o.id }, subscription_data: { metadata: { orgId: o.id, drivers: custom != null ? '' : String(drivers) } } };
+    if (embedded) { params.ui_mode = 'embedded'; params.return_url = origin(req) + '/app?billing=done'; }
+    else { params.success_url = origin(req) + '/app?billing=done'; params.cancel_url = origin(req) + '/app?billing=cancel'; }
     if (trialEnd) params.subscription_data.trial_end = Math.floor(trialEnd / 1000);
     if (o.stripeCustomerId) params.customer = o.stripeCustomerId; else params.customer_email = req.user.email || undefined;
     const s = await stripe('POST', 'checkout/sessions', params);
     db.prepare(`UPDATE orgs SET stripePlanDrivers = ? WHERE id = ?`).run(custom != null ? null : drivers, o.id);
-    res.json({ url: s.url });
+    res.json(embedded ? { clientSecret: s.client_secret, publishableKey: publishableKey() } : { url: s.url });
   } catch (e) { console.error('[stripe] checkout', e.message); res.status(400).json({ error: 'Stripe: ' + e.message }); }
 });
+
+// Change the card inside HaulProof: Stripe's card form (setup mode, nothing is charged) embedded on the plan card.
+// When Stripe says it's done (webhook), the new card becomes the one the plan charges, and an unpaid bill is retried.
+router.post('/card', requireAuth, async (req, res) => {
+  if (!configured() || !publishableKey()) return res.status(400).json({ error: 'Use Manage billing to change your card' });
+  if (!isCompanyAdmin(req.user)) return res.status(403).json({ error: 'Only your company\'s admin can change the card' });
+  const o = orgOf(req.user.orgId);
+  if (!o || !o.stripeCustomerId) return res.status(400).json({ error: 'No payment set up yet' });
+  try {
+    const s = await stripe('POST', 'checkout/sessions', { mode: 'setup', ui_mode: 'embedded', customer: o.stripeCustomerId, currency: 'usd', payment_method_types: ['card'],
+      client_reference_id: o.id, metadata: { orgId: o.id, purpose: 'change_card' }, setup_intent_data: { metadata: { orgId: o.id } }, return_url: origin(req) + '/app?billing=card' });
+    res.json({ clientSecret: s.client_secret, publishableKey: publishableKey() });
+  } catch (e) { console.error('[stripe] card', e.message); res.status(400).json({ error: 'Stripe: ' + e.message }); }
+});
+async function useNewCard(orgId, session) {
+  const o = orgOf(orgId); if (!o || !configured() || !session.setup_intent) return;
+  const si = await stripe('GET', 'setup_intents/' + session.setup_intent);
+  const pm = typeof si.payment_method === 'string' ? si.payment_method : si.payment_method && si.payment_method.id;
+  if (!pm || !o.stripeCustomerId) return;
+  await stripe('POST', 'customers/' + o.stripeCustomerId, { invoice_settings: { default_payment_method: pm } });
+  if (o.stripeSubscriptionId && LIVE.indexOf(o.stripeStatus) >= 0) await stripe('POST', 'subscriptions/' + o.stripeSubscriptionId, { default_payment_method: pm });
+  // A bill that failed on the old card is tried again on the new one.
+  const open = await stripe('GET', 'invoices', { customer: o.stripeCustomerId, status: 'open', limit: 5 });
+  for (const inv of (open.data || [])) { try { await stripe('POST', 'invoices/' + inv.id + '/pay', {}); } catch (e) { console.error('[stripe] retry bill', inv.id, e.message); } }
+}
 
 // Change the card, see past bills or cancel: Stripe's own billing page.
 router.post('/portal', requireAuth, async (req, res) => {
@@ -198,4 +231,4 @@ router.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, 
   catch (e) { console.error('[stripe] webhook', ev.type, e.message); res.status(500).json({ error: 'Could not apply' }); }   // Stripe retries
 });
 
-module.exports = { router, verifySignature, handleEvent, applySubscription, planLines, form, configured, testMode, effectivePct, orgForStripe };
+module.exports = { router, verifySignature, handleEvent, applySubscription, planLines, form, configured, testMode, publishableKey, effectivePct, orgForStripe };

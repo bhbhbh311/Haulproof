@@ -2718,6 +2718,11 @@
   if ($('hqLoc')) $('hqLoc').onchange = loadHqLoads;
   if ($('hqQ')) $('hqQ').addEventListener('input', () => { clearTimeout(_hqTimer); _hqTimer = setTimeout(loadHqLoads, 350); });
 
+  let _planCheckout = null;
+  function loadStripeJs(){
+    if (window.Stripe) return Promise.resolve();
+    return new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/'; sc.onload = ok; sc.onerror = () => bad(new Error('Could not reach Stripe. Check your internet and try again.')); document.head.appendChild(sc); });
+  }
   // Your plan: what the company pays, its trial, and paying online. Stripe's own pages take the card; we never see it.
   const _planBack = new URLSearchParams(location.search).get('billing');   // back from Stripe (read before the address is cleaned up)
   async function loadPlan(){
@@ -2732,6 +2737,7 @@
     if (r.testMode) html += '<div class="aiwarn" style="margin-bottom:10px;">Test mode: payments use Stripe test cards (4242 4242 4242 4242) and no money moves.</div>';
     if (back === 'done') html += '<div style="color:var(--ok);font-weight:700;margin-bottom:10px;">✓ Thanks! Your payment is set up. It can take a minute to show here.</div>';
     if (back === 'cancel') html += '<div class="sub" style="margin-bottom:10px;">Payment wasn\'t finished. Nothing was charged.</div>';
+    if (back === 'card') html += '<div style="color:var(--ok);font-weight:700;margin-bottom:10px;">✓ Your new card is saved. Your plan will use it from now on.</div>';
     const planTxt = r.billedThrough ? 'Billed through <b>' + esc(r.billedThrough) + '</b>'
       : r.plan === 'sponsored' ? '<b>Free</b>: loads a broker or shipper gives you through HaulProof never cost you anything. Your 30-day free trial starts with your first load of your own.'
       : r.plan === 'trial' ? '<b>Free trial</b>' + (r.trialDaysLeft != null ? (r.trialDaysLeft >= 0 ? ' · ' + r.trialDaysLeft + ' day' + (r.trialDaysLeft === 1 ? '' : 's') + ' left (ends ' + dt(r.trialEndsAt) + ')' : ' · ended ' + dt(r.trialEndsAt)) : '')
@@ -2745,7 +2751,8 @@
     if (!r.billedThrough) {
       if (!r.configured) html += '<div class="sub" style="margin:0;">Paying online is coming soon. Until then HaulProof will send you a bill.</div>';
       else if (!r.canManage) html += '<div class="sub" style="margin:0;">Your company\'s admin can set up payment here.</div>';
-      else if (onFile || r.hasCustomer) html += '<button type="button" id="planPortal">Manage billing</button> <span class="sub" style="margin:0 0 0 6px;">Change your card, see past bills, or cancel.</span>'
+      else if (onFile || r.hasCustomer) html += (onFile && r.publishableKey ? '<button type="button" id="planCardBtn">Change card</button> ' : '')
+        + '<button type="button"' + (onFile && r.publishableKey ? ' class="ghost"' : '') + ' id="planPortal">Manage billing</button> <span class="sub" style="margin:0 0 0 6px;">' + (onFile && r.publishableKey ? 'See past bills or cancel.' : 'Change your card, see past bills, or cancel.') + '</span>'
         + (onFile ? '' : '<div style="margin-top:12px;"><button type="button" class="ghost" id="planStartAgain">Start a plan again</button></div>');
       if (r.configured && r.canManage && !onFile) {
         const want = Math.max(5, r.activeDrivers), pick = (r.tiers.find(t => t.drivers >= want) || r.tiers[r.tiers.length - 1]).drivers;
@@ -2757,11 +2764,32 @@
       }
     }
     html += '<div id="planMsg" class="sub" style="margin:8px 0 0;"></div>';
+    // Stripe's card form, shown right here on the plan card (the card number goes to Stripe, never to HaulProof).
+    html += '<div id="planEmbedWrap" class="hide" style="margin-top:12px;"><div id="planEmbed" style="background:#fff;border-radius:12px;padding:6px;min-height:120px;"></div>'
+      + '<button type="button" class="ghost" id="planEmbedClose" style="margin-top:8px;">Close</button></div>';
     box.innerHTML = html;
     const go = async (path, body, btn) => { if (btn) btn.disabled = true; $('planMsg').textContent = 'Opening Stripe…';
       try { const x = await api(path, { method: 'POST', body: JSON.stringify(body || {}) }); location.href = x.url; }
       catch (e) { $('planMsg').textContent = e.message || 'Could not open Stripe'; if (btn) btn.disabled = false; } };
-    if ($('planPay')) $('planPay').onclick = () => go('/api/stripe/checkout', { drivers: $('planDrivers') ? Number($('planDrivers').value) : 5 }, $('planPay'));
+    // With Stripe's publishable key set, the card form opens on this page; without it, on Stripe's own checkout page.
+    const embed = async (path, body, btn) => {
+      if (btn) btn.disabled = true; $('planMsg').textContent = 'Loading the secure card form…';
+      try {
+        const x = await api(path, { method: 'POST', body: JSON.stringify(Object.assign({ embedded: true }, body || {})) });
+        if (x.url) { location.href = x.url; return; }
+        await loadStripeJs();
+        if (_planCheckout) { try { _planCheckout.destroy(); } catch (e) {} _planCheckout = null; }
+        _planCheckout = await window.Stripe(x.publishableKey).initEmbeddedCheckout({ fetchClientSecret: async () => x.clientSecret });
+        $('planEmbedWrap').classList.remove('hide'); _planCheckout.mount('#planEmbed');
+        if ($('planPick')) $('planPick').style.display = 'none';
+        $('planMsg').textContent = '';
+        $('planEmbedWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) { $('planMsg').textContent = e.message || 'Could not load the card form'; if (btn) btn.disabled = false; }
+    };
+    if ($('planEmbedClose')) $('planEmbedClose').onclick = () => { if (_planCheckout) { try { _planCheckout.destroy(); } catch (e) {} _planCheckout = null; } loadPlan(); };
+    const payBody = () => ({ drivers: $('planDrivers') ? Number($('planDrivers').value) : 5 });
+    if ($('planPay')) $('planPay').onclick = () => r.publishableKey ? embed('/api/stripe/checkout', payBody(), $('planPay')) : go('/api/stripe/checkout', payBody(), $('planPay'));
+    if ($('planCardBtn')) $('planCardBtn').onclick = () => embed('/api/stripe/card', {}, $('planCardBtn'));
     if ($('planPortal')) $('planPortal').onclick = () => go('/api/stripe/portal', {}, $('planPortal'));
     if ($('planStartAgain')) $('planStartAgain').onclick = () => { $('planPick').style.display = 'flex'; $('planStartAgain').style.display = 'none'; };
   }
