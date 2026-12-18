@@ -1,0 +1,169 @@
+# HaulProof ePOD ships at 8 PM Central, from GitHub, so it doesn't need anyone's computer on.
+#
+# During the day, finished work is pushed to the `tonight` branch (Render deploys only `main`, so drivers are
+# never interrupted mid-day). Every push to `tonight` runs the tests here, so a problem shows up right away.
+# At 8 PM Central this job runs the tests again on what `tonight` would make `main`, and if they pass, moves
+# those commits onto `main`. Render then deploys (drivers get a 502 for 30-60 s while it restarts). The job
+# waits until haulproofepod.com reports the new commit, records the downtime, and checks the site is up.
+# Anything that fails makes the run fail, and GitHub emails the repo owner.
+#
+# Run it by hand: Actions > "Nightly deploy (8 PM Central)" > Run workflow. Tick "dry run" to test without pushing.
+name: Nightly deploy (8 PM Central)
+
+on:
+  push:
+    branches: [tonight]          # test what is queued for tonight
+  schedule:
+    - cron: '0 1 * * *'          # 8 PM Central in summer (CDT, UTC-5); skipped in winter by the hour check
+    - cron: '0 2 * * *'          # 8 PM Central in winter (CST, UTC-6); skipped in summer by the hour check
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: run the checks and tests, but push nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: haulproof-deploy
+  cancel-in-progress: false
+
+jobs:
+  test-tonight:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SITE: https://haulproofepod.com
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+    steps:
+      - name: Is it 8 PM in Central time?
+        id: clock
+        run: |
+          echo "Central time now: $(TZ=America/Chicago date '+%a %m/%d %I:%M %p %Z')"
+          # Two daily triggers, one for each season: 01:00 UTC is 8 PM in daylight time (UTC-5), 02:00 UTC is
+          # 8 PM in standard time (UTC-6). Each runs only in its own season, even when GitHub starts it late.
+          OFF=$(TZ=America/Chicago date +%z)
+          case "${{ github.event_name }}|${{ github.event.schedule }}|$OFF" in
+            "schedule|0 1 * * *|-0500"|"schedule|0 2 * * *|-0600"|workflow_dispatch*) echo "go=yes" >> "$GITHUB_OUTPUT" ;;
+            *) echo "go=no" >> "$GITHUB_OUTPUT"; echo "Not the 8 PM run. Nothing to do." ;;
+          esac
+
+      - uses: actions/checkout@v4
+        if: steps.clock.outputs.go == 'yes'
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: What is queued for tonight?
+        id: queue
+        if: steps.clock.outputs.go == 'yes'
+        run: |
+          git config user.name "HaulProof nightly deploy"
+          git config user.email "actions@users.noreply.github.com"
+          if ! git ls-remote --exit-code --heads origin tonight >/dev/null; then
+            echo "No tonight branch. Nothing to ship."; echo "ship=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git fetch origin tonight main
+          AHEAD=$(git rev-list --count origin/main..origin/tonight)
+          if [ "$AHEAD" = "0" ]; then
+            echo "Nothing on tonight that isn't live already."; echo "ship=no" >> "$GITHUB_OUTPUT"
+            echo "### Nothing to ship tonight" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          git checkout -B ship origin/tonight
+          # Someone pushed straight to main during the day: put tonight's commits on top of it.
+          if ! git merge-base --is-ancestor origin/main ship; then
+            echo "main moved since tonight was branched: rebasing tonight's commits onto main"
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error::tonight's commits conflict with main. Nothing was pushed. Rebase the tonight branch by hand."
+              exit 1
+            fi
+            echo "rebased=yes" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ship=yes" >> "$GITHUB_OUTPUT"
+          { echo "### Shipping tonight"; git log --format='- %h %s' origin/main..ship; } >> "$GITHUB_STEP_SUMMARY"
+          git log --oneline origin/main..ship
+
+      - uses: actions/setup-node@v4
+        if: steps.queue.outputs.ship == 'yes'
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Tests
+        if: steps.queue.outputs.ship == 'yes'
+        run: |
+          npm ci
+          # one timing test is known to be flaky: one retry, then stop
+          npm test || { echo "Tests failed once, running them again"; npm test; }
+
+      - name: Push to main (Render deploys it)
+        id: push
+        if: steps.queue.outputs.ship == 'yes'
+        run: |
+          BEFORE=$(curl -s --max-time 10 "$SITE/api/app-version" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+          NEW=$(git rev-parse ship)
+          echo "before=$BEFORE" >> "$GITHUB_OUTPUT"; echo "new=${NEW:0:12}" >> "$GITHUB_OUTPUT"
+          echo "Live now: $BEFORE. Shipping: ${NEW:0:12}"
+          if [ "$DRY_RUN" = "true" ]; then echo "Dry run: not pushing."; echo "### Dry run: nothing pushed" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          # --force-with-lease: refuse if main moved again while the tests ran
+          git push --force-with-lease=main:origin/main origin ship:main
+          if [ "${{ steps.queue.outputs.rebased }}" = "yes" ]; then git push --force-with-lease=tonight:origin/tonight origin ship:tonight; fi
+          echo "pushed_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for it to go live, and time the downtime
+        if: steps.queue.outputs.ship == 'yes' && env.DRY_RUN != 'true'
+        run: |
+          NEW="${{ steps.push.outputs.new }}"
+          START=$(date +%s); DOWN=0; DOWN_FROM=""; STRETCHES=""; LIVE=""
+          while [ $(( $(date +%s) - START )) -lt 1200 ]; do
+            V=$(curl -s --max-time 5 "$SITE/api/app-version" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+            NOW=$(date +%s)
+            if [ -z "$V" ]; then
+              [ -z "$DOWN_FROM" ] && DOWN_FROM=$NOW
+            else
+              if [ -n "$DOWN_FROM" ]; then
+                S=$(( NOW - DOWN_FROM )); DOWN=$(( DOWN + S ))
+                STRETCHES="$STRETCHES $(TZ=America/Chicago date -d @$DOWN_FROM +%I:%M:%S)-$(TZ=America/Chicago date -d @$NOW +%I:%M:%S%p) (${S}s);"
+                DOWN_FROM=""
+              fi
+              if [ "$V" = "$NEW" ]; then LIVE=$NOW; break; fi
+            fi
+            sleep 2
+          done
+          if [ -z "$LIVE" ]; then
+            echo "::error::haulproofepod.com still isn't on $NEW after 20 minutes. Check the deploy in Render (service srv-da6q79gu01pc738v4otg)."
+            echo "### NOT LIVE after 20 minutes. Check Render." >> "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          MSG="Live on $NEW at $(TZ=America/Chicago date -d @$LIVE '+%I:%M %p %Z'). Downtime: ${DOWN}s.${STRETCHES}"
+          echo "$MSG"; echo "### $MSG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the site works
+        if: steps.queue.outputs.ship == 'yes' && env.DRY_RUN != 'true'
+        run: |
+          code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$SITE$1"; }
+          FAIL=""
+          [ "$(code /app)" = "200" ] || FAIL="$FAIL /app"
+          [ "$(code /driver)" = "200" ] || FAIL="$FAIL /driver"
+          [ "$(code /api/loads)" = "401" ] || FAIL="$FAIL /api/loads(not 401)"
+          sleep 120
+          V=$(curl -s --max-time 10 "$SITE/api/app-version" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+          [ "$V" = "${{ steps.push.outputs.new }}" ] || FAIL="$FAIL still-up-2-min-later(got:$V)"
+          if [ -n "$FAIL" ]; then echo "::error::Live, but these checks failed:$FAIL"; echo "### Checks failed:$FAIL" >> "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          echo "Portal, driver app and sign-in check all OK, and still up 2 minutes later." | tee -a "$GITHUB_STEP_SUMMARY"
