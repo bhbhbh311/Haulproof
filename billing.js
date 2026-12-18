@@ -90,6 +90,7 @@ try {
     .run(new Date(2026, 11, 29, 23, 59).getTime(), new Date(2026, 9, 31).getTime());
 } catch (e) {}
 
+const OPTIONS = { freeForNow: process.env.HAULPROOF_TRIALS !== 'on' };
 function billingOf(o, now) {
   now = now || Date.now();
   let plan = o.billingPlan || 'trial';
@@ -100,6 +101,10 @@ function billingOf(o, now) {
     if (!o.firstOwnLoadAt) plan = 'sponsored';
     else trialEndsAt = Math.max(o.trialEndsAt || 0, o.firstOwnLoadAt + DEFAULTS.trialDays * DAY);
   }
+  // Free for now (12/18/26, until HaulProof gets traction): every company on a trial — or a sponsored carrier — is Free,
+  // so no trial counts down or "ends" anywhere. Paid and Paused stay as set. The stored trial dates are kept, so
+  // HAULPROOF_TRIALS=on brings the trials back exactly where they were.
+  if (OPTIONS.freeForNow && (plan === 'trial' || plan === 'sponsored')) plan = 'free';
   const custom = o.priceUsd != null;
   const activeDrivers = Number(o.activeDrivers) || 0;
   // Paying by card (Stripe): the bill is the plan they picked, which is what Stripe charges. Running more drivers than
@@ -280,4 +285,4 @@ publicRouter.get('/:code', (req, res) => {
   res.json({ name: o.name });
 });
 
-module.exports = { router, publicRouter, summary, listBilling, billingOf, tierPrice, DEFAULTS, processReferrals, applyCredits, startReferralTimer, referralStats };
+module.exports = { router, publicRouter, summary, listBilling, billingOf, tierPrice, DEFAULTS, OPTIONS, processReferrals, applyCredits, startReferralTimer, referralStats };

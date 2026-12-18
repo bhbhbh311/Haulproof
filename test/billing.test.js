@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hp-billing-'));
+process.env.HAULPROOF_TRIALS = 'on';   // these tests check the trials; 'Free for now' is tested at the end
 const { db } = require('../db');
 require('../aiplace');   // makes the ai_usage table the bill reads
 const { billingOf, tierPrice, listBilling, summary } = require('../billing');
@@ -133,4 +134,21 @@ test('sales tax lands on the bill and the invoice total', () => {
     assert.strictEqual(r.taxUsd, 1.5);
     assert.strictEqual(r.totalUsd, 21.49);
   } finally { delete process.env.HAULPROOF_TAX_STATES; }
+});
+
+test('free for now (trials off): trial companies and sponsored carriers are Free with no trial clock; Paid stays Paid', () => {
+  const { OPTIONS } = require('../billing');
+  OPTIONS.freeForNow = true;
+  try {
+    const ended = billingOf({ kind: 'customer', billingPlan: 'trial', trialEndsAt: NOW - 5 * DAY, activeDrivers: 4 }, NOW);
+    assert.strictEqual(ended.plan, 'free');
+    assert.strictEqual(ended.trialDaysLeft, null);
+    assert.strictEqual(ended.monthUsd, 0);
+    assert.strictEqual(billingOf({ kind: 'customer', createdAt: NOW }, NOW).plan, 'free');
+    assert.strictEqual(billingOf({ kind: 'carrier', billingPlan: 'trial' }, NOW).plan, 'free');
+    assert.strictEqual(billingOf({ kind: 'customer', billingPlan: 'paid', activeDrivers: 2 }, NOW).plan, 'paid');
+    const s = summary();
+    assert.strictEqual(s.onTrial, 0);
+    assert.strictEqual(s.endingSoon.length + s.ended.length, 0);
+  } finally { OPTIONS.freeForNow = false; }
 });

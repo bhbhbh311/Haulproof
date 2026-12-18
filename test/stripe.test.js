@@ -10,6 +10,7 @@ const crypto = require('crypto');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hp-stripe-'));
 delete process.env.STRIPE_SECRET_KEY;
+process.env.HAULPROOF_TRIALS = 'on';
 const { db } = require('../db');
 require('../aiplace');
 const stripe = require('../stripe');
