@@ -1803,6 +1803,13 @@ test('Google: robots.txt lets search engines see only the public pages, and the 
     assert.match(await r2.text(), new RegExp(`<link rel="canonical" href="https://haulproofepod.com${p}">`), p);
   }
   assert.match(await (await fetch(B + '/help/drivers-sign-bol-on-phone')).text(), /Check in at pickup/);   // the Help topic carries help.html's own section
+  // marketing pages share a prospect-facing preview card; the driver card stays for driver links
+  // Google's AI mixed HaulProof ePOD up with HaulProof AI: every marketing page says they aren't affiliated
+  for (const p of ['/', '/electronic-proof-of-delivery', '/for-brokers', '/guides/clean-pod', '/help/dispatchers'])
+    assert.match(await (await fetch(B + p)).text(), /isn.{1,8}t affiliated with HaulProof AI/, p);
+  const mc = await fetch(B + '/icons/marketing-card.png'); assert.equal(mc.status, 200); assert.match(mc.headers.get('content-type'), /png/);
+  for (const p of ['/', '/electronic-proof-of-delivery', '/paper-bol', '/guides', '/help', '/help/dispatchers', '/request'])
+    assert.match(await (await fetch(B + p)).text(), /og:image" content="https:\/\/haulproofepod\.com\/icons\/marketing-card\.png"/, p);
   const img = await fetch(B + '/assets/landing-dashboard.webp'); assert.equal(img.status, 200); assert.match(img.headers.get('content-type'), /webp/);
   for (const p of ['/', '/request', '/help', '/sms', '/sms-terms', '/privacy', '/electronic-proof-of-delivery']) assert.ok(xml.includes(`<loc>https://haulproofepod.com${p}</loc>`), p);
   for (const p of ['/sms', '/sms-terms', '/request', '/help']) assert.equal((await fetch(B + p)).status, 200, p);
