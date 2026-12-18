@@ -4051,7 +4051,9 @@
     const seen = d.linkLastOpenedAt
       ? '<span style="color:var(--ok);font-weight:600;">✓ Opened link ' + esc(fmt(d.linkLastOpenedAt)) + '</span>' + (d.hasPin || !d.pinsOn ? '' : ' <span style="color:var(--muted);">(no PIN yet)</span>')
       : '<span style="color:var(--warn,#d97706);font-weight:600;">Hasn’t opened their link yet</span>';
-    return txt + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>' + lastTextHtml(d);
+    // Text a message: dispatch's own words to the driver (e.g. "English or Spanish?"), from HaulProof's number
+    const msg = (window.__textingOn && d.phone && d.textUrl) ? '<button class="ghost drvTextMsg" type="button" data-url="' + esc(d.textUrl.replace(/text-link$/, 'text-message')) + '" data-who="' + esc(d.name || 'the driver') + '"' + (d.noText ? ' data-notext="' + esc(noTextAsk(d)) + '"' : '') + ' title="Texts ' + esc(fmtPhone(d.phone)) + ' a message you type" style="padding:3px 9px;font-size:11.5px;margin-left:6px;vertical-align:middle;">Text a message</button>' : '';
+    return txt + msg + '<div id="ldDrvSeen" style="font-size:12.5px;margin-top:3px;">' + seen + '</div>' + lastTextHtml(d);
   }
   // Under the driver on the load screen: how HaulProof's last text to them went. A refused text (e.g. their phone company
   // blocks texts from our toll-free number) used to show only in the load's history while the button said "Texted ✓".
@@ -4071,6 +4073,34 @@
     }
     return null;
   }
+  // "Text a message" on the load screen: type the words, HaulProof texts them (your company name first, opt-out last).
+  document.addEventListener('click', async function (e) {
+    const b = e.target.closest && e.target.closest('.drvTextMsg'); if (!b) return;
+    e.preventDefault(); if (b.disabled) return;
+    const who = b.dataset.who || 'the driver';
+    const message = (prompt('Text ' + who + ':\n(Your company name goes first. Keep it short; no rates or pay.)') || '').trim();
+    if (!message) return;
+    let force = false;
+    if (b.dataset.notext) { if (!confirm(b.dataset.notext)) return; force = true; }
+    const label = b.textContent;
+    b.disabled = true; b.textContent = 'Texting…';
+    const send = f => api(b.dataset.url, { method: 'POST', body: JSON.stringify(f ? { message, force: true } : { message }) });
+    try {
+      let r;
+      try { r = await send(force); }
+      catch (err) {
+        if (!/^NO_TEXT:/.test(err.message || '')) throw err;
+        if (!confirm(err.message.replace(/^NO_TEXT:\s*/, '') + '\n\nText them anyway?')) { b.textContent = label; b.disabled = false; return; }
+        r = await send(true);
+      }
+      b.textContent = 'Sent, checking…';
+      const t = r.sid ? await waitForText(r.sid) : null;
+      if (t && t.failed) { b.textContent = 'Not delivered'; alert('HaulProof’s text didn’t reach ' + who + (t.why ? ': ' + t.why : '') + '. Text them from your own phone.'); }
+      else b.textContent = (t && t.delivered) ? 'Delivered ✓' : 'Texted ✓';
+    }
+    catch (err) { b.textContent = 'Failed'; alert(err.message); }
+    setTimeout(function () { b.textContent = label; b.disabled = false; }, 4000);
+  });
   // One handler for every server "Text link" button on the page.
   document.addEventListener('click', async function (e) {
     const b = e.target.closest && e.target.closest('.drvText'); if (!b) return;

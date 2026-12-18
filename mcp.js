@@ -938,6 +938,31 @@ const TOOLS = [
       return { texted: driverLabel(drv), to: r.sentTo, status: r.status };
     } },
 
+  { name: 'text_driver_message', title: 'Text a driver a message',
+    description: 'Texts one of this account’s drivers (or, with carrier, an approved carrier’s driver) a message you write, through Twilio: e.g. asking which language they want, or a change to a stop. The text starts with your company name and ends with how to opt out; replies come back to the office like any reply to our number. Write it in the driver’s language (both English and Spanish when unsure). Up to 600 characters. Never put rates or pay in it. Confirm the words with the user first. ' +
+      'A driver marked do_not_text ASKED NOT TO BE TEXTED: the text is refused; tell the user and send only if they then say to anyway (force: true).',
+    inputSchema: { type: 'object', properties: { driver: str('Driver name, phone, or id from list_drivers'), carrier: str(CARRIER_OPT), message: str('What to text the driver (up to 600 characters)'),
+      force: { type: 'boolean', description: 'Only after the user was told the driver asked not to be texted and still said to send it' } }, required: ['driver', 'message'] },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    run: async (user, a) => {
+      needCompany(user);
+      const message = String(a.message || '').trim();
+      if (!message) throw new ToolError('Write the message to send.');
+      const body = { message }; if (a.force === true) body.force = true;
+      const send = async (path) => {
+        try { return await api(user, 'POST', path, { json: body }); }
+        catch (e) { if (/^NO_TEXT:/.test(e.message || '')) throw new ToolError(e.message.replace(/^NO_TEXT:\s*/, '') + ' Don’t text them unless the user says to anyway; then call again with force: true.'); throw e; }
+      };
+      if (a.carrier) {
+        const car = await resolveCarrier(user, a.carrier), drv = pickDriver(await carrierDrivers(user, car), a.driver);
+        const r = await send('/api/drivers/for-carrier/' + encodeURIComponent(car.id) + '/' + encodeURIComponent(drv.id) + '/text-message');
+        return { texted: driverLabel(drv), carrier: car.name, to: r.sentTo, status: r.status };
+      }
+      const drv = await resolveDriver(user, a.driver);
+      const r = await send('/api/drivers/' + drv.id + '/text-message');
+      return { texted: driverLabel(drv), to: r.sentTo, status: r.status };
+    } },
+
   { name: 'add_drivers', title: 'Add drivers',
     description: 'Adds one or more drivers to this account (same as the portal\'s Drivers → Import), or with carrier, to an approved carrier\'s account (same as Approved carriers → Drivers & logins). A broker (like Callahan) must always pass carrier: its drivers go under the carrier they drive for, never on the broker\'s own list, and HaulProof refuses that. A driver whose name is already on the roster is skipped. Each new driver gets a personal link to open on their phone' + (PINS_ON ? '; they set their own PIN on first use.' : ' (no PIN: it opens straight to their loads).') + ' Confirm the list with the user before adding.',
     inputSchema: { type: 'object', properties: { drivers: { type: 'array', minItems: 1, maxItems: 200, description: 'Drivers to add',
@@ -1568,7 +1593,7 @@ const INSTRUCTIONS = 'HaulProof is an electronic proof-of-delivery system for tr
   'If you are connected as the Master Admin, call whoami first; use list_companies and use_company to pick the company, and always tell the user which company you are working in before creating or changing anything. ' +
   'To let another company (e.g. the plant that ships a customer\'s freight) look up signed BOLs on its own, use share_signed_bols (a view-only login and a rule for which loads); list_bol_shares and change_bol_share manage them. ' +
   'To set up an account in bulk, add_drivers and add_team_logins take a list (add_team_logins emails each new person their link; send_password_link resends one) (e.g. from a spreadsheet the user shares); confirm names, emails and roles first. ' +
-  'A broker adds, changes or texts the drivers and team logins OF ONE OF ITS APPROVED CARRIERS by passing carrier (name, MC # or DOT #) to list_drivers, add_drivers, update_driver, text_driver_link and add_team_logins — never add a carrier’s driver to the broker’s own roster; then assign_driver puts that driver on the load. ' +
+  'A broker adds, changes or texts the drivers and team logins OF ONE OF ITS APPROVED CARRIERS by passing carrier (name, MC # or DOT #) to list_drivers, add_drivers, update_driver, text_driver_link, text_driver_message and add_team_logins — never add a carrier’s driver to the broker’s own roster; then assign_driver puts that driver on the load. ' +
   'Give each load its pickup appointment (create_load / update_load pickup, Central time). check_on_drivers then lists loads whose pickup is close or past and the driver hasn’t tapped “On my way” (or picked up), with phone numbers to call; set_check_on_emails picks who is emailed as loads become due. ' +
   'When a load has a carrier but no driver, use ask_carrier_for_driver with the carrier’s email: the carrier answers with the driver’s name and cell, and HaulProof puts the driver on the load and texts the link (it also sets up the carrier’s admin login if they have none). ' +
   'When a driver uploaded the BOL the receiver already signed on a load he started himself (an extra load with the receiver’s BL # and no customer) instead of the load he was given, follow the fix_stray_signed_bol prompt: file_signed_bol moves it onto the right load as the signed paper BOL with its GPS and emails it. ' +

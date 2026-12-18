@@ -895,6 +895,25 @@ test('Text link: with Twilio set up, the server texts the driver their link from
   assert.equal(smsSent.length, before + 1, 'nothing else was sent');
 });
 
+test('Text a message: dispatch texts a driver its own words (company first, opt-out last); empty, too long, no phone, another company and do-not-text are refused', async () => {
+  const brk = await login('brk@test.example');
+  const drv = id(), bare = id(), quiet = id();
+  db.prepare('INSERT INTO drivers (id, orgId, name, phone, token, active, createdAt) VALUES (?,?,?,?,?,1,?)').run(drv, broker, 'Javi Test', '970-596-3480', 'drv_' + id(), Date.now());
+  db.prepare('INSERT INTO drivers (id, orgId, name, token, active, createdAt) VALUES (?,?,?,?,1,?)').run(bare, broker, 'No Phone Msg', 'drv_' + id(), Date.now());
+  db.prepare("INSERT INTO drivers (id, orgId, name, phone, token, active, noText, createdAt) VALUES (?,?,?,?,?,1,1,?)").run(quiet, broker, 'Quiet Test', '970-596-3481', 'drv_' + id(), Date.now());
+  const before = smsSent.length;
+  const r = await brk('POST', '/api/drivers/' + drv + '/text-message', { message: 'English or Spanish? / ¿Inglés o español?' });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.sentTo, '+19705963480');
+  assert.equal(smsSent[before].body, 'Test Broker LLC: English or Spanish? / ¿Inglés o español?\nReply STOP to opt out.');
+  assert.equal((await brk('POST', '/api/drivers/' + drv + '/text-message', { message: '  ' })).status, 400, 'nothing typed');
+  assert.equal((await brk('POST', '/api/drivers/' + drv + '/text-message', { message: 'x'.repeat(601) })).status, 400, 'too long');
+  assert.match((await brk('POST', '/api/drivers/' + bare + '/text-message', { message: 'hi' })).body.error, /no phone number/);
+  assert.equal((await (await login('ship@test.example'))('POST', '/api/drivers/' + drv + '/text-message', { message: 'hi' })).status, 404, 'another company can’t text our driver');
+  assert.equal((await brk('POST', '/api/drivers/' + quiet + '/text-message', { message: 'hi' })).status, 409, 'asked not to be texted');
+  assert.equal(smsSent.length, before + 1, 'nothing else was sent');
+  assert.equal(require('../drivers').driverMessageSms('ACME', 'Hola', 'es'), 'ACME: Hola\nResponda STOP para no recibir más mensajes.');
+});
+
 test('Driver language: the driver picks Spanish in the app, dispatch sees it, and the link text goes out in Spanish', async () => {
   const brk = await login('brk@test.example');
   const drv = id(), tok = 'drv_' + id();

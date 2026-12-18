@@ -1089,6 +1089,16 @@ router.post('/for-carrier/:carrierId/:driverId/text-link', requireAuth, requireD
   return textDriverLink(req, res, d, g.carrier.name);
 });
 
+// Text the carrier's driver a message dispatch typed (broker view): e.g. "English or Spanish?" (Brian, 12/18/26).
+router.post('/for-carrier/:carrierId/:driverId/text-message', requireAuth, requireDriverManager, async (req, res) => {
+  const g = brokerMayManageCarrier(req, req.params.carrierId);
+  if (!g.ok) return res.status(g.code || 403).json({ code: g.errcode, error: g.error });
+  const d = db.prepare(`SELECT * FROM drivers WHERE id = ? AND orgId = ?`).get(req.params.driverId, req.params.carrierId);
+  if (!d) return res.status(404).json({ error: 'Driver not found' });
+  const me = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(req.user.orgId);
+  return textDriverMessage(req, res, d, me ? me.name : g.carrier.name);
+});
+
 // How a text from "Text link" went: the button asks a few times after sending, so a text the driver's phone company
 // refused shows as "Not delivered" right there instead of "Texted ✓" (it used to land only in the load's history).
 // Readable by whoever sent it or anyone in the sending company.
@@ -1285,6 +1295,41 @@ async function textDriverLink(req, res, d, orgName) {
   }
 }
 
+// Text a driver a message dispatch typed. Starts with who it's from; ends with how to opt out. Replies come back
+// to the office like any reply to our number.
+const MSG_MAX = 600;
+router.post('/:id/text-message', requireAuth, requireDriverManager, async (req, res) => {
+  const d = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(req.params.id);
+  if (!d || !sameOrg(req, d.orgId)) return res.status(404).json({ error: 'Driver not found' });
+  const org = db.prepare(`SELECT name FROM orgs WHERE id = ?`).get(d.orgId);
+  return textDriverMessage(req, res, d, org ? org.name : '');
+});
+function driverMessageSms(orgName, message, lang) {
+  const stop = lang === 'es' ? 'Responda STOP para no recibir más mensajes.' : lang === 'ru' ? 'Ответьте STOP, чтобы отписаться.' : 'Reply STOP to opt out.';
+  return (orgName || 'Dispatch') + ': ' + message + '\n' + stop;
+}
+async function textDriverMessage(req, res, d, orgName) {
+  const T = require('./twilio');
+  const message = String((req.body && req.body.message) || '').replace(/\r/g, '').trim();
+  if (!message) return res.status(400).json({ error: 'Type the message to send' });
+  if (message.length > MSG_MAX) return res.status(400).json({ error: 'Keep the message under ' + MSG_MAX + ' characters' });
+  if (!T.configured()) return res.status(400).json({ code: 'sms_off', error: 'Texting isn’t set up yet. Text them from your phone.' });
+  if (!d.phone) return res.status(400).json({ error: 'This driver has no phone number on file. Add one first.' });
+  if (d.active === 0) return res.status(400).json({ error: 'This driver is turned off' });
+  if (d.noText && !(req.body && req.body.force === true)) return res.status(409).json({ code: 'no_text', noTextNote: d.noTextNote || null, error: noTextMsg(d) });
+  try {
+    const me = String(req.user.email || '');
+    const cur = db.prepare(`SELECT id FROM loads WHERE assignedDriverId = ? ORDER BY createdAt DESC LIMIT 1`).get(d.id);
+    const r = await T.sendText({ to: d.phone, body: driverMessageSms(orgName, message, d.language), orgId: req.user.orgId || null, driverId: d.id, sentBy: me || null,
+      loadId: cur ? cur.id : null, notifyEmail: me && !/^haulproofhelp\+/i.test(me) ? me : (process.env.SUPERADMIN_EMAIL || null), driverName: d.name,
+      callbackBase: require('./invite').originOf(req) });
+    return res.json({ ok: true, sentTo: r.to, status: r.status, sid: r.sid });
+  } catch (e) {
+    if (e instanceof T.SmsError) return res.status(502).json({ error: e.message });
+    console.error('text-message', e); return res.status(500).json({ error: 'The text could not be sent right now' });
+  }
+}
+
 // Remove a driver.
 router.delete('/:id', requireAuth, requireDriverManager, (req, res) => {
   const d = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(req.params.id);
@@ -1296,6 +1341,7 @@ router.delete('/:id', requireAuth, requireDriverManager, (req, res) => {
 module.exports = router;
 module.exports.driverForLogin = driverForLogin;
 module.exports.pinsOn = pinsOn;
+module.exports.driverMessageSms = driverMessageSms;
 module.exports.newDriverToken = newToken;
 module.exports.brokerMayManageCarrier = brokerMayManageCarrier;
 module.exports.driverLinkSms = driverLinkSms;
