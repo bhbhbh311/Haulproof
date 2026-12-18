@@ -126,6 +126,7 @@ function requireAuth(req, res, next) {
     if (!u) return res.status(401).json({ error: 'Connection expired or turned off — connect again' });
     const m = orgMetaOf(u.orgId);
     req.user = { sub: u.id, email: u.email, role: u.role, name: u.name, orgId: u.orgId || null, orgKind: m.kind, orgRoles: m.roles, orgName: m.name, parentId: m.parentId, viaApp: true };
+    if (viewerBlocked(req)) return res.status(403).json({ error: 'This login can only look up signed BOLs.' });
     return next();
   }
   // An expired copy held by the page falls back to the (renewed) cookie.
@@ -140,7 +141,16 @@ function requireAuth(req, res, next) {
       res.cookie('hp_session', jwt.sign(claims, JWT_SECRET, { expiresIn: SESSION_DAYS + 'd' }), { httpOnly: true, sameSite: 'lax', secure: (process.env.PORTAL_URL || '').startsWith('https://'), maxAge: SESSION_MS, path: '/' });
     }
   } catch (e) {}
+  if (viewerBlocked(req)) return res.status(403).json({ error: 'This login can only look up signed BOLs.' });
   next();
+}
+// A view-only login (a company that looks up signed BOLs another company shared with it, docshares.js) only reads:
+// it may change its own password and sign out, nothing else.
+function viewerBlocked(req) {
+  if (!req.user || req.user.role !== 'viewer') return false;
+  if (req.method === 'GET' || req.method === 'HEAD') return false;
+  const p = String(req.originalUrl || req.url || '').split('?')[0];
+  return !(p === '/api/users/change-password' || p.indexOf('/api/auth/') === 0);
 }
 
 // Role helpers.

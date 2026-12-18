@@ -157,6 +157,8 @@ function canAccess(req, doc) {
   if (doc.offeredToOrgId === my && doc.claimStatus === 'offered') return true; // offered to this customer (preview before accepting)
   // A receiver (or its parent company) may view a document that was delivered to it.
   if (doc.receiverId && my && descendantOrgIds(my).includes(doc.receiverId)) return true;
+  // A company the load's owner shared its signed BOLs with (docshares.js rules)
+  if (my && require('./docshares').viewerCanSee(my, doc)) return true;
   return false;
 }
 

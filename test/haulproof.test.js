@@ -2371,3 +2371,57 @@ test('driver load list carries each load\'s pickup and delivery dates, so the ph
   const app = fs.readFileSync(path.join(__dirname, '..', 'haulproof_driver.html'), 'utf8');
   assert.match(app, /function ldDates\(g\)/); assert.match(app, /groups\.sort\(function\(a,b\)\{ if\(a\._sent!==b\._sent\)/);
 });
+
+test('shared signed BOLs: a view-only company sees only signed BOLs on the owner\'s loads that match the rule, only while it is on, and can change nothing', async () => {
+  const brk = await login('brk@test.example'), shp = await login('ship@test.example');
+  const file = path.join(DATA_DIR, 'shared-bol.pdf'); fs.writeFileSync(file, '%PDF-1.4\n% shared\n%%EOF\n');
+  const mkLoad = (owner, po, customer, origin, status) => {
+    const l = id(), p = id();
+    db.prepare(`INSERT INTO loads (id, orgId, poNumber, customer, origin, destination, status, createdAt) VALUES (?,?,?,?,?,'Le Sueur, MN','assigned',?)`).run(l, owner, po, customer, origin, Date.now());
+    db.prepare("INSERT INTO pods (id, orgId, loadId, poNumber, stopNumber, docType, filename, filepath, status, signedAt, uploadedAt, fields) VALUES (?,?,?,?,1,'BOL','b.pdf',?,?,?,?,'[]')").run(p, owner, l, po, file, status, Date.now(), Date.now());
+    return p;
+  };
+  const yes = mkLoad(broker, 'SH-DSM', 'BIMEDA INC', 'Des Moines, IA', 'signed');
+  const otherCity = mkLoad(broker, 'SH-LEX', 'BIMEDA INC', 'Lexington, KY', 'signed');
+  const otherCust = mkLoad(broker, 'SH-OTH', 'SOMEONE ELSE', 'Des Moines, IA', 'signed');
+  const unsigned = mkLoad(broker, 'SH-UNS', 'BIMEDA INC', 'Des Moines, IA', 'prepared');
+  const notOurs = mkLoad(shipper, 'SH-NOT', 'BIMEDA INC', 'Des Moines, IA', 'signed');
+  // a rule needs a customer, pickup or delivery
+  assert.equal((await brk('POST', '/api/doc-shares', { company: 'Diamond Animal Health' })).status, 400);
+  // only admins write rules
+  const made = await brk('POST', '/api/doc-shares', { company: 'Diamond Animal Health', customer: 'bimeda inc', pickup: 'des moines', logins: [{ email: 'ninette@diamond.example', name: 'Ninette' }] });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(made.body.companyCreated, true); assert.equal(made.body.logins[0].emailed, true);
+  assert.equal(made.body.share.documents, 1);
+  const viewerOrg = db.prepare("SELECT * FROM orgs WHERE name = 'Diamond Animal Health'").get();
+  assert.equal(viewerOrg.kind, 'viewer');
+  db.prepare('UPDATE users SET passHash = ?, mustChangePassword = 0 WHERE email = ?').run(require('bcryptjs').hashSync(PW, 4), 'ninette@diamond.example');
+  const view = await login('ninette@diamond.example');
+  const docs = (await view('GET', '/api/doc-shares/documents')).body.results;
+  assert.deepEqual(docs.map(d => d.poNumber), ['SH-DSM']);
+  const fileOf = async (pid) => (await fetch(B + '/api/pods/' + pid + '/file', { headers: { cookie: (await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'ninette@diamond.example', password: PW }) })).headers.get('set-cookie')).split(';')[0] } })).status;
+  assert.equal(await fileOf(yes), 200);
+  for (const p of [otherCity, otherCust, unsigned, notOurs]) assert.equal(await fileOf(p), 404, 'not shared: ' + p);
+  // view-only: no loads of its own, and it can't change anything
+  assert.equal(((await view('GET', '/api/loads')).body.results || []).length, 0);
+  assert.equal((await view('POST', '/api/loads', { poNumber: 'NOPE' })).status, 403);
+  assert.equal((await view('POST', '/api/doc-shares', { company: 'X', customer: 'BIMEDA INC' })).status, 403);
+  // another company can't see or touch the rule
+  assert.equal((await shp('PUT', '/api/doc-shares/' + made.body.share.id, { active: false })).status, 404);
+  assert.equal(((await shp('GET', '/api/doc-shares')).body.shares || []).length, 0);
+  // the connector lists it; turned off, access stops right away
+  const call = mcpToken('brk@test.example');
+  const listed = await call('list_bol_shares', {});
+  assert.equal(listed.err, false, JSON.stringify(listed.out)); assert.equal(listed.out.rules[0].company, 'Diamond Animal Health'); assert.equal(listed.out.rules[0].pickup, 'des moines');
+  const off = await call('change_bol_share', { rule: 'Diamond Animal Health', active: false });
+  assert.equal(off.err, false, JSON.stringify(off.out)); assert.equal(off.out.rule.on, false);
+  assert.equal((await view('GET', '/api/doc-shares/documents')).body.results.length, 0);
+  assert.equal(await fileOf(yes), 404);
+  // a start date after the BOL was signed hides it too
+  await call('change_bol_share', { rule: 'Diamond Animal Health', active: true, from: '2099-01-01' });
+  assert.equal((await view('GET', '/api/doc-shares/documents')).body.results.length, 0);
+  await call('change_bol_share', { rule: 'Diamond Animal Health', from: '' });
+  assert.equal((await view('GET', '/api/doc-shares/documents')).body.results.length, 1);
+  const hist = db.prepare("SELECT detail FROM load_events WHERE orgId = ? AND detail LIKE '%Diamond%'").all(broker).map(e => e.detail).join('\n');
+  assert.match(hist, /Signed BOLs shared with Diamond Animal Health: customer bimeda inc, pickup "des moines"/);
+});

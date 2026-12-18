@@ -417,6 +417,11 @@ async function resolveLoad(user, ref) {
   if (hit.length > 1) throw new ToolError('More than one load matches "' + r + '". Use the load id.');
   return api(user, 'GET', '/api/loads/' + hit[0].id);
 }
+function shareOut(s) {
+  if (!s) return null;
+  return { id: s.id, company: s.company, on: !!s.active, customer: s.customer || 'any', pickup: s.pickup || 'any', delivery: s.delivery || 'any', signed_from: s.from || 'all dates',
+    signed_bols_shared_now: s.documents, logins: (s.logins || []).map(l => ({ email: l.email, name: l.name || null, signed_in: !!l.lastLoginAt })) };
+}
 function loadSummary(l) {
   return { id: l.id, po_number: l.poNumber || null, load_number: l.loadNumber || null, customer: l.customer || null,
     driver: l.driverName || null, truck: l.truck || null, trailer: l.trailer || null, carrier: l.carrierName || null,
@@ -982,6 +987,44 @@ const TOOLS = [
         note: send ? 'Each new person was emailed their own link to choose their password (check "emailed"). Existing emails were skipped; use send_password_link for them.'
                    : 'Send each person their own set-up link privately; it lets them choose their password. Existing emails were skipped.' }; } },
 
+  { name: 'share_signed_bols', title: 'Share signed BOLs with another company',
+    description: 'Gives another company (e.g. the plant that ships the freight, or a customer\'s parent company) a view-only HaulProof login to look up SIGNED BOLs on this company\'s loads that match a rule: the customer on the load, text in the pickup city/shipper, text in the delivery city/receiver, and a signed-on-or-after date (blank parts match any load; at least one of customer, pickup or delivery is needed). They never see unsigned paperwork, rates or anything else, and lose access as soon as the rule is turned off. Creates the view-only company if it is new; each login is emailed a link to choose a password. Admin logins only. Confirm the company, rule and emails with the user first.',
+    inputSchema: { type: 'object', properties: { company: str('Company that gets the view-only login, e.g. "Diamond Animal Health"'), customer: str('Customer on the load, e.g. "BIMEDA INC"'),
+      pickup: str('Text in the pickup city or shipper name, e.g. "Des Moines"'), delivery: str('Text in the delivery city or receiver name'), from: str('Only BOLs signed on or after this date, YYYY-MM-DD'),
+      logins: { type: 'array', maxItems: 25, items: { type: 'object', properties: { email: str('Email'), name: str('Name') }, required: ['email'] } } }, required: ['company'] },
+    run: async (user, a) => { needCompany(user);
+      const r = await api(user, 'POST', '/api/doc-shares', { json: { company: a.company, customer: a.customer, pickup: a.pickup, delivery: a.delivery, from: a.from, logins: a.logins || [] } });
+      return { rule: shareOut(r.share), company_created: !!r.companyCreated, logins: r.logins || [],
+        note: 'Logins with emailed: true were sent a link to choose a password. They see only signed BOLs that match this rule.' }; } },
+
+  { name: 'list_bol_shares', title: 'List who can look up signed BOLs',
+    description: 'Lists the companies this company shares its signed BOLs with: each rule (customer, pickup, delivery, start date), whether it is on, how many signed BOLs it shares now, and the view-only logins.',
+    inputSchema: { type: 'object', properties: {} },
+    run: async (user) => { needCompany(user); return { rules: ((await api(user, 'GET', '/api/doc-shares')).shares || []).map(shareOut) }; } },
+
+  { name: 'change_bol_share', title: 'Change who can look up signed BOLs',
+    description: 'Changes one signed-BOL sharing rule (see list_bol_shares): turn it on or off, change its customer/pickup/delivery/start date ("" clears one), add view-only logins (each emailed a password link), remove a login, or delete the rule. Confirm with the user first.',
+    inputSchema: { type: 'object', properties: { rule: str('Rule id, or the company name when it has one rule'), active: { type: 'boolean', description: 'false = turn off (access stops right away), true = on' },
+      customer: str('New customer ("" = any)'), pickup: str('New pickup text ("" = any)'), delivery: str('New delivery text ("" = any)'), from: str('New start date YYYY-MM-DD ("" = all)'),
+      add_logins: { type: 'array', maxItems: 25, items: { type: 'object', properties: { email: str('Email'), name: str('Name') }, required: ['email'] } },
+      remove_login: str('Email of a view-only login to remove'), delete: { type: 'boolean', description: 'true = delete the rule' } }, required: ['rule'] },
+    run: async (user, a) => { needCompany(user);
+      const all = (await api(user, 'GET', '/api/doc-shares')).shares || [];
+      const ref = String(a.rule || '').trim();
+      let s = all.find(x => x.id === ref);
+      if (!s) { const hit = all.filter(x => norm(x.company) === norm(ref)); if (hit.length > 1) throw new ToolError(ref + ' has ' + hit.length + ' rules. Pass the rule id from list_bol_shares.'); s = hit[0]; }
+      if (!s) throw new ToolError('No sharing rule for "' + ref + '". See list_bol_shares.');
+      if (a.delete) { await api(user, 'DELETE', '/api/doc-shares/' + s.id); return { deleted: true, company: s.company }; }
+      const body = {}; ['active', 'customer', 'pickup', 'delivery', 'from'].forEach(k => { if (a[k] !== undefined) body[k] = a[k]; });
+      let out = { rule: shareOut(s) };
+      if (Object.keys(body).length) out.rule = shareOut((await api(user, 'PUT', '/api/doc-shares/' + s.id, { json: body })).share);
+      if (a.add_logins && a.add_logins.length) { const r = await api(user, 'POST', '/api/doc-shares/' + s.id + '/logins', { json: { logins: a.add_logins } }); out.logins_added = r.logins; out.rule = shareOut(r.share); }
+      if (a.remove_login) { const l = (out.rule.logins || []).find(x => norm(x.email) === norm(a.remove_login));
+        if (!l) throw new ToolError(a.remove_login + ' is not one of ' + s.company + '\'s view-only logins.');
+        await api(user, 'DELETE', '/api/doc-shares/' + s.id + '/logins/' + l.id); out.login_removed = l.email;
+        out.rule = shareOut(((await api(user, 'GET', '/api/doc-shares')).shares || []).find(x => x.id === s.id) || s); }
+      return out; } },
+
   { name: 'send_password_link', title: 'Send a password link',
     description: 'Emails someone who already has a login on this account a link to choose their password (same as Team → Send password link). Use it for people added earlier who never got their link, or who forgot their password. Their current password keeps working until they use it. Confirm with the user first.',
     inputSchema: { type: 'object', properties: { login: str('Their email or name'), email_it: { type: 'boolean', description: 'Email the link to them (default true). false = only return the link, to text it yourself.' } }, required: ['login'] },
@@ -1523,6 +1566,7 @@ const INSTRUCTIONS = 'HaulProof is an electronic proof-of-delivery system for tr
   'Assigning a driver sends the load to their phone, so confirm the driver with the user when unsure. A broker puts one of its approved carriers on a load with create_load or assign_carrier (carrier = name, MC # or DOT #); after that, assign_driver can pick that carrier’s drivers (list_carriers shows them). ' +
   'For "what needs my attention" use needs_attention. To send a customer their signed POD or resend failed emails use send_signed_copy (confirm addresses first). For billing, get_signed_documents lists signed PDFs with 7-day download links. ' +
   'If you are connected as the Master Admin, call whoami first; use list_companies and use_company to pick the company, and always tell the user which company you are working in before creating or changing anything. ' +
+  'To let another company (e.g. the plant that ships a customer\'s freight) look up signed BOLs on its own, use share_signed_bols (a view-only login and a rule for which loads); list_bol_shares and change_bol_share manage them. ' +
   'To set up an account in bulk, add_drivers and add_team_logins take a list (add_team_logins emails each new person their link; send_password_link resends one) (e.g. from a spreadsheet the user shares); confirm names, emails and roles first. ' +
   'A broker adds, changes or texts the drivers and team logins OF ONE OF ITS APPROVED CARRIERS by passing carrier (name, MC # or DOT #) to list_drivers, add_drivers, update_driver, text_driver_link and add_team_logins — never add a carrier’s driver to the broker’s own roster; then assign_driver puts that driver on the load. ' +
   'Give each load its pickup appointment (create_load / update_load pickup, Central time). check_on_drivers then lists loads whose pickup is close or past and the driver hasn’t tapped “On my way” (or picked up), with phone numbers to call; set_check_on_emails picks who is emailed as loads become due. ' +

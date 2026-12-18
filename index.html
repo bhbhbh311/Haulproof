@@ -1689,6 +1689,18 @@
       </table>
     </div>
 
+    <!-- SIGNED BOLs SHARED WITH US (view-only companies; docshares.js) -->
+    <div class="card hide" id="sharedDocsCard">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div><h1 style="margin-bottom:0;">Signed BOLs</h1><p class="sub" style="margin-bottom:0;">Signed bills of lading your shipping partners shared with you. Search by PO #, load #, city or customer.</p></div>
+        <div style="display:flex;gap:8px;align-items:center;"><input id="sdSearch" placeholder="PO #, load # or city" style="max-width:220px;"><button class="ghost" id="sdRefresh" type="button">Search</button></div>
+      </div>
+      <table style="margin-top:12px;">
+        <thead><tr><th class="mono">PO #</th><th class="mono">Load #</th><th>Customer</th><th>Pickup</th><th>Delivery</th><th>Signed</th><th></th></tr></thead>
+        <tbody id="sdRows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
+      </table>
+    </div>
+
     <!-- RECEIVERS management (super-admin) -->
     <div class="card hide" id="receiversCard">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
@@ -1732,6 +1744,33 @@
       </div>
       <input type="search" id="mcSearch" class="listFilter" placeholder="🔍 Search customers by name, MC#, DOT# or contact" autocomplete="off" style="margin-top:14px;">
       <div id="myCustomerRows" style="margin-top:12px;"><div class="empty">Loading…</div></div>
+    </div>
+
+    <!-- WHO ELSE CAN LOOK UP OUR SIGNED BOLs (admins; docshares.js) -->
+    <div class="card hide" id="docSharesCard">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div><h1 style="margin-bottom:0;">Who else can look up your signed BOLs</h1><p class="sub" style="margin-bottom:0;max-width:720px;">Give another company (the plant that ships the freight, a customer's parent company) a view-only login. They see only <b>signed</b> BOLs on your loads that match a rule: never unsigned paperwork, rates or anything else, and only while the rule is on.</p></div>
+        <button id="dsAddBtn" type="button">＋ Share signed BOLs</button>
+      </div>
+      <div id="dsForm" class="hide" style="border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:14px;">
+        <div class="row" style="grid-template-columns:1fr 1fr;gap:10px;">
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Company that gets the login <span style="color:var(--bad);font-weight:400;">*required</span></label><input id="dsCompany" placeholder="e.g. Diamond Animal Health" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Customer on the load</label><input id="dsCustomer" list="dsCustList" placeholder="e.g. BIMEDA INC" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"><datalist id="dsCustList"></datalist></div>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px;">
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Pickup city or shipper has</label><input id="dsPickup" placeholder="e.g. Des Moines" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Delivery city or receiver has</label><input id="dsDelivery" placeholder="blank = any delivery" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Signed on or after</label><input id="dsFrom" type="date" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Their login: email</label><input id="dsEmail" type="email" placeholder="optional, add later too" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+          <div><label style="font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em;">Name</label><input id="dsName" autocomplete="off" style="width:100%;box-sizing:border-box;margin:4px 0 0;"></div>
+        </div>
+        <p class="sub" style="margin:10px 0 0;">A rule needs a customer, a pickup or a delivery. Blank parts match any load. The new login is emailed a link to choose a password.</p>
+        <div class="err" id="dsMsg"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;"><button id="dsSave" type="button">Save rule</button><button class="ghost" id="dsCancel" type="button">Cancel</button></div>
+      </div>
+      <div id="dsRows" style="margin-top:12px;"><div class="empty">Loading…</div></div>
     </div>
 
     <!-- Add / find / edit a customer in YOUR list (with duplicate check) — top-level so it overlays any tab -->
@@ -2274,11 +2313,11 @@
     try { maybeShowHelpBanner(u); } catch(e){}
     refreshOrgFields();   // make sure the Simple-mode field flags are current regardless of how we signed in
     const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
-    const kinds = u.role === 'superadmin' ? 'Master Admin' : (((u.orgRoles && u.orgRoles.length) ? u.orgRoles : (u.orgKind ? [u.orgKind] : [])).map(cap).join(' · ') || 'User');
+    const kinds = u.role === 'superadmin' ? 'Master Admin' : (((u.orgRoles && u.orgRoles.length) ? u.orgRoles : (u.orgKind ? [u.orgKind] : [])).map(r => r === 'viewer' ? 'View only' : cap(r)).join(' · ') || 'User');
     $('who').innerHTML = `<span class="uname">${esc(user.name||user.email)}</span>`
       + (user.orgName ? ` <span class="orgname">${esc(user.orgName)}</span>` : '')
       + ` <span class="rolebadge">${esc(kinds)}</span>`
-      + (u.role !== 'superadmin' && u.role ? ` <span class="rolebadge alt">${esc(cap(u.role))}</span>` : '')
+      + (u.role !== 'superadmin' && u.role && u.role !== 'viewer' ? ` <span class="rolebadge alt">${esc(cap(u.role))}</span>` : '')
       + (user.betaAccess ? ` <label id="betaToggleWrap" title="Show the sections that aren't rolled out to regular users yet" style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap;"><input type="checkbox" id="betaToggle" style="width:14px;height:14px;margin:0;cursor:pointer;"> Show all sections</label>` : '')
       + ` <a href="/help" target="_blank" rel="noopener" class="ghost" style="text-decoration:none;">Help</a>`
       + ` <button class="ghost" id="reportBtn" type="button" title="Report a problem">⚠ Report a problem</button>`
@@ -2298,12 +2337,16 @@
     const SUPER_CARDS = ['superHomeCard','billingCard','statsCard','aiUsageCard','optoutsCard','customersCard','carriersCard','brokersCard','okListCard','custManageCard','requestsCard'];
     show('inviteCard', true); loadInviteLink();   // everyone can share the request link
     const roles = (u.orgRoles && u.orgRoles.length) ? u.orgRoles : (u.orgKind ? [u.orgKind] : []);
-    const pureReceiver = u.role !== 'superadmin' && roles.indexOf('receiver') > -1 && !['customer','carrier','broker'].some(r => roles.indexOf(r) > -1);
+    // A view-only company (docshares.js): its logins only look up the signed BOLs shared with it.
+    const pureViewer = u.role !== 'superadmin' && (u.role === 'viewer' || roles.indexOf('viewer') > -1) && !['customer','carrier','broker','receiver'].some(r => roles.indexOf(r) > -1);
+    const pureReceiver = pureViewer || (u.role !== 'superadmin' && roles.indexOf('receiver') > -1 && !['customer','carrier','broker'].some(r => roles.indexOf(r) > -1));
+    if (pureViewer) show('inviteCard', false);
     if (pureReceiver) {
-      // A receiver-only login: nothing but the documents delivered to them.
+      // A receiver-only login: nothing but the documents delivered to them. A view-only login: the signed BOLs shared with it.
       SUPER_CARDS.forEach(id => show(id, false));
       CUSTOMER_CARDS.concat(['receiversCard']).forEach(id => show(id, false));
-      show('receivedCard', true); loadReceived();
+      if (pureViewer) { show('sharedDocsCard', true); loadSharedDocs(); }
+      else { show('receivedCard', true); loadReceived(); }
     } else if (u.role === 'superadmin') {
       show('superHomeCard', true); loadSuperHome();
       show('billingCard', true); loadBilling();
@@ -2377,6 +2420,8 @@
       show('myCustomersCard', true);
       loadMyCustomersTab();
     }
+    // Admins choose which other companies may look up their signed BOLs (and on which loads).
+    if (!pureReceiver && u.role === 'admin' && ['customer','carrier','broker'].some(r => roles.indexOf(r) > -1)) { show('docSharesCard', true); loadDocShares(); }
     // Settings tab: lift the account toggles (Simplify + Brokers) out of the Team-logins card into their own
     // Settings card, and show that card to the same admins who manage the account. The toggle inputs keep their
     // ids, so renderFieldToggles() (run by loadUsers) still populates them wherever they live.
@@ -2389,12 +2434,12 @@
         && ['customer','carrier','broker'].some(function(r){ return roles.indexOf(r) > -1; });
       show('settingsCard', !!_canManageAcct);
       // Anyone with a company login can connect an AI app (it acts as them), so this card isn't admin-only.
-      show('aiConnCard', u.role !== 'superadmin' && !!u.orgId);
-      show('aiCreditCard', u.role !== 'superadmin' && !!u.orgId);
+      show('aiConnCard', u.role !== 'superadmin' && !!u.orgId && !pureViewer);
+      show('aiCreditCard', u.role !== 'superadmin' && !!u.orgId && !pureViewer);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadReferral(); else show('referCard', false);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadPlan(); else show('planCard', false);
       if (u.role !== 'superadmin' && !!u.orgId && !pureReceiver) loadHq(true);
-      if (u.role !== 'superadmin' && !!u.orgId) loadAiPromo(); else show('aiPromoCard', false);
+      if (u.role !== 'superadmin' && !!u.orgId && !pureViewer) loadAiPromo(); else show('aiPromoCard', false);
     } catch(e){}
     show('homeCard', !pureReceiver && u.role !== 'superadmin' && !!$('loadsCard') && !$('loadsCard').classList.contains('hide'));
     buildTabs();
@@ -2517,7 +2562,8 @@
     { key:'approvedcarriers', label:'Approved carriers', cards:['brokerCarriersCard'] },
     { key:'team',      label:'Team logins', cards:['teamCard'] },
     { key:'settings',  label:'Settings',   cards:['planCard','referCard','settingsCard','aiCreditCard','aiConnCard'] },
-    { key:'mycustomers', label:'Customers', cards:['myCustomersCard'] },
+    { key:'mycustomers', label:'Customers', cards:['myCustomersCard','docSharesCard'] },
+    { key:'shared',    label:'Signed BOLs', cards:['sharedDocsCard'] },
     // Super-admin management: each company type is its own top tab (click straight to what you want),
     // and the drill-in "Manage" view (custManageCard) lives in whichever of them you opened it from.
     { key:'dashboard', label:'Dashboard',   cards:['superHomeCard','billingCard','statsCard','allLoginsCard','aiUsageCard','optoutsCard'] },
@@ -2578,7 +2624,7 @@
     if(shown.length){ var def = (_prev && shown.some(function(t){return t.key===_prev;})) ? _prev : shown.some(function(t){return t.key==='home';}) ? 'home' : shown.some(function(t){return t.key==='documents';}) ? 'documents' : shown[0].key; selectTab(def); }
   }
   // Side-menu headings and icons.
-  var TAB_GROUP = { home:'Dispatch', hq:'Dispatch', documents:'Dispatch', received:'Dispatch',
+  var TAB_GROUP = { home:'Dispatch', hq:'Dispatch', documents:'Dispatch', received:'Dispatch', shared:'Dispatch',
     drivers:'People', custcarriers:'People', approvedcarriers:'People', mycustomers:'People', team:'People',
     dashboard:'Master admin', customers:'Master admin', carriers:'Master admin', brokers:'Master admin', receivers:'Master admin', requests:'Master admin',
     settings:'Account' };
@@ -10133,6 +10179,67 @@
     } catch(e){ box.innerHTML = '<tr><td colspan="5" class="empty">Could not load documents.</td></tr>'; }
   }
   if ($('recvRefresh')) $('recvRefresh').onclick = loadReceived;
+  // ---- View-only company: the signed BOLs shared with it (docshares.js) ----
+  async function loadSharedDocs(){
+    const box = $('sdRows'); if (!box) return;
+    const q = ($('sdSearch') && $('sdSearch').value.trim()) || '';
+    box.innerHTML = '<tr><td colspan="7" class="empty">Loading…</td></tr>';
+    try {
+      const d = await api('/api/doc-shares/documents' + (q ? ('?q=' + encodeURIComponent(q)) : ''));
+      const rows = d.results || [];
+      if (!rows.length){ box.innerHTML = '<tr><td colspan="7" class="empty">' + (q ? 'No signed BOLs match “' + esc(q) + '”.' : 'No signed BOLs shared with you yet.') + '</td></tr>'; return; }
+      box.innerHTML = rows.map(r => `<tr><td class="mono">${esc(r.poNumber||'')}</td><td class="mono">${esc(r.loadNumber||'')}</td><td>${esc(r.customer||'')}</td><td>${esc(r.pickup||'')}</td><td>${esc(r.delivery||'')}</td><td>${r.signedAt?new Date(r.signedAt).toLocaleDateString():''}</td><td><a href="${r.fileUrl}" target="_blank" rel="noopener">View</a></td></tr>`).join('');
+    } catch(e){ box.innerHTML = '<tr><td colspan="7" class="empty">Could not load the signed BOLs.</td></tr>'; }
+  }
+  if ($('sdRefresh')) $('sdRefresh').onclick = loadSharedDocs;
+  if ($('sdSearch')) $('sdSearch').addEventListener('keydown', e => { if (e.key === 'Enter') loadSharedDocs(); });
+  // ---- Owner admins: who else may look up our signed BOLs, and on which loads ----
+  async function loadDocShares(){
+    const box = $('dsRows'); if (!box) return;
+    try {
+      const d = await api('/api/doc-shares');
+      const list = d.shares || [];
+      if (!list.length){ box.innerHTML = '<div class="empty">No other company can look up your signed BOLs. Use “Share signed BOLs” to give one a view-only login.</div>'; return; }
+      box.innerHTML = list.map(s => {
+        const rule = [s.customer ? 'Customer <b>' + esc(s.customer) + '</b>' : 'Any customer', s.pickup ? 'pickup has <b>' + esc(s.pickup) + '</b>' : 'any pickup',
+          s.delivery ? 'delivery has <b>' + esc(s.delivery) + '</b>' : 'any delivery', s.from ? 'signed on/after <b>' + esc(s.from) + '</b>' : ''].filter(Boolean).join(' · ');
+        const logins = s.logins.length ? s.logins.map(l => '<span class="chip" style="margin:2px 4px 2px 0;">' + esc(l.name ? l.name + ' · ' + l.email : l.email) + (l.lastLoginAt ? '' : ' (not signed in yet)') + ' <a href="#" class="dsDelLogin" data-id="' + s.id + '" data-u="' + l.id + '" title="Remove this login" style="color:var(--bad);text-decoration:none;">✕</a></span>').join('') : '<span class="sub">No logins yet</span>';
+        return '<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;' + (s.active ? '' : 'opacity:.6;') + '">'
+          + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;"><div style="font-weight:700;font-size:15px;">' + esc(s.company || '') + ' ' + (s.active ? '<span class="chip signed">On</span>' : '<span class="chip received">Off</span>') + '</div>'
+          + '<div style="display:flex;gap:6px;"><button class="ghost dsToggle" data-id="' + s.id + '" data-on="' + (s.active ? 1 : 0) + '" type="button" style="padding:4px 10px;font-size:12px;">' + (s.active ? 'Turn off' : 'Turn on') + '</button><button class="ghost dsDel" data-id="' + s.id + '" type="button" style="padding:4px 10px;font-size:12px;color:var(--bad);">Remove</button></div></div>'
+          + '<div style="margin-top:6px;font-size:13px;">' + rule + ' · <span class="sub">' + (s.active ? s.documents + ' signed BOL' + (s.documents === 1 ? '' : 's') + ' shared now' : 'nothing shared while off') + '</span></div>'
+          + '<div style="margin-top:8px;font-size:13px;">' + logins + '</div>'
+          + '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;"><input class="dsLEmail" type="email" placeholder="Add a login: email" style="max-width:240px;"><input class="dsLName" placeholder="Name" style="max-width:160px;"><button class="ghost dsAddLogin" data-id="' + s.id + '" type="button" style="padding:4px 10px;font-size:12px;">＋ Add login</button></div></div>';
+      }).join('');
+      box.querySelectorAll('.dsToggle').forEach(b => b.onclick = async () => { try { await api('/api/doc-shares/' + b.dataset.id, { method:'PUT', body: JSON.stringify({ active: b.dataset.on !== '1' }) }); loadDocShares(); } catch(e){ alert(e.message); } });
+      box.querySelectorAll('.dsDel').forEach(b => b.onclick = async () => { if (!confirm('Remove this rule? That company stops seeing these signed BOLs right away.')) return; try { await api('/api/doc-shares/' + b.dataset.id, { method:'DELETE' }); loadDocShares(); } catch(e){ alert(e.message); } });
+      box.querySelectorAll('.dsDelLogin').forEach(a => a.onclick = async (ev) => { ev.preventDefault(); if (!confirm('Remove this login?')) return; try { await api('/api/doc-shares/' + a.dataset.id + '/logins/' + a.dataset.u, { method:'DELETE' }); loadDocShares(); } catch(e){ alert(e.message); } });
+      box.querySelectorAll('.dsAddLogin').forEach(b => b.onclick = async () => {
+        const wrap = b.parentNode, email = wrap.querySelector('.dsLEmail').value.trim(), name = wrap.querySelector('.dsLName').value.trim();
+        if (!email) { wrap.querySelector('.dsLEmail').focus(); return; }
+        try { const r = await api('/api/doc-shares/' + b.dataset.id + '/logins', { method:'POST', body: JSON.stringify({ logins: [{ email, name }] }) });
+          const l = (r.logins || [])[0] || {}; if (l.error) alert(email + ': ' + l.error); else alert(email + ' was emailed a link to choose a password.'); loadDocShares(); } catch(e){ alert(e.message); } });
+    } catch(e){ box.innerHTML = '<div class="empty">Could not load the sharing rules.</div>'; }
+  }
+  if ($('dsAddBtn')) $('dsAddBtn').onclick = async () => {
+    $('dsForm').classList.remove('hide'); $('dsMsg').textContent = ''; $('dsCompany').focus();
+    try { const d = await api('/api/customers'); $('dsCustList').innerHTML = (d.customers || []).map(c => '<option value="' + esc(c.name) + '">').join(''); } catch(e){}
+  };
+  if ($('dsCancel')) $('dsCancel').onclick = () => $('dsForm').classList.add('hide');
+  if ($('dsSave')) $('dsSave').onclick = async () => {
+    const m = $('dsMsg'); m.style.color = ''; m.textContent = '';
+    const email = $('dsEmail').value.trim();
+    const body = { company: $('dsCompany').value.trim(), customer: $('dsCustomer').value.trim(), pickup: $('dsPickup').value.trim(), delivery: $('dsDelivery').value.trim(), from: $('dsFrom').value,
+      logins: email ? [{ email, name: $('dsName').value.trim() }] : [] };
+    if (!body.company) { m.textContent = 'Name the company that gets the login.'; return; }
+    try { const r = await api('/api/doc-shares', { method:'POST', body: JSON.stringify(body) });
+      const bad = (r.logins || []).filter(l => l.error);
+      ['dsCompany','dsCustomer','dsPickup','dsDelivery','dsFrom','dsEmail','dsName'].forEach(id => $(id).value = '');
+      $('dsForm').classList.add('hide'); loadDocShares();
+      if (bad.length) alert('Rule saved, but ' + bad.map(l => l.email + ': ' + l.error).join('; '));
+      else if ((r.logins || []).length) alert('Rule saved. ' + r.logins[0].email + ' was emailed a link to choose a password.');
+    } catch(e){ m.textContent = e.message; }
+  };
   if ($('recvSearch')) $('recvSearch').addEventListener('keydown', e => { if (e.key === 'Enter') loadReceived(); });
 
   // ---- Add / find receiver (dedupe against the global registry, then link to this customer) ----

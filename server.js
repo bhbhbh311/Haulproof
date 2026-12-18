@@ -312,6 +312,7 @@ app.use('/api/carriers', carriersRouter);
 app.use('/api/brokers', brokersRouter);
 app.use('/api/requests', requestsRouter);
 app.use('/api/receivers', receiversRouter);
+app.use('/api/doc-shares', require('./docshares').router);   // signed BOLs shared with a view-only company, and the owner's rules
 app.use('/api/customers', customersRouter);
 app.use('/api/trash', trashRouter);
 app.use('/api/backup', require('./backup').router);
