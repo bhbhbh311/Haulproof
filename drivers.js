@@ -515,6 +515,31 @@ router.get('/my-loads', (req, res) => {
   res.json({ loads, uiFlags, labels, fixHours: FIX_HOURS });
 });
 
+// "Done loads" folder at the bottom of the driver app: this driver's finished loads (every stop's signed BOL is in,
+// whoever filed it — the driver or the office), so a load that dropped off "Your loads" can still be found
+// (Daniel, PRS 12/18: "he doesn't see the loads he did earlier this week"). Read-only; last 60 days, newest first.
+router.get('/done-loads', (req, res) => {
+  const r = resolveKey(req);
+  if (!r || !r.driver) return res.json({ loads: [] });
+  const since = Date.now() - 60 * 86400e3, fixCut = Date.now() - FIX_HOURS * 3600e3;
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT l.id, l.poNumber, l.loadNumber, l.origin, l.destination, l.pickupAt, l.deliveryDate, l.podMode, l.pickedUpAt,
+        (SELECT COUNT(*) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed')) AS signedN,
+        (SELECT MAX(p.uploadedAt) FROM pods p WHERE p.loadId = l.id AND p.status IN ('signed','emailed')) AS doneAt,
+        (SELECT MAX(p.uploadedAt) FROM pods p WHERE p.loadId = l.id AND p.paperSigned = 1 AND p.status IN ('signed','emailed')) AS paperAt,
+        CASE WHEN l.podMode = 'paper' THEN COALESCE(l.paperStops, 1) ELSE 1 END AS needN
+      FROM loads l WHERE l.assignedDriverId = ? AND COALESCE(l.createdAt, 0) > ?
+      ORDER BY l.createdAt DESC LIMIT 200`).all(r.driver.id, since)
+      // finished, and no longer on "Your loads" (a paper load stays there FIX_HOURS so a page can be retaken)
+      .filter(l => l.signedN >= l.needN && !(l.podMode === 'paper' && l.paperAt && l.paperAt > fixCut));
+  } catch (e) { rows = []; }
+  rows.sort((a, b) => (b.pickupAt || b.doneAt || 0) - (a.pickupAt || a.doneAt || 0));
+  res.json({ loads: rows.slice(0, 60).map(l => ({ loadId: l.id, poNumber: l.poNumber, loadNumber: l.loadNumber, origin: l.origin || null,
+    destination: l.destination || null, pickupAt: l.pickupAt || null, deliveryDate: l.deliveryDate || null, podMode: l.podMode || null,
+    pickedUpAt: l.pickedUpAt || null, doneAt: l.doneAt || null })) });
+});
+
 // Driver taps "Pickup complete" — stamp the load with a GPS + timestamp pickup event. No signature: this is a
 // lightweight "I've got the freight / I'm rolling" status so dispatch can see where the driver is on the load.
 // Re-tapping just refreshes the time/location (idempotent).

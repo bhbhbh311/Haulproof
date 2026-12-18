@@ -151,6 +151,23 @@ test('Remove driver takes the load off the driver\'s phone and clears driver, tr
   assert.equal((await api('POST', `/api/loads/${l.id}/remove-driver`, {})).status, 400, 'nothing left to remove');
 });
 
+test('Done loads folder: a finished load (BOL filed by the office) leaves "Your loads" and is listed under Done loads', async () => {
+  const api = await login('ship@test.example');
+  const d = (await api('POST', '/api/drivers', { name: 'Done Folder Driver' })).body.driver;
+  const drv = asDriver(db.prepare('SELECT token FROM drivers WHERE id = ?').get(d.id).token);
+  const open = (await api('POST', '/api/loads', { poNumber: 'DONE-OPEN' })).body.load;
+  const done = (await api('POST', '/api/loads', { poNumber: 'DONE-1' })).body.load;
+  for (const l of [open, done]) assert.equal((await api('POST', `/api/loads/${l.id}/assign-driver`, { driverId: d.id })).status, 200);
+  assert.deepEqual((await drv('GET', '/api/drivers/done-loads')).body.loads, [], 'nothing done yet');
+  pod(shipper, done.id, 'signed');   // the signed BOL filed from the office, not from the phone
+  const mine = (await drv('GET', '/api/drivers/my-loads')).body.loads.map(x => x.loadId);
+  assert.ok(mine.includes(open.id) && !mine.includes(done.id), 'only the open load on "Your loads"');
+  const folder = (await drv('GET', '/api/drivers/done-loads')).body.loads;
+  assert.deepEqual(folder.map(x => x.poNumber), ['DONE-1']);
+  assert.ok(folder[0].doneAt, 'with when the BOL came in');
+  assert.deepEqual((await asDriver('nope')('GET', '/api/drivers/done-loads')).body.loads, [], 'a bad link sees nothing');
+});
+
 test('a load given to a driver shows on their phone before any paperwork, with its instructions; it drops off once signed', async () => {
   const api = await login('ship@test.example');
   const d = (await api('POST', '/api/drivers', { name: 'Fleet Driver' })).body.driver;

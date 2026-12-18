@@ -531,6 +531,9 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
 "Pull":["Traer","Получить"],
 "Opens the document with the signature spots dispatch already set up.":["Abre el documento con los lugares de firma que despacho ya marcó.","Открывает документ с местами для подписи, которые отметил диспетчер."],
 "Past documents":["Documentos anteriores","Прошлые документы"],
+"Done loads":["Cargas terminadas","Выполненные грузы"],
+"Signed BOL in":["BOL firmado recibido","Подписанный BOL получен"],
+"Loads you finished in the last 60 days. Signed BOL is in — nothing more to do on these.":["Cargas que terminó en los últimos 60 días. El BOL firmado ya está — no hay nada más que hacer.","Грузы, выполненные за последние 60 дней. Подписанный BOL получен — больше ничего делать не нужно."],
 "Search":["Buscar","Поиск"],
 "Clear":["Borrar","Очистить"],
 "Your signed documents — view, send a copy, or download. They’re never edited here.":["Sus documentos firmados — véalos, envíe una copia o descárguelos. Aquí nunca se modifican.","Ваши подписанные документы — просмотр, отправка копии или скачивание. Здесь они не изменяются."],
@@ -1430,6 +1433,14 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
       <div class="pullnote" id="recentDocsNote">Your signed documents — view, send a copy, or download. They’re never edited here.</div>
       </div>
     </div>
+    <!-- Done loads: finished loads (signed BOL in) that dropped off "Your loads", folded away at the bottom (Brian 12/18) -->
+    <div class="pullcard hide" id="doneLoadsCard">
+      <button type="button" class="pulltitle" id="doneLoadsToggle" aria-expanded="false" style="all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;font-weight:800;">📁 <span id="doneLoadsLabel">Done loads</span><span style="margin-left:auto;font-size:18px;" id="doneLoadsChev">›</span></button>
+      <div id="doneLoadsBody" class="hide" style="margin-top:10px;">
+        <div id="doneLoadsList"></div>
+        <div class="pullnote" id="doneLoadsNote">Loads you finished in the last 60 days. Signed BOL is in — nothing more to do on these.</div>
+      </div>
+    </div>
     <div class="routeprog hide" id="routeProg"><div class="rbar"><i id="rbarFill"></i></div><span class="rprog" id="rprog">0 of 0 delivered</span></div>
     <div class="stepper" id="stepper"></div>
     <div id="stopList"></div>
@@ -2063,7 +2074,7 @@ window.__startApp=function(){
     document.body.classList.toggle("pinLocked", v==="pin" || v==="setpin");
     if(v==="pin" || v==="setpin"){ if(window.__hpHideLocBar) window.__hpHideLocBar(); }
     else if(window.__locBarWanted && window.__hpShowLocBar){ window.__locBarWanted=false; setTimeout(window.__hpShowLocBar, 600); }
-    if(v==="route"){ renderRoute(); if(online()){ loadMyLoads(); loadMyDocuments(); loadNotices(); } }
+    if(v==="route"){ renderRoute(); if(online()){ loadMyLoads(); loadMyDocuments(); loadDoneLoads(); loadNotices(); } }
     if(v==="outbox"){ renderOutbox(); if(online()) syncOutbox(); }
     // First-time guide: on Home, lead to the one first step (Upload for dispatch). Clear it on other screens.
     if(v==="route") leadOn("dispatchBtn"); else leadOff("dispatchBtn");
@@ -2167,7 +2178,7 @@ window.__startApp=function(){
 
   /* ============ start-up: identity + optional PIN ============ */
   // No greeting pop-up on open any more (Brian 12/9) — the app goes straight to the loads. Tapping the driver badge still shows it.
-  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadNotices(); } maybeOfferHomeScreen(); }
+  function finishStart(){ _finishing=false; renderDrvBadge(); showView("route"); if(online()){ syncOutbox(); loadMyLoads(); loadMyDocuments(); loadDoneLoads(); loadNotices(); } maybeOfferHomeScreen(); }
   // "Add HaulProof to your home screen" — offered once, from the second day the driver opens the app (not on the very
   // first open, which is busy enough). Android: the browser's own install prompt. iPhone: a one-line how-to.
   var _a2hsEvt=null;
@@ -2252,7 +2263,7 @@ window.__startApp=function(){
       var rv=$("viewRoute"); if(!rv || rv.classList.contains("hide")) return;
       // Typing a step answer (Seal #, temperature…) in a load card: don't redraw the card under the driver's fingers
       var fe=document.activeElement; if(fe && fe.closest && fe.closest("#myLoadsList") && /INPUT|TEXTAREA/.test(fe.tagName) && fe.value){ return; }
-      loadMyLoads(); loadMyDocuments(); loadNotices();
+      loadMyLoads(); loadMyDocuments(); loadDoneLoads(); loadNotices();
     }catch(e){}
   }
   setInterval(drvRefreshRoute, 30000);
@@ -5808,6 +5819,37 @@ window.__startApp=function(){
     if($("pastDocsChev")) $("pastDocsChev").textContent = open ? "⌄" : "›";
     try{ localStorage.setItem("hp_pastdocs_open", open?"1":"0"); }catch(e){} }
   if($("pastDocsToggle")) $("pastDocsToggle").addEventListener("click", function(){ setPastDocs($("pastDocsBody").classList.contains("hide")); });
+  // ---- Done loads folder (bottom of the screen): finished loads, closed until the driver opens it each time ----
+  function setDoneLoads(open){ var b=$("doneLoadsBody"); if(!b) return; b.classList.toggle("hide", !open);
+    if($("doneLoadsToggle")) $("doneLoadsToggle").setAttribute("aria-expanded", open?"true":"false");
+    if($("doneLoadsChev")) $("doneLoadsChev").textContent = open ? "⌄" : "›"; }
+  if($("doneLoadsToggle")) $("doneLoadsToggle").addEventListener("click", function(){ setDoneLoads($("doneLoadsBody").classList.contains("hide")); });
+  async function loadDoneLoads(){
+    var card=$("doneLoadsCard"); if(!card) return;
+    var key=currentKey(), o=serverOrigin();
+    if(!key||!o||!online()){ return; }
+    try{
+      var hdr={"X-Api-Key":key}; var unlock=loadUnlock(); if(unlock) hdr["X-Driver-Unlock"]=unlock;
+      var r=await fetch(driverApi("/done-loads"),{headers:hdr});
+      if(!r.ok) return;
+      var loads=((await r.json())||{}).loads||[];
+      if(!loads.length){ card.classList.add("hide"); return; }   // nothing finished yet: no empty folder
+      card.classList.remove("hide");
+      $("doneLoadsLabel").textContent=window.hpT("Done loads")+" ("+loads.length+")";
+      var box=$("doneLoadsList"); box.innerHTML="";
+      loads.forEach(function(l){
+        var g={docs:[{pickupAt:l.pickupAt, deliveryDate:l.deliveryDate}]};
+        var lane=(l.origin||l.destination)?((l.origin||"?")+" → "+(l.destination||"?")):"";
+        var num='PO '+esc(l.poNumber||"—")+(l.loadNumber&&String(l.loadNumber).trim()!==String(l.poNumber||"").trim()&&String(l.poNumber||"").indexOf(String(l.loadNumber).trim()+"-")!==0?(' · Load '+esc(l.loadNumber)):'');
+        var row=document.createElement("div");
+        row.style.cssText="padding:9px 0;border-top:1px solid var(--line);";
+        row.innerHTML='<div style="font-weight:700;font-family:\'IBM Plex Mono\',monospace;font-size:13px;">'+num+'</div>'+
+          (lane?'<div class="ldlane">'+esc(lane)+'</div>':'')+ldDates(g)+
+          '<div class="ldstat" style="color:var(--ok, #157347);">'+esc(window.hpT("✓ Done"))+(l.doneAt?(' · '+esc(window.hpT("Signed BOL in"))+' '+(new Date(l.doneAt).getMonth()+1)+'/'+new Date(l.doneAt).getDate()):'')+'</div>';
+        box.appendChild(row);
+      });
+    }catch(e){}
+  }
   // ---- Driver's documents (from the server): search → view / send / download. Read-only; never re-signed. ----
   async function loadMyDocuments(q){
     var card=$("recentDocsCard"); if(!card) return;
