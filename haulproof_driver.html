@@ -321,7 +321,7 @@
   .loc{font-size:12px;color:var(--muted);margin:10px 0 4px;font-family:"IBM Plex Mono",monospace;}
   .sheet .actions{display:flex;gap:10px;margin-top:12px;}
   .sheet .actions .btn{flex:1;}
-  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:80;box-shadow:var(--shadow);display:none;text-align:center;max-width:90%;}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:1300;box-shadow:var(--shadow);display:none;text-align:center;max-width:90%;}
   .toast.on{display:block;animation:tin .3s ease;}
   @keyframes tin{from{opacity:0;transform:translate(-50%,8px);}to{opacity:1;}}
   .empty{color:var(--muted);text-align:center;padding:26px 10px;font-size:14px;}
@@ -369,7 +369,7 @@
   .capstop{border:1px solid var(--primary,var(--primary));background:var(--primary-soft,var(--primary-soft));color:var(--primary,var(--primary));font-family:"Overpass","Archivo",sans-serif;font-weight:700;font-size:11px;border-radius:7px;padding:3px 8px;cursor:pointer;width:76px;text-align:center;}
   .caphint{width:100%;font-size:12px;color:var(--muted);margin:-2px 0 10px;}
   /* Scan editor (deskew + enhance) */
-  #scanEditor{position:fixed;inset:0;z-index:80;display:none;flex-direction:column;background:#0b1017;color:#eaf0f8;}
+  #scanEditor{position:fixed;inset:0;z-index:1250;display:none;flex-direction:column;background:#0b1017;color:#eaf0f8;}
   #scanEditor.on{display:flex;}
   #scanEditor .sc-head{display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;flex:none;}
   #scanEditor .sc-head b{font-family:"Overpass","Archivo",sans-serif;font-size:16px;}
@@ -963,6 +963,9 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
 "Remove page":["Quitar página","Удалить страницу"],
 "That's a lot of stops — 12 max":["Son muchas paradas — máximo 12","Слишком много остановок — максимум 12"],
 "added — tag each page to its stop":["agregada — marque cada página con su parada","добавлена — отметьте каждую страницу её остановкой"],
+"⚠️ Your photo was not sent":["⚠️ Su foto no se envió","⚠️ Ваше фото не отправлено"],
+"Your phone had trouble with it. Tap “Try again” first. If it keeps happening, text a photo of the BOL to your dispatcher.":["Su teléfono tuvo un problema con la foto. Primero toque “Intentar de nuevo”. Si sigue pasando, envíe una foto del BOL por mensaje a su despachador.","Телефон не смог обработать фото. Сначала нажмите «Попробовать снова». Если не помогает, отправьте фото BOL диспетчеру сообщением."],
+"🔄 Try again":["🔄 Intentar de nuevo","🔄 Попробовать снова"],
 "Couldn't open that photo":["No se pudo abrir esa foto","Не удалось открыть фото"],
 "Clean it up":["Limpiarla","Очистить"],
 "Cropped for you. Looks right? Use it — or tap ‹ Back to move the corners.":["Recortada para usted. ¿Se ve bien? Úsela — o toque ‹ Atrás para mover las esquinas.","Обрезано автоматически. Всё верно? Используйте — или нажмите ‹ Назад, чтобы сдвинуть углы."],
@@ -1487,6 +1490,12 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
     <label class="drop" id="drop" for="file" style="display:none !important;" aria-hidden="true"></label>
     <input type="file" id="file" accept="application/pdf,image/*" multiple hidden>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+    <!-- A photo the phone couldn't open or save: said out loud and kept for another try, never dropped quietly -->
+    <div id="photoFail" class="hide" role="alert" style="background:var(--warn-soft);border:2px solid var(--warn-line);color:var(--warn);border-radius:14px;padding:16px;margin:0 0 14px;">
+      <b style="display:block;font-size:18px;">⚠️ Your photo was not sent</b>
+      <div style="font-size:15px;line-height:1.45;margin:6px 0 12px;">Your phone had trouble with it. Tap “Try again” first. If it keeps happening, text a photo of the BOL to your dispatcher.</div>
+      <button class="btn primary block" id="photoFailRetry" type="button">🔄 Try again</button>
+    </div>
     <div class="rowbtns" id="uploadTools">
       <button class="btn primary sm" id="camBtn" type="button">📷 Take photo of document</button>
       <button class="btn ghost sm" id="fileBtn" type="button">📄 Choose PDF / photos</button>
@@ -2629,7 +2638,7 @@ window.__startApp=function(){
     if($("docMeta")) $("docMeta").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
     if($("capTray")) hideCapTray();
-    if($("camInput")) $("camInput").value=""; if($("file")) $("file").value="";
+    hidePhotoFail(); if($("camInput")) $("camInput").value=""; if($("file")) $("file").value="";
     var pg=(_reup&&_reup.page)||1;
     if($("signCtx")) $("signCtx").innerHTML='🔴 Re-shoot page '+pg+' — PO '+esc(d.poNumber||"")+
       (d.rejectReason?('<div style="color:var(--warn);font-weight:600;margin-top:4px;">Dispatch: '+esc(d.rejectReason)+'</div>'):'')+
@@ -2672,7 +2681,7 @@ window.__startApp=function(){
       var pageIdx=Math.max(1, Math.min(n, _reup.page||1))-1;
       var newImgs=[];
       for(var i=0;i<capturedPages.length;i++){
-        var norm; try{ norm=await normalizeImage(capturedPages[i]); }catch(e){ continue; }
+        var norm=await normalizeImage(capturedPages[i]);   // fails: stop and say so, never send the document with a page missing
         var jb=await (await fetch(norm.dataUrl)).arrayBuffer();
         newImgs.push(await out.embedJpg(jb));
       }
@@ -3703,7 +3712,7 @@ window.__startApp=function(){
     if($("uploadTools")) $("uploadTools").classList.remove("hide");
     if($("camBtn")) $("camBtn").classList.toggle("hide", !isPhone());   // a computer has no document camera: upload button only
     capturedPages=[]; capturedMeta=[]; if($("capTray")) hideCapTray(); if($("camInput")) $("camInput").value="";
-    _lastCapture=null; _fullPdf=null; _pendingFull=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
+    hidePhotoFail(); _lastCapture=null; _fullPdf=null; _pendingFull=null; if($("backToPagesRow")) $("backToPagesRow").classList.add("hide"); stopAutoSend();
     $("docMeta").classList.remove("hide");
     if($("dlDocBtn")) $("dlDocBtn").classList.add("hide");
     if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -3752,11 +3761,58 @@ window.__startApp=function(){
   $("capMore").addEventListener("click", function(){ startPhotoCapture(); });
   $("camInput").addEventListener("change", function(e){
     var f=(e.target.files||[])[0]; if(!f) return;
-    fileToDataUrl(f).then(function(u){
-      // Send every photo through the scan editor (deskew + clean up) before it becomes a page.
-      openScanEditor(u, -1, null, null, pushCapturedPage, true);
-    });
+    addPhoto(f, pushCapturedPage, true);   // every photo goes through the scan editor (deskew + clean up) before it becomes a page
   });
+
+  // ---- A photo must never vanish (Ryan, load 125956, 12/21/26: "Use Photo", then back to the same two buttons, no
+  // message, nothing sent). Any failure: try again with a smaller copy, then say so and keep the photo for another try.
+  var _photoRetry=null;
+  function hidePhotoFail(){ _photoRetry=null; if($("photoFail")) $("photoFail").classList.add("hide"); }
+  function showPhotoFail(retry){
+    _photoRetry=retry||null; var b=$("photoFail"); if(!b) return;
+    $("photoFailRetry").classList.toggle("hide", !_photoRetry); b.classList.remove("hide");
+    try{ b.scrollIntoView({block:"center"}); }catch(e){}
+  }
+  $("photoFailRetry").addEventListener("click", function(){ var go=_photoRetry; hidePhotoFail(); if(go) go(); });
+  // Tell the server what went wrong (shows in its log): the step, the error, the photo's size and type. Never the photo.
+  function reportPhotoProblem(step, err, f){
+    try{
+      var h=drvHeaders(); h["Content-Type"]="application/json"; var url=driverApi("/photo-problem"); if(!url) return;
+      fetch(url,{method:"POST",headers:h,body:JSON.stringify({ step:step, error:String((err&&(err.message||err.name||err.type))||err||"").slice(0,200),
+        size:(f&&f.size)||0, type:(f&&f.type)||"", po:($("poNum")&&$("poNum").value)||"" })}).catch(function(){});
+    }catch(e){}
+  }
+  // A small copy (1800 px, still readable) decoded straight from the file: far less memory than the full picture.
+  function smallPhoto(f){
+    return new Promise(function(res,rej){
+      var u=URL.createObjectURL(f), im=new Image();
+      im.onload=function(){
+        try{
+          var w=im.naturalWidth, h=im.naturalHeight, s=Math.min(1,1800/Math.max(w,h)), c=document.createElement("canvas");
+          c.width=Math.max(1,Math.round(w*s)); c.height=Math.max(1,Math.round(h*s));
+          c.getContext("2d").drawImage(im,0,0,c.width,c.height);
+          var out=c.toDataURL("image/jpeg",0.9); freeCanvas(c);
+          if(!goodJpeg(out)) throw new Error("small copy empty");
+          res(out);
+        }catch(e){ rej(e); } finally { URL.revokeObjectURL(u); }
+      };
+      im.onerror=function(){ URL.revokeObjectURL(u); rej(new Error("small copy decode failed")); };
+      im.src=u;
+    });
+  }
+  function goodJpeg(u){ return typeof u==="string" && u.length>1000 && u.indexOf("data:image/jpeg")===0; }   // out of memory, Safari hands back "data:,"
+  function freeCanvas(c){ if(c){ c.width=0; c.height=0; } }   // iPhones cap total canvas memory; give it back right away
+  function addPhoto(f, done, reopen){
+    hidePhotoFail();
+    var settled=false, wait=setTimeout(function(){ giveUp("timeout", "no answer from the phone"); }, 25000);
+    function opened(){ settled=true; clearTimeout(wait); hidePhotoFail(); }
+    function giveUp(step, e){ if(settled) return; settled=true; clearTimeout(wait); reportPhotoProblem(step, e, f);
+      showPhotoFail(function(){ addPhoto(f, done, reopen); }); }
+    function open(u, fail){ if(settled) return; openScanEditor(u, -1, null, null, done, reopen, fail, opened); }
+    function trySmall(step, e){ if(settled) return; reportPhotoProblem(step, e, f);
+      smallPhoto(f).then(function(u){ open(u, function(e2){ giveUp("small-open", e2); }); }).catch(function(e2){ giveUp("small", e2); }); }
+    fileToDataUrl(f).then(function(u){ open(u, function(e){ trySmall("open", e); }); }).catch(function(e){ trySmall("read", e); });
+  }
 
   // ---- In-app camera: live video + a page-shaped outline; shutter grabs a full-resolution frame ----
   var cam = { stream:null, tick:0, running:false };
@@ -3920,7 +3976,8 @@ window.__startApp=function(){
       // itself after a short countdown, with ‹ Back on screen in case "Done" was the wrong tap (Brian 12/15).
       else if(fromScanner && (_paperUpload || (_dispatchUpload && _backToLoad)) && $("poNum") && $("poNum").value.trim() && !$("saveLaterRow").classList.contains("hide")) autoSendSoon();
     }
-    catch(err){ console.error(err); toast("Couldn't build the document"); }
+    catch(err){ console.error(err); reportPhotoProblem("build", err); toast("Couldn't build the document");   // the pages are still in the tray
+      showPhotoFail(function(){ $("capDone").click(); }); }
   });
 
   function renderCapTray(){
@@ -3981,16 +4038,21 @@ window.__startApp=function(){
   var scan = null;   // active scan session
 
   // Open the editor for one photo. done(finalDataUrl, meta) is called if the user keeps the scan.
-  function openScanEditor(url, editIndex, priorCorners, priorMode, done, reopen){
+  // fail(err) is called if the photo can't be opened (else a short message shows); opened() once it's on screen.
+  function openScanEditor(url, editIndex, priorCorners, priorMode, done, reopen, fail, opened){
     var img = new Image();
-    img.onload = function(){
+    var failed = function(e){ console.error(e); if($("scanEditor").classList.contains("on")) closeScan(); if(fail) fail(e); else { reportPhotoProblem("editor", e); toast("Couldn't open that photo"); } };
+    img.onload = function(){ try{
       var maxWork = 3000;   // longest edge of the working image — higher = sharper text (esp. photos shot from a bit farther back)
       var nW = img.naturalWidth||img.width, nH = img.naturalHeight||img.height;
       var ws = Math.min(1, maxWork/Math.max(nW,nH));
       var wW = Math.max(1,Math.round(nW*ws)), wH = Math.max(1,Math.round(nH*ws));
       var work = document.createElement("canvas"); work.width=wW; work.height=wH;
       var wg = work.getContext("2d"); wg.drawImage(img,0,0,wW,wH);
-      var workData; try{ workData = wg.getImageData(0,0,wW,wH); }catch(e){ toast("Couldn't read that photo"); return; }
+      var workData = wg.getImageData(0,0,wW,wH);
+      // Short on memory, an iPhone can draw nothing at all without an error: every pixel see-through. A photo never is.
+      var wd=workData.data, seen=false; for(var pi=3, st=4*Math.max(1,Math.floor(wW*wH/997)); pi<wd.length; pi+=st){ if(wd[pi]){ seen=true; break; } }
+      if(!seen) throw new Error("photo came out blank");
       var availW = Math.min(window.innerWidth-24, 760);
       var availH = Math.max(200, window.innerHeight-250);
       var ds = Math.min(availW/wW, availH/wH, 1);
@@ -4001,6 +4063,7 @@ window.__startApp=function(){
         mode: priorMode || "auto", stage:1, flat:null };
       showScanStage1();
       $("scanEditor").classList.add("on"); $("scanEditor").setAttribute("aria-hidden","false");
+      if(opened) opened();
       // Progressive AI refine: classical already placed the dots instantly above. Now run the on-device AI in the
       // background and, if it finds a cleaner outline, slide the dots to it — unless the driver has already started
       // adjusting them, moved off step 1, or opened a different scan. Any failure just leaves the classical dots.
@@ -4026,8 +4089,8 @@ window.__startApp=function(){
             .catch(function(){ clearTimeout(t); reveal(null); });
         })(scan);
       }
-    };
-    img.onerror = function(){ toast("Couldn't open that photo"); };
+    }catch(e){ failed(e); } };
+    img.onerror = function(){ failed(new Error("photo decode failed")); };
     img.src = url;
   }
 
@@ -4112,15 +4175,17 @@ window.__startApp=function(){
     c.getContext("2d").drawImage(out,0,0,dw*dpr,dh*dpr);
   }
   function finalizeScan(){
-    var out=applyFilter(scan.flat, scan.mode);
-    var url=out.toDataURL("image/jpeg",0.95);
-    var meta={ orig:scan.url, corners:scan.corners.map(function(c){return {x:c.x,y:c.y};}), mode:scan.mode, scanned:true };
+    var url="", whole=false;
+    try{ url=applyFilter(scan.flat, scan.mode).toDataURL("image/jpeg",0.95); if(!goodJpeg(url)) throw new Error("scan came out empty"); }
+    catch(e){ console.error(e); reportPhotoProblem("finish", e); url=scan.url; whole=true; }   // cleanup failed: keep the plain photo rather than lose the page
+    var meta=whole ? { orig:scan.url, corners:null, mode:"original", scanned:false, whole:true } : { orig:scan.url, corners:scan.corners.map(function(c){return {x:c.x,y:c.y};}), mode:scan.mode, scanned:true };
     var cb=scan.done; closeScan(); if(cb) cb(url, meta);
   }
   function closeScan(){
     hideScanSpinner();
     $("scanEditor").classList.remove("on"); $("scanEditor").setAttribute("aria-hidden","true");
     Array.prototype.slice.call($("scWrap").querySelectorAll(".sc-handle")).forEach(function(h){h.remove();});
+    if(scan) freeCanvas(scan.work);
     scan=null;
   }
 
@@ -4618,15 +4683,14 @@ window.__startApp=function(){
     var imgs=fs.filter(function(f){return /^image\//.test(f.type);});
     if(!imgs.length){ toast("Choose a PDF or photos"); return; }
     // Photos go through the scan editor one at a time, then land in the page tray to review.
-    var urls=[]; for(var i=0;i<imgs.length;i++){ urls.push(await fileToDataUrl(imgs[i])); }
-    scanQueue(urls, 0);
+    scanQueue(imgs, 0);   // read one at a time: a stack of full photos in memory at once is what a phone chokes on
   }
   // Walk a list of photos through the scan editor, appending each result to the capture tray.
-  function scanQueue(urls, i){
-    if(i>=urls.length){ if(capturedPages.length){ renderCapTray(); toast("Review your pages, then tap “Use these pages”"); } return; }
-    openScanEditor(urls[i], -1, null, null, function(finalUrl, meta){
+  function scanQueue(files, i){
+    if(i>=files.length){ if(capturedPages.length){ renderCapTray(); toast("Review your pages, then tap “Use these pages”"); } return; }
+    addPhoto(files[i], function(finalUrl, meta){
       capturedPages.push(finalUrl); capturedMeta.push(meta); capturedStops.push(capStopCount); renderCapTray();
-      scanQueue(urls, i+1);
+      scanQueue(files, i+1);
     });
   }
   // Back-compat single-file entry (used by drag-and-drop).
@@ -4634,18 +4698,21 @@ window.__startApp=function(){
   $("sampleDocBtn").addEventListener("click", function(){ makeSample().then(startDoc).catch(function(e){console.error(e);toast("Sample failed");}); });
 
   // Shrink a phone photo and re-encode as JPEG so the PDF stays small and uploads offline-friendly.
-  function normalizeImage(dataUrl){
+  function normalizeImage(dataUrl){ return normalizeAt(dataUrl,2200).catch(function(){ return normalizeAt(dataUrl,1500); }); }
+  function normalizeAt(dataUrl, maxD){
     return new Promise(function(res,rej){
       var im=new Image();
-      im.onload=function(){
+      im.onload=function(){ try{
         // 2200 px on the long side ≈ 200 dpi on a letter page: every line of a BOL stays readable, and a page is
         // ~0.4-0.9 MB instead of 2-3 MB, so a multi-page signed copy still fits as an email attachment.
-        var maxD=2200, w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, maxD/Math.max(w,h));
+        var w=im.naturalWidth||im.width, h=im.naturalHeight||im.height, s=Math.min(1, maxD/Math.max(w,h));
         var cw=Math.max(1,Math.round(w*s)), ch=Math.max(1,Math.round(h*s));
         var c=document.createElement("canvas"); c.width=cw; c.height=ch;
         var g=c.getContext("2d"); g.fillStyle="#fff"; g.fillRect(0,0,cw,ch); g.imageSmoothingQuality="high"; g.drawImage(im,0,0,cw,ch);
-        res({dataUrl:c.toDataURL("image/jpeg",0.8), w:cw, h:ch});
-      };
+        var out=c.toDataURL("image/jpeg",0.8); freeCanvas(c);
+        if(!goodJpeg(out)) throw new Error("page came out empty");
+        res({dataUrl:out, w:cw, h:ch});
+      }catch(e){ rej(e); } };
       im.onerror=function(){ rej(new Error("decode failed")); };
       im.src=dataUrl;
     });
@@ -4654,7 +4721,7 @@ window.__startApp=function(){
   async function imagesToPdf(dataUrls){
     var doc=await PDFLib.PDFDocument.create();
     for(var i=0;i<dataUrls.length;i++){
-      var norm; try{ norm=await normalizeImage(dataUrls[i]); }catch(e){ continue; }
+      var norm=await normalizeImage(dataUrls[i]);   // a page that fails stops the build: never send a BOL with a page missing
       var bytes=await (await fetch(norm.dataUrl)).arrayBuffer();
       var img=await doc.embedJpg(bytes);
       var pg=doc.addPage([img.width,img.height]);
@@ -4701,7 +4768,10 @@ window.__startApp=function(){
     docPageStops = (pageStops && pageStops.length) ? pageStops : null;
     $("drop").classList.add("hide"); $("sampleDocBtn").parentElement.classList.add("hide"); if($("uploadTools")) $("uploadTools").classList.add("hide"); if($("capTray")) $("capTray").classList.add("hide"); $("pages").innerHTML=""; $("pages").classList.remove("hide"); $("doneActions").classList.add("hide");
     captureMode = true;   // a freshly scanned/uploaded doc: review & SAVE first — signing happens on reopen
-    try{ await renderPages(bytes); }catch(e){ console.error(e); toast("Couldn't read that PDF"); enterSign(currentStop); return; }
+    try{ await renderPages(bytes); }catch(e){ console.error(e);
+      // Built from the driver's photos: put the pages back in the tray (still on this load) instead of starting over
+      if(_capJustBuilt && _lastCapture){ _capJustBuilt=false; reportPhotoProblem("preview", e); $("backToPagesBtn").click(); showPhotoFail(function(){ $("capDone").click(); }); return; }
+      toast("Couldn't read that PDF"); enterSign(currentStop); return; }
     $("banner").classList.remove("on");                                 // no signing yet — Save is the action
     if($("saveLaterRow")) $("saveLaterRow").classList.remove("hide");   // a doc is loaded — save it to the load
     var slb=$("saveLaterBtn");
