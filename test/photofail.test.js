@@ -1,0 +1,41 @@
+// A photo the phone can't open or save must never vanish (12/21/26: a driver tapped "Use Photo", landed back on the same
+// two buttons with no message, and nothing reached the server). Run: npm test
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hp-photofail-'));
+const { db } = require('../db');
+const express = require('express');
+const html = fs.readFileSync(path.join(__dirname, '..', 'haulproof_driver.html'), 'utf8');
+
+test('camera and picked photos both go through addPhoto, which tries a smaller copy, then keeps the photo and says so', () => {
+  assert.ok(/addPhoto\(f, pushCapturedPage, true\)/.test(html), 'camera');
+  assert.ok(/addPhoto\(files\[i\], function/.test(html), 'photo picker');
+  assert.ok(/id="photoFail"[^>]*role="alert"/.test(html) && /id="photoFailRetry"/.test(html), 'the message and its Try again button');
+  assert.ok(/trySmall\("read", e\)/.test(html) && /trySmall\("open", e\)/.test(html) && /giveUp\("small", e2\)/.test(html));
+});
+
+test('a page that fails is never left out of the document', () => {
+  assert.ok(!/normalizeImage\([^)]*\]\); \}catch\(e\)\{ continue; \}/.test(html));
+});
+
+test('the phone reports the failure: one plain log line, only for a real driver link, at most 30 an hour', async () => {
+  const now = Date.now();
+  db.prepare('INSERT INTO orgs (id, name, kind, deviceKey, createdAt) VALUES (?,?,?,?,?)').run('o1', 'ACME CARRIER', 'carrier', 'dk_photofail', now);
+  db.prepare('INSERT INTO drivers (id, orgId, name, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,1,1,?)').run('d1', 'o1', 'Test Driver', 'tok_photofail', now);
+  const app = express(); app.use('/api/drivers', require('../drivers').router || require('../drivers'));
+  const srv = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const send = (key, body) => fetch(`http://127.0.0.1:${srv.address().port}/api/drivers/photo-problem`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': key }, body: JSON.stringify(body) }).then(r => r.status);
+  const lines = [], log = console.log; console.log = (...a) => { const l = a.join(' '); if (l.startsWith('[PHOTO]')) lines.push(l); else log(...a); };
+  try {
+    assert.equal(await send('nope', { step: 'read' }), 401);
+    assert.equal(await send('tok_photofail', { step: 'read', error: 'bad\n[PHOTO] fake line', size: 123, type: 'image/jpeg', po: 'T-1' }), 200);
+    for (let i = 0; i < 35; i++) await send('tok_photofail', { step: 'open' });
+  } finally { console.log = log; srv.close(); }
+  assert.match(lines[0], /step=read po=T-1 driver=Test Driver driverRec=d1 size=123 type=image\/jpeg/);
+  assert.ok(!/\n/.test(lines[0]), 'one line, whatever the phone sends');
+  assert.equal(lines.length, 30);
+});

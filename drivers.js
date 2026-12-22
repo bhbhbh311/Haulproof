@@ -96,7 +96,7 @@ function driverOut(req, d) {
 // A driver link with a PIN works only with the "unlock" value the phone earned by entering that PIN (sent as
 // X-Driver-Unlock) — so a forwarded or copied link is useless without the PIN. The PIN screens themselves, help and
 // "report a problem" stay open; portal logins (a session) aren't affected.
-const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem', '/claim-device']);
+const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem', '/claim-device', '/photo-problem']);
 // No PIN to make: the first phone that opens a brand-new link claims it. The server sets a random PIN nobody knows
 // (autoPin = 1) and hands that phone the unlock, so the driver goes straight to their loads. The link then works only
 // on that phone, like a PIN-locked one: another phone gets the PIN screen ("Forgot PIN?" texts a temporary one), and
@@ -191,6 +191,19 @@ router.post('/my-language', express.json(), (req, res) => {
   if (!DRIVER_LANGS.includes(raw)) return res.status(400).json({ error: 'Pick English, Spanish or Russian' });
   db.prepare(`UPDATE drivers SET language = ? WHERE id = ?`).run(langFrom(raw), r.driver.id);
   res.json({ ok: true, language: raw });
+});
+// The driver app couldn't open or save a photo: one line in the server log, so a stuck driver's cause can be looked up
+// (before this, a failure on the phone left no trace here). Details only, never the photo. 30 an hour per link.
+const photoProblems = new Map();
+router.post('/photo-problem', express.json(), (req, res) => {
+  const r = resolveKey(req);
+  if (!r) return res.status(401).json({ error: 'This link is not valid' });
+  const who = r.driver ? r.driver.id : r.org.id, now = Date.now(), b = req.body || {};
+  const m = photoProblems.get(who), c = m && now - m.at < 3600000 ? m : { at: now, n: 0 };
+  c.n++; photoProblems.set(who, c); if (photoProblems.size > 5000) photoProblems.clear();
+  const t = (v, n) => String(v == null ? '' : v).replace(/[^\x20-\x7e]+/g, ' ').slice(0, n);   // one plain line each
+  if (c.n <= 30) console.log(`[PHOTO] problem step=${t(b.step, 20)} po=${t(b.po, 40)} driver=${t(r.driver ? r.driver.name : 'shared link', 60)} driverRec=${who} size=${Number(b.size) || 0} type=${t(b.type, 40)} error=${t(b.error, 200)} phone=${t(req.get('user-agent'), 200)}`);
+  res.json({ ok: true });
 });
 // Exchange the correct PIN for an "unlock" value the app stores and replays on every request.
 // Wrong-PIN limit: after 5 misses on one driver link, PIN checks pause for 10 minutes (stops guessing a 4-digit PIN).
