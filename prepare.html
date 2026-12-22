@@ -323,6 +323,75 @@
   };
 })();
 </script>
+<!-- hp-problem-log: the same copy is in index.html, prepare.html and haulproof_driver.html (test/problems.test.js checks) -->
+<script>
+// Tells the server when something goes wrong on this page (problems.js keeps the list): a script error, a request the
+// server failed, or a "Couldn't…" message shown to the person. Kept on the device until it can be sent, so a problem
+// with no signal still arrives. A page can say where to send with window.hpProblemTo = function(){ return {url, headers}; }
+// (null = not yet) and add the PO # with window.hpProblemPo.
+(function(){
+  if (window.hpProblem) return;
+  var KEY = 'hp_problems', busy = false;
+  function load(){ try { var a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function save(a){ try { localStorage.setItem(KEY, JSON.stringify(a.slice(-20))); return true; } catch (e) { return false; } }
+  function send(){
+    if (busy || navigator.onLine === false) return;
+    var a = load(); if (!a.length) return;
+    var to = null; try { to = window.hpProblemTo ? window.hpProblemTo() : { url: '/api/problems' }; } catch (e) {}
+    if (!to || !to.url) return;
+    busy = true;
+    // Not fetch: a report must not set off the retry note or report itself
+    var x = new XMLHttpRequest(); x.open('POST', to.url); x.timeout = 20000; x.setRequestHeader('Content-Type', 'application/json');
+    for (var h in (to.headers || {})) x.setRequestHeader(h, to.headers[h]);
+    x.onloadend = function(){
+      busy = false;
+      // Signed out, or the server is down: keep it for later. Anything else is finished with.
+      if (!x.status || x.status === 401 || x.status >= 500) return;
+      save(load().filter(function(p){ return p.id !== a[0].id; })); setTimeout(send, 300);
+    };
+    x.send(JSON.stringify(a[0]));
+  }
+  window.hpProblem = function(kind, message, po){
+    try {
+      message = String(message || '').slice(0, 440); if (!message) return;
+      var a = load(), now = Date.now();
+      if (a.some(function(p){ return p.kind === kind && p.message === message && now - p.at < 600000; })) return;
+      if (po == null) { try { po = window.hpProblemPo ? window.hpProblemPo() : ''; } catch (e) { po = ''; } }
+      a.push({ id: now + '-' + Math.random().toString(36).slice(2, 8), at: now, kind: kind, message: message, po: po || '', page: location.pathname });
+      save(a); setTimeout(send, 500);
+    } catch (e) {}
+  };
+  // A message on screen that says something failed
+  window.hpProblemShown = function(m){ if (/couldn.t|could not|can.t reach|failed|went wrong|storage full|not loaded|isn.t on this phone/i.test(String(m || ''))) window.hpProblem('message', 'Shown on screen: ' + m); };
+  var realAlert = window.alert; window.alert = function(m){ window.hpProblemShown(m); return realAlert.call(window, m); };
+  window.addEventListener('error', function(e){
+    if (!e || !e.message || /ResizeObserver|^Script error/.test(e.message)) return;
+    window.hpProblem('script', e.message + (e.filename ? ' (' + String(e.filename).split('?')[0].split('/').pop() + ':' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason, m = r && (r.message || r.name) || r;
+    if (!m || (r && r.name === 'AbortError') || /failed to fetch|load failed|networkerror|offline/i.test(String(m))) return;
+    window.hpProblem('script', String(m));
+  });
+  if (window.fetch) {
+    var next = window.fetch;
+    window.fetch = function(input, init){
+      var u = '', how = 'GET';
+      try { u = new URL(typeof input === 'string' ? input : (input && input.url) || String(input), location.href); how = String((init && init.method) || (input && input.method) || 'GET').toUpperCase(); } catch (e) {}
+      var ours = u && u.origin === location.origin, what = ours ? how + ' ' + u.pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id') : '';
+      return next.apply(window, arguments).then(function(res){
+        if (ours && res.status >= 500) window.hpProblem('server', 'The server answered ' + res.status + ' to ' + what);
+        return res;
+      }, function(err){
+        if (ours && how !== 'GET' && navigator.onLine !== false && !(err && err.name === 'AbortError')) window.hpProblem('network', 'No answer from HaulProof to ' + what);
+        throw err;
+      });
+    };
+  }
+  window.addEventListener('online', function(){ setTimeout(send, 1500); });
+  setTimeout(send, 4000); setInterval(send, 60000);
+})();
+</script>
 </head>
 <body>
 <div class="bar">
@@ -529,7 +598,7 @@
     var _pg2=document.getElementById('pages'); if(_pg2&&_pg2.parentNode) _pg2.parentNode.insertBefore(_lb,_pg2);
     var _sb=document.querySelector('#saveBtn span'); if(_sb) _sb.textContent='Save layout';
   }catch(e){} }
-  var toastT; function toast(m){var t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('on');},2200);}
+  var toastT; function toast(m){if(window.hpProblemShown)hpProblemShown(m);var t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove('on');},2200);}
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
   var KIND_NAME={sigdate:'Sign + date',sig:'Signature',initials:'Initials',date:'Date',time:'Time',text:'Text box',pickupdate:'Pickup date (auto)',puin:'Pickup in (auto)',puout:'Pickup out (auto)',dlin:'Delivery in (auto)',dlout:'Delivery out (auto)'};
   // Auto in/out time kinds — filled on the driver's phone from their check-in/out times, never signed or typed.

@@ -96,7 +96,7 @@ function driverOut(req, d) {
 // A driver link with a PIN works only with the "unlock" value the phone earned by entering that PIN (sent as
 // X-Driver-Unlock) — so a forwarded or copied link is useless without the PIN. The PIN screens themselves, help and
 // "report a problem" stay open; portal logins (a session) aren't affected.
-const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem', '/claim-device', '/photo-problem']);
+const PIN_FREE = new Set(['/link-info', '/verify-pin', '/change-pin', '/forgot-pin', '/help', '/report-problem', '/claim-device', '/photo-problem', '/app-problem']);
 // No PIN to make: the first phone that opens a brand-new link claims it. The server sets a random PIN nobody knows
 // (autoPin = 1) and hands that phone the unlock, so the driver goes straight to their loads. The link then works only
 // on that phone, like a PIN-locked one: another phone gets the PIN screen ("Forgot PIN?" texts a temporary one), and
@@ -203,6 +203,16 @@ router.post('/photo-problem', express.json(), (req, res) => {
   c.n++; photoProblems.set(who, c); if (photoProblems.size > 5000) photoProblems.clear();
   const t = (v, n) => String(v == null ? '' : v).replace(/[^\x20-\x7e]+/g, ' ').slice(0, n);   // one plain line each
   if (c.n <= 30) console.log(`[PHOTO] problem step=${t(b.step, 20)} po=${t(b.po, 40)} driver=${t(r.driver ? r.driver.name : 'shared link', 60)} driverRec=${who} size=${Number(b.size) || 0} type=${t(b.type, 40)} error=${t(b.error, 200)} phone=${t(req.get('user-agent'), 200)}`);
+  if (c.n <= 30) require('./problems').record({ source: 'driver', kind: 'photo', message: 'The phone couldn’t use a photo (' + t(b.step, 20) + '): ' + t(b.error, 200) + ', ' + Math.round((Number(b.size) || 0) / 1024) + ' KB ' + t(b.type, 40),
+    po: b.po, who: r.driver ? r.driver.name : 'Shared link', whoId: who, company: r.org && r.org.name, device: req.get('user-agent'),
+    noEmail: ['open', 'read'].includes(b.step) });   // first try only: the app goes on to a smaller copy, and says so if that fails too
+  res.json({ ok: true });
+});
+// Anything else that went wrong in the driver app (the hp-problem-log script in its <head>); see problems.js
+router.post('/app-problem', express.json(), (req, res) => {
+  const r = resolveKey(req);
+  if (!r) return res.status(400).json({ error: 'This link is not valid' });   // not 401: the phone drops the report instead of keeping it
+  require('./problems').fromPage(req, 'driver', req.body, { who: r.driver ? r.driver.name : 'Shared link', whoId: r.driver ? r.driver.id : r.org.id, company: r.org && r.org.name });
   res.json({ ok: true });
 });
 // Exchange the correct PIN for an "unlock" value the app stores and replays on every request.
@@ -340,6 +350,7 @@ router.post('/report-problem', (req, res) => {
   if (!note) return res.status(400).json({ error: 'Please describe the problem' });
   const who = r.driver ? ('Driver "' + (r.driver.name || '(unnamed)') + '"') : 'A driver-app user';
   const orgName = r.org ? r.org.name : '';
+  require('./problems').record({ source: 'driver', kind: 'reported', message: note, who: r.driver ? r.driver.name : 'Shared link', whoId: r.driver ? r.driver.id : r.org.id, company: orgName, device: req.get('user-agent'), noEmail: true });   // emailed right here
   sendMail({
     to: helpEmail(),
     subject: 'HaulProof problem report — driver app',

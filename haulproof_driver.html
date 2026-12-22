@@ -482,6 +482,75 @@
   };
 })();
 </script>
+<!-- hp-problem-log: the same copy is in index.html, prepare.html and haulproof_driver.html (test/problems.test.js checks) -->
+<script>
+// Tells the server when something goes wrong on this page (problems.js keeps the list): a script error, a request the
+// server failed, or a "Couldn't…" message shown to the person. Kept on the device until it can be sent, so a problem
+// with no signal still arrives. A page can say where to send with window.hpProblemTo = function(){ return {url, headers}; }
+// (null = not yet) and add the PO # with window.hpProblemPo.
+(function(){
+  if (window.hpProblem) return;
+  var KEY = 'hp_problems', busy = false;
+  function load(){ try { var a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function save(a){ try { localStorage.setItem(KEY, JSON.stringify(a.slice(-20))); return true; } catch (e) { return false; } }
+  function send(){
+    if (busy || navigator.onLine === false) return;
+    var a = load(); if (!a.length) return;
+    var to = null; try { to = window.hpProblemTo ? window.hpProblemTo() : { url: '/api/problems' }; } catch (e) {}
+    if (!to || !to.url) return;
+    busy = true;
+    // Not fetch: a report must not set off the retry note or report itself
+    var x = new XMLHttpRequest(); x.open('POST', to.url); x.timeout = 20000; x.setRequestHeader('Content-Type', 'application/json');
+    for (var h in (to.headers || {})) x.setRequestHeader(h, to.headers[h]);
+    x.onloadend = function(){
+      busy = false;
+      // Signed out, or the server is down: keep it for later. Anything else is finished with.
+      if (!x.status || x.status === 401 || x.status >= 500) return;
+      save(load().filter(function(p){ return p.id !== a[0].id; })); setTimeout(send, 300);
+    };
+    x.send(JSON.stringify(a[0]));
+  }
+  window.hpProblem = function(kind, message, po){
+    try {
+      message = String(message || '').slice(0, 440); if (!message) return;
+      var a = load(), now = Date.now();
+      if (a.some(function(p){ return p.kind === kind && p.message === message && now - p.at < 600000; })) return;
+      if (po == null) { try { po = window.hpProblemPo ? window.hpProblemPo() : ''; } catch (e) { po = ''; } }
+      a.push({ id: now + '-' + Math.random().toString(36).slice(2, 8), at: now, kind: kind, message: message, po: po || '', page: location.pathname });
+      save(a); setTimeout(send, 500);
+    } catch (e) {}
+  };
+  // A message on screen that says something failed
+  window.hpProblemShown = function(m){ if (/couldn.t|could not|can.t reach|failed|went wrong|storage full|not loaded|isn.t on this phone/i.test(String(m || ''))) window.hpProblem('message', 'Shown on screen: ' + m); };
+  var realAlert = window.alert; window.alert = function(m){ window.hpProblemShown(m); return realAlert.call(window, m); };
+  window.addEventListener('error', function(e){
+    if (!e || !e.message || /ResizeObserver|^Script error/.test(e.message)) return;
+    window.hpProblem('script', e.message + (e.filename ? ' (' + String(e.filename).split('?')[0].split('/').pop() + ':' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason, m = r && (r.message || r.name) || r;
+    if (!m || (r && r.name === 'AbortError') || /failed to fetch|load failed|networkerror|offline/i.test(String(m))) return;
+    window.hpProblem('script', String(m));
+  });
+  if (window.fetch) {
+    var next = window.fetch;
+    window.fetch = function(input, init){
+      var u = '', how = 'GET';
+      try { u = new URL(typeof input === 'string' ? input : (input && input.url) || String(input), location.href); how = String((init && init.method) || (input && input.method) || 'GET').toUpperCase(); } catch (e) {}
+      var ours = u && u.origin === location.origin, what = ours ? how + ' ' + u.pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id') : '';
+      return next.apply(window, arguments).then(function(res){
+        if (ours && res.status >= 500) window.hpProblem('server', 'The server answered ' + res.status + ' to ' + what);
+        return res;
+      }, function(err){
+        if (ours && how !== 'GET' && navigator.onLine !== false && !(err && err.name === 'AbortError')) window.hpProblem('network', 'No answer from HaulProof to ' + what);
+        throw err;
+      });
+    };
+  }
+  window.addEventListener('online', function(){ setTimeout(send, 1500); });
+  setTimeout(send, 4000); setInterval(send, 60000);
+})();
+</script>
 <!-- Driver app languages: phrase list + translator (test/driveri18n.test.js) -->
 <script id="hp-i18n">
 window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funciona sin conexión en este teléfono","Готово · работает без интернета на этом устройстве"],
@@ -1985,7 +2054,7 @@ window.__startApp=function(){
     return pal[h%pal.length];
   }
   function initialsFor(role){ var a=adoptedByRole[role], nm=(a&&a.name)||""; if(!nm) return ""; return nm.split(/\s+/).map(function(w){return w[0]||"";}).join("").toUpperCase().slice(0,4); }
-  var tT; function toast(m){ var t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(tT); tT=setTimeout(function(){t.classList.remove("on");},2400); }
+  var tT; function toast(m){ if(window.hpProblemShown) hpProblemShown(m); var t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(tT); tT=setTimeout(function(){t.classList.remove("on");},2400); }
 
   /* ============ connectivity + sync ============ */
   function online(){ return navigator.onLine!==false; }
@@ -2048,6 +2117,7 @@ window.__startApp=function(){
           if(!res.ok){
             var body=await res.json().catch(function(){return {};});
             p.error = body.error || ("Upload failed ("+res.status+")");
+            if(window.hpProblem) hpProblem("upload", "A document waiting on the phone was turned down: "+p.error, p.poNumber);
             p.errorAt = Date.now(); changed=true;
             if(isLinkError(res.status, p.error)){ showLinkExpired(); break; }  // dead link — stop; reconnect fixes all of them
             if(res.status>=500) break;   // server trouble — stop and retry everything later
@@ -3558,6 +3628,9 @@ window.__startApp=function(){
   // A prepared load's details come from dispatch, so they start locked with an Edit button. A fresh
   // upload starts editable. "Save details" persists to the load on the server (for a prepared doc).
   var _drvCustomers = [];   // the org's customer list (for the picker), loaded on demand
+  // Where the hp-problem-log script in <head> sends this phone's problems, and which PO # was on screen
+  window.hpProblemTo=function(){ var u=driverApi("/app-problem"); return (u&&currentKey()) ? {url:u, headers:drvHeaders()} : null; };
+  window.hpProblemPo=function(){ return _paperUpload&&_paperUpload.po || ($("poNum")&&$("poNum").value) || ""; };
   function drvHeaders(){ var h={}; var k=currentKey(); if(k) h["X-Api-Key"]=k; var u=loadUnlock(); if(u) h["X-Driver-Unlock"]=u; return h; }
   function drvRenderCustSel(selectedId, selectedName){
     var sel=$("drvCustSel"); if(!sel) return;
@@ -3692,6 +3765,7 @@ window.__startApp=function(){
     if(g.poNumber) setDetailsMode(false, false);
     // The camera opens right away (still inside the driver's tap, so the phone allows it) — no second "Take photo" tap.
     // If they back out of the camera, the screen's own camera button is still there.
+    lsMark("hp_photo_try", {at:Date.now(), po:g.poNumber||"", stop:stopNum||null});
     if(g.poNumber) openCaptureNow();
   }
   function scanBolFor(g){
@@ -3833,7 +3907,22 @@ window.__startApp=function(){
   function startPhotoCapture(){ try{ if(online()) loadAi().catch(function(){}); }catch(e){}  /* warm the AI model while they frame the shot, so it's ready by the time they crop */
     var inApp=false; try{ inApp = localStorage.getItem("hp_cam_mode")==="inapp"; }catch(e){}
     if(inApp) openInAppCamera(); else startNativeCamera(); }
-  function startNativeCamera(){ $("camInput").value=""; $("camInput").click(); }
+  function startNativeCamera(){ $("camInput").value=""; camOpened(); $("camInput").click(); }
+  // ---- Photo trouble the phone never tells us about (DCI, load 126057, 12/22/26: no photo, no message, no trace) ----
+  // 1. A phone short on memory can shut this page down while its camera is open: the driver takes the photo and lands
+  //    on a freshly loaded app without it. The mark set here is still there when the page starts over.
+  // 2. The signed BOL photo was started from a load and 10 minutes later nothing has been sent.
+  function camOpened(){ lsMark("hp_cam_open", {at:Date.now(), po:hpProblemPo()}); }
+  function lsMark(k,v){ try{ if(v) localStorage.setItem(k,JSON.stringify(v)); else localStorage.removeItem(k); }catch(e){} }
+  function lsMarked(k){ try{ return JSON.parse(localStorage.getItem(k)||"null"); }catch(e){ return null; } }
+  function checkPhotoTry(){ var t=lsMarked("hp_photo_try"); if(!t || Date.now()-t.at<600000) return; lsMark("hp_photo_try",null);
+    if(Date.now()-t.at<172800000) hpProblem("photo-not-sent", "Started the signed BOL photo"+(t.stop?" for stop "+t.stop:"")+" and never sent it", t.po); }
+  (function(){ var c=lsMarked("hp_cam_open"); lsMark("hp_cam_open",null);
+    if(c && Date.now()-c.at<900000) hpProblem("camera-restart", "The phone closed the app while its camera was open, so the photo was lost", c.po);
+    setTimeout(checkPhotoTry, 5000); setInterval(checkPhotoTry, 60000); })();
+  $("camInput").addEventListener("change", function(){ lsMark("hp_cam_open",null); });
+  $("camInput").addEventListener("cancel", function(){ lsMark("hp_cam_open",null); });
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) setTimeout(function(){ lsMark("hp_cam_open",null); }, 3000); });   // still running: nothing was lost
   function layoutCamFrame(){
     var vw=window.innerWidth, vh=window.innerHeight;
     var fw=Math.min(vw*0.88, 540), fh=fw/0.773;       // 8.5 x 11 portrait page aspect
@@ -5623,7 +5712,7 @@ window.__startApp=function(){
     var b1=mkBtn("Go to Your loads","primary",function(){ try{ if(online()) syncOutbox(); }catch(e){} showView("route"); setTimeout(function(){ try{ loadMyLoads(); }catch(e){} },350); }); b1.classList.remove("sm"); b1.classList.add("block"); b1.style.marginBottom="10px";
     var b2=mkBtn("Save another document","ghost",function(){ enterSign(currentStop); }); b2.classList.remove("sm"); b2.classList.add("block");
     da.appendChild(b1); if(!paper && !fromLoad) da.appendChild(b2); da.scrollIntoView({behavior:"smooth"});   // a paper BOL's next stop starts from its card
-    if(paper) _paperUpload=null;
+    if(paper){ _paperUpload=null; lsMark("hp_photo_try",null); }
   }
   if($("saveLaterBtn")) $("saveLaterBtn").addEventListener("click", saveUnsigned);
   function getCtx(){ var cn=$("consName")?$("consName").value.trim():""; return currentStop ? {name:cn||currentStop.name,addr:currentStop.addr,gps:currentStop.deliveredGps||lastGps} : {name:cn,addr:"",gps:lastGps}; }

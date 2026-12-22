@@ -39,6 +39,7 @@ app.use((req, res, next) => {
   if (!INDEXABLE.has(req.path) || host.endsWith('.onrender.com')) res.set('X-Robots-Tag', 'noindex');
   next();
 });
+app.use(require('./problems').watchAnswers);   // every 5xx answer goes in the problem log
 app.use(cookieParser());
 // Normal JSON endpoints stay capped small (2mb) to limit memory/DoS. The photo-upload routes — pickup and
 // delivery photos — carry base64 images and legitimately need a much larger body, so route them to a 28mb parser
@@ -316,6 +317,7 @@ app.use('/api/doc-shares', require('./docshares').router);   // signed BOLs shar
 app.use('/api/customers', customersRouter);
 app.use('/api/trash', trashRouter);
 app.use('/api/backup', require('./backup').router);
+app.use('/api/problems', require('./problems').router);   // pages report what went wrong; master admin reads the list
 app.use('/api/hq', require('./hq').router);   // headquarters view: a parent company's locations, read-only
 app.use('/api/billing', require('./billing').router);   // master admin: plans & billing; /mine = a company's invite link
 app.use('/api/referral', require('./billing').publicRouter);   // public: who sent this invite link
@@ -877,6 +879,7 @@ app.post('/api/report-problem', requireAuth, (req, res) => {
   const ctx = String(b.context || '').trim().slice(0, 600);
   if (!note) return res.status(400).json({ error: 'Please describe the problem' });
   const u = req.user || {};
+  require('./problems').record({ source: 'desktop', kind: 'reported', message: note, who: u.name || u.email, whoId: u.id, company: u.orgName, device: req.get('user-agent'), noEmail: true });   // emailed right here
   try {
     sendMail({
       to: helpEmail(),
@@ -900,6 +903,7 @@ try { require('./emailretry').startRetryLoop(); } catch (e) { console.error('ema
 try { require('./samsara').start(); } catch (e) { console.error('samsara', e.message); }   // truck GPS -> arrive/depart times
 try { require('./checkon').start(); } catch (e) { console.error('check-on', e.message); }   // email the check-on list as loads become due
 try { require('./pickupclean').cleanRecent(); } catch (e) { console.error('pickup photos', e.message); }   // last week's pickup photos of the BOL: clean up once
+app.use(require('./problems').noteFailure);
 // On a deploy Render sends SIGTERM to the old server before starting the new one (the disk can't be shared).
 // Stop taking new requests but let ones already running finish, so a request is either fully done or never
 // started — the pages then safely retry anything that got a 502/503 while the new server boots.
@@ -924,3 +928,4 @@ function shutDown(sig) {
 }
 process.on('SIGTERM', () => shutDown('SIGTERM'));
 process.on('SIGINT', () => shutDown('SIGINT'));
+httpServer.once('listening', () => { try { require('./problems').start(); } catch (e) { console.error('problem log', e.message); } });

@@ -540,6 +540,75 @@
   };
 })();
 </script>
+<!-- hp-problem-log: the same copy is in index.html, prepare.html and haulproof_driver.html (test/problems.test.js checks) -->
+<script>
+// Tells the server when something goes wrong on this page (problems.js keeps the list): a script error, a request the
+// server failed, or a "Couldn't…" message shown to the person. Kept on the device until it can be sent, so a problem
+// with no signal still arrives. A page can say where to send with window.hpProblemTo = function(){ return {url, headers}; }
+// (null = not yet) and add the PO # with window.hpProblemPo.
+(function(){
+  if (window.hpProblem) return;
+  var KEY = 'hp_problems', busy = false;
+  function load(){ try { var a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function save(a){ try { localStorage.setItem(KEY, JSON.stringify(a.slice(-20))); return true; } catch (e) { return false; } }
+  function send(){
+    if (busy || navigator.onLine === false) return;
+    var a = load(); if (!a.length) return;
+    var to = null; try { to = window.hpProblemTo ? window.hpProblemTo() : { url: '/api/problems' }; } catch (e) {}
+    if (!to || !to.url) return;
+    busy = true;
+    // Not fetch: a report must not set off the retry note or report itself
+    var x = new XMLHttpRequest(); x.open('POST', to.url); x.timeout = 20000; x.setRequestHeader('Content-Type', 'application/json');
+    for (var h in (to.headers || {})) x.setRequestHeader(h, to.headers[h]);
+    x.onloadend = function(){
+      busy = false;
+      // Signed out, or the server is down: keep it for later. Anything else is finished with.
+      if (!x.status || x.status === 401 || x.status >= 500) return;
+      save(load().filter(function(p){ return p.id !== a[0].id; })); setTimeout(send, 300);
+    };
+    x.send(JSON.stringify(a[0]));
+  }
+  window.hpProblem = function(kind, message, po){
+    try {
+      message = String(message || '').slice(0, 440); if (!message) return;
+      var a = load(), now = Date.now();
+      if (a.some(function(p){ return p.kind === kind && p.message === message && now - p.at < 600000; })) return;
+      if (po == null) { try { po = window.hpProblemPo ? window.hpProblemPo() : ''; } catch (e) { po = ''; } }
+      a.push({ id: now + '-' + Math.random().toString(36).slice(2, 8), at: now, kind: kind, message: message, po: po || '', page: location.pathname });
+      save(a); setTimeout(send, 500);
+    } catch (e) {}
+  };
+  // A message on screen that says something failed
+  window.hpProblemShown = function(m){ if (/couldn.t|could not|can.t reach|failed|went wrong|storage full|not loaded|isn.t on this phone/i.test(String(m || ''))) window.hpProblem('message', 'Shown on screen: ' + m); };
+  var realAlert = window.alert; window.alert = function(m){ window.hpProblemShown(m); return realAlert.call(window, m); };
+  window.addEventListener('error', function(e){
+    if (!e || !e.message || /ResizeObserver|^Script error/.test(e.message)) return;
+    window.hpProblem('script', e.message + (e.filename ? ' (' + String(e.filename).split('?')[0].split('/').pop() + ':' + e.lineno + ')' : ''));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason, m = r && (r.message || r.name) || r;
+    if (!m || (r && r.name === 'AbortError') || /failed to fetch|load failed|networkerror|offline/i.test(String(m))) return;
+    window.hpProblem('script', String(m));
+  });
+  if (window.fetch) {
+    var next = window.fetch;
+    window.fetch = function(input, init){
+      var u = '', how = 'GET';
+      try { u = new URL(typeof input === 'string' ? input : (input && input.url) || String(input), location.href); how = String((init && init.method) || (input && input.method) || 'GET').toUpperCase(); } catch (e) {}
+      var ours = u && u.origin === location.origin, what = ours ? how + ' ' + u.pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, ':id') : '';
+      return next.apply(window, arguments).then(function(res){
+        if (ours && res.status >= 500) window.hpProblem('server', 'The server answered ' + res.status + ' to ' + what);
+        return res;
+      }, function(err){
+        if (ours && how !== 'GET' && navigator.onLine !== false && !(err && err.name === 'AbortError')) window.hpProblem('network', 'No answer from HaulProof to ' + what);
+        throw err;
+      });
+    };
+  }
+  window.addEventListener('online', function(){ setTimeout(send, 1500); });
+  setTimeout(send, 4000); setInterval(send, 60000);
+})();
+</script>
 </head>
 <body>
 <div class="bar">
@@ -868,6 +937,11 @@
       <span style="font-weight:700;">Document storage:</span>
       <div style="flex:1;max-width:280px;height:8px;border-radius:99px;background:var(--line);overflow:hidden;"><i id="storageBar" style="display:block;height:100%;width:0;background:var(--ok);"></i></div>
       <span id="storageText"></span>
+    </div>
+    <div id="problemBox" class="hide" style="max-width:1100px;margin:-6px auto 14px;font-size:12.5px;color:var(--muted);">
+      <span style="font-weight:700;">Problems, last 7 days:</span> <span id="problemText">…</span>
+      <button type="button" class="ghost" id="problemToggle" aria-expanded="false" style="padding:3px 10px;font-size:12px;">Show</button>
+      <div id="problemList" class="hide" style="margin-top:8px;max-height:420px;overflow:auto;"></div>
     </div>
     <div id="backupLine" class="hide" style="max-width:1100px;margin:-6px auto 14px;font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <span style="font-weight:700;">Backups:</span><span id="backupText">…</span>
@@ -2362,7 +2436,7 @@
       show('receiversCard', true); loadReceivers();
       if ($('recvAddFind')) $('recvAddFind').classList.add('hide'); if ($('nrToggle')) $('nrToggle').classList.remove('hide'); if ($('recvDupBtn')) $('recvDupBtn').classList.remove('hide');
       [...CUSTOMER_CARDS, 'custManageCard'].forEach(id => show(id, false));
-      loadStorageGauge(); loadBackupLine();
+      loadStorageGauge(); loadProblems(); loadBackupLine();
     } else if (u.orgKind === 'broker') {
       // Broker's space: loads customers handed them, their approved-carrier roster, their own documents + drivers, logins.
       SUPER_CARDS.forEach(id => show(id, false));
@@ -2928,6 +3002,23 @@
       box.classList.remove('hide');
     } catch (e) {}
   }
+  // Master admin: what went wrong on drivers' phones, desktops and the server (problems.js)
+  async function loadProblems(){
+    const box = $('problemBox'); if (!box) return;
+    try {
+      const rows = (await api('/api/problems?days=7')).results || [], day = rows.filter(p => p.lastAt > Date.now() - 864e5).length;
+      const n = s => rows.filter(p => p.source === s).length;
+      $('problemText').textContent = rows.length ? day + ' in the last 24 hours · ' + n('driver') + ' driver app · ' + n('desktop') + ' desktop · ' + n('server') + ' server' : 'none';
+      $('problemToggle').classList.toggle('hide', !rows.length);
+      const where = { driver: 'Driver app', desktop: 'Desktop', server: 'Server' };
+      $('problemList').innerHTML = '<table><thead><tr><th>When</th><th>Where</th><th>Who</th><th>PO #</th><th>What happened</th></tr></thead><tbody>' + rows.map(p =>
+        '<tr><td style="white-space:nowrap;">' + esc(fmtTS(p.lastAt)) + '</td><td>' + esc(where[p.source] || p.source) + '</td><td>' + esc(p.who || '—') + (p.company ? '<br><span style="color:var(--muted);">' + esc(p.company) + '</span>' : '')
+        + '</td><td style="white-space:nowrap;">' + esc(p.po || '—') + '</td><td title="' + esc(p.device || '') + '">' + (p.kind === 'reported' ? '<b>Reported:</b> ' : '') + esc(p.message) + (p.times > 1 ? ' <b>×' + p.times + '</b>' : '') + '</td></tr>').join('') + '</tbody></table>';
+      box.classList.remove('hide');
+    } catch (e) { box.classList.add('hide'); }
+  }
+  if ($('problemToggle')) $('problemToggle').onclick = () => { const open = $('problemList').classList.toggle('hide') === false;
+    $('problemToggle').textContent = open ? 'Hide' : 'Show'; $('problemToggle').setAttribute('aria-expanded', String(open)); };
   if ($('backupDl')) $('backupDl').onclick = async () => {
     const b = $('backupDl'); b.disabled = true; b.textContent = 'Preparing…';
     try {

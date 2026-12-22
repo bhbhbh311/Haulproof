@@ -545,6 +545,15 @@ const TOOLS = [
         ...(o.mergedInto ? { merged_into: (parent.get(o.mergedInto) || {}).name || o.mergedInto } : {}), documents_delivered: docs.get(o.id).n,
         used_by: custs.all(o.id).map(r => r.name), bol_contacts: contacts.all(o.id).map(c => c.email + (c.receiveBol ? ' (gets BOL)' : '')) })) }; } },
 
+  { name: 'recent_problems', title: 'What went wrong lately (master admin)', masterOnly: true,
+    description: 'Master admin only: the HaulProof problem log across every company — errors on drivers’ phones, on desktop pages and on the server, freezes and restarts, and what people sent with “Report a problem”. Use it for “is HaulProof working?”, “any errors today?” or when a driver or carrier says it didn’t work. times = how often the same problem repeated.',
+    inputSchema: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 60, description: 'How many days back (default 1)' }, search: str('Only problems mentioning this driver, company, PO # or text') } }, annotations: { readOnlyHint: true },
+    run: async (_user, a) => {
+      const P = require('./problems'), q = String(a.search || '').trim().toLowerCase(), days = Math.min(60, Math.max(1, Number(a.days) || 1));
+      const rows = P.list(days).filter(p => !q || [p.who, p.company, p.po, p.message].join(' ').toLowerCase().includes(q));
+      return { days, total: rows.length, problems: rows.slice(0, 100).map(p => ({ last: P.when(p.lastAt) + ' Central', first: P.when(p.firstAt) + ' Central', times: p.times, where: P.WHERE[p.source] || p.source,
+        kind: p.kind, message: p.message, po: p.po || null, who: p.who || null, company: p.company || null, page: p.page || null, device: p.device || null })) };
+    } },
   { name: 'use_company', title: 'Work in a company (master admin)', masterOnly: true,
     description: 'Master admin only: switch this connection to work in one company. Everything after this (loads, drivers, documents, needs_attention) happens in that company as its HaulProof Help login, until you switch again. Tell the user which company you are now working in.',
     inputSchema: { type: 'object', properties: { company: str('Company name or id') }, required: ['company'] },
