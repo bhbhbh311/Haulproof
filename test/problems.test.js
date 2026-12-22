@@ -76,6 +76,23 @@ test('email: new problems go out once', async () => {
   assert.ok(rows().every(r => r.emailedAt)); assert.strictEqual(await P.mailNew(), null);
 });
 
+test('full disk: problems are still listed and emailed once, and low space is reported as it gets worse', async () => {
+  wipe();
+  const pages = db.pragma('page_count', { simple: true }); db.pragma('max_page_count = ' + pages);
+  db.exec('CREATE TABLE IF NOT EXISTS filler (x)');
+  assert.throws(() => { for (;;) db.prepare('INSERT INTO filler VALUES (?)').run('x'.repeat(4000)); }, /full/);
+  const real = db.prepare; const fail = sql => { if (/INSERT INTO app_problems/.test(sql)) throw new Error('database or disk is full'); return real.call(db, sql); };
+  db.prepare = fail;
+  try {
+    const at = left => P.checkDisk(() => ({ bavail: left, blocks: 100 }));
+    at(40); assert.strictEqual(P.list(1).length, 0);
+    at(12); at(11); at(0); at(0);
+    assert.deepStrictEqual(P.list(1).map(p => /full: 12% left|is full/.exec(p.message)[0]).sort(), ['full: 12% left', 'is full']);
+    const now = Date.now; Date.now = () => now() + 31 * 60000;
+    try { assert.strictEqual(await P.mailNew(), 2); Date.now = () => now() + 62 * 60000; assert.strictEqual(await P.mailNew(), null); } finally { Date.now = now; }
+  } finally { db.prepare = real; db.pragma('max_page_count = 1073741823'); db.exec('DROP TABLE filler'); }
+});
+
 test('routes: a driver’s phone can report, a stranger can’t, 5xx answers are logged, and only the master admin reads the list', async () => {
   wipe();
   const org = crypto.randomUUID(), token = 'dk_' + crypto.randomUUID();

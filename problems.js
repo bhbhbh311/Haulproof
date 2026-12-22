@@ -9,6 +9,8 @@ const express = require('express');
 const { db, DATA_DIR } = require('./db');
 const { requireAuth, requireSuper } = require('./auth');
 
+// A full disk (12/22/26) must not keep HaulProof from starting just because this table can't be made.
+try {
 db.exec(`CREATE TABLE IF NOT EXISTS app_problems (
   id TEXT PRIMARY KEY, firstAt INTEGER NOT NULL, lastAt INTEGER NOT NULL, times INTEGER NOT NULL DEFAULT 1,
   source TEXT NOT NULL,              -- driver | desktop | server
@@ -16,6 +18,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS app_problems (
   who TEXT, whoId TEXT, company TEXT, device TEXT, emailedAt INTEGER
 )`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_app_problems_last ON app_problems (lastAt)`);
+} catch (e) { console.error('problem log table', e.message); }
 
 const HOUR = 3600000, KEEP_DAYS = 60, MAX_PER_HOUR = 60;
 // One plain line, cut to size, with sign-in keys and tokens taken out.
@@ -29,21 +32,29 @@ function tooMany(who) {
   return c.n > MAX_PER_HOUR;
 }
 
+// Problems the database couldn't take (disk full) are held in memory, so they still get listed and emailed.
+const unsaved = [];
+function hold(row, now, noEmail) {
+  const same = unsaved.find(p => ['source', 'kind', 'message', 'whoId', 'po'].every(k => p[k] === row[k]) && p.lastAt > now - HOUR);
+  if (same) { same.times++; same.lastAt = now; }
+  else if (unsaved.length < 100) unsaved.push({ id: crypto.randomUUID(), firstAt: now, lastAt: now, times: 1, ...row, emailedAt: noEmail ? now : null });
+}
+
 // Never throws: noting a problem must not cause another one. The same problem from the same person within an hour is
 // one row with a count. noEmail: keep it in the log only (already emailed another way, or the app recovered).
 function record({ source, kind, message, page, po, who, whoId, company, device, noEmail }) {
+  const now = Date.now(); let row = null;
   try {
-    const row = { source, kind: clean(kind, 40) || 'error', message: clean(message, 500) || '(no message)', page: clean(page, 160), po: clean(po, 60),
+    row = { source, kind: clean(kind, 40) || 'error', message: clean(message, 500) || '(no message)', page: clean(page, 160), po: clean(po, 60),
       who: clean(who, 120), whoId: clean(whoId, 80), company: clean(company, 120), device: clean(device, 240) };
     if (tooMany(source + '|' + row.whoId)) return;
-    const now = Date.now();
     const same = db.prepare(`SELECT id FROM app_problems WHERE source = ? AND kind = ? AND message = ? AND whoId = ? AND po = ? AND lastAt > ?`)
       .get(source, row.kind, row.message, row.whoId, row.po, now - HOUR);
     if (same) { db.prepare(`UPDATE app_problems SET times = times + 1, lastAt = ? WHERE id = ?`).run(now, same.id); return; }
     db.prepare(`INSERT INTO app_problems (id, firstAt, lastAt, source, kind, message, page, po, who, whoId, company, device, emailedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(crypto.randomUUID(), now, now, source, row.kind, row.message, row.page, row.po, row.who, row.whoId, row.company, row.device, noEmail ? now : null);
     console.warn(`[PROBLEM] ${source} ${row.kind}: ${row.message}` + (row.po ? ' po=' + row.po : '') + (row.who ? ' who=' + row.who : '') + (row.company ? ' at ' + row.company : '') + (row.page ? ' page=' + row.page : ''));
-  } catch (e) { console.error('problem log', e.message); }
+  } catch (e) { console.error('problem log', e.message); if (row) hold(row, now, noEmail); }
 }
 // What a page sends: { kind, message, page, po, at }. `at` is when it happened, if the phone had to wait for signal.
 function fromPage(req, source, b, person) {
@@ -53,7 +64,9 @@ function fromPage(req, source, b, person) {
 }
 
 function list(days) {
-  return db.prepare(`SELECT * FROM app_problems WHERE lastAt >= ? ORDER BY lastAt DESC LIMIT 300`).all(Date.now() - days * 24 * HOUR);
+  const since = Date.now() - days * 24 * HOUR; let rows = [];
+  try { rows = db.prepare(`SELECT * FROM app_problems WHERE lastAt >= ? ORDER BY lastAt DESC LIMIT 300`).all(since); } catch (e) { console.error('problem log', e.message); }
+  return unsaved.filter(p => p.lastAt >= since).concat(rows).sort((a, b) => b.lastAt - a.lastAt).slice(0, 300);
 }
 const when = ms => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const WHERE = { driver: 'Driver app', desktop: 'Desktop', server: 'Server' };
@@ -104,11 +117,25 @@ function watchFreezes(limitMs = 5000) {
   }, 1000).unref();
 }
 
+// Little room left on the disk: say so while there is still time (12/22/26: it filled up and a driver's BOL was refused).
+let diskLevel = 0;   // 0 fine, 1 under 15% left, 2 under 5%, 3 full. Reported each time it gets worse.
+function checkDisk(stat = () => fs.statfsSync(DATA_DIR)) {
+  try {
+    const s = stat(), left = Math.floor(s.bavail / s.blocks * 100), level = left < 1 ? 3 : left < 5 ? 2 : left < 15 ? 1 : 0, worse = level > diskLevel;
+    diskLevel = level;
+    if (worse) record({ source: 'server', kind: 'disk', message: 'The HaulProof disk is ' + (level === 3 ? 'full' : 'nearly full: ' + left + '% left')
+      + '. A full disk refuses photos, signed BOLs and changes. Make it bigger in Render: haulproof, Disks.' });
+  } catch (e) {}
+}
+
 // ---- Email: the first new problem goes out within a couple of minutes, then at most one email every 30 minutes ----
 let lastMail = 0;
+const mailed = new Set();   // already emailed, for when the database can't be marked
 async function mailNew() {
   if (process.env.PROBLEM_EMAILS === 'off' || Date.now() - lastMail < 30 * 60000) return null;
-  const rows = db.prepare(`SELECT * FROM app_problems WHERE emailedAt IS NULL ORDER BY firstAt LIMIT 40`).all();
+  let rows = [];
+  try { rows = db.prepare(`SELECT * FROM app_problems WHERE emailedAt IS NULL ORDER BY firstAt LIMIT 40`).all(); } catch (e) {}
+  rows = unsaved.filter(p => !p.emailedAt).concat(rows).filter(p => !mailed.has(p.id)).slice(0, 40);
   if (!rows.length) return null;
   lastMail = Date.now();
   const { sendMail, helpEmail, portalUrl } = require('./mailer');
@@ -117,7 +144,10 @@ async function mailNew() {
   const r = await sendMail({ to: helpEmail(), subject: 'HaulProof problems: ' + rows.length + ' new',
     text: 'HaulProof noticed ' + (rows.length === 1 ? 'a problem' : rows.length + ' problems') + ':\n\n' + lines.join('\n\n')
       + '\n\nThe full list is on the Master Admin screen: ' + portalUrl() + '/app' });
-  if (r && (r.sent || r.simulated)) { const up = db.prepare(`UPDATE app_problems SET emailedAt = ? WHERE id = ?`); rows.forEach(p => up.run(Date.now(), p.id)); }
+  if (r && (r.sent || r.simulated)) {
+    rows.forEach(p => mailed.add(p.id));
+    try { const up = db.prepare(`UPDATE app_problems SET emailedAt = ? WHERE id = ?`); rows.forEach(p => up.run(Date.now(), p.id)); } catch (e) { console.error('problem log', e.message); }
+  }
   return rows.length;
 }
 
@@ -126,8 +156,9 @@ function start() {
   watchFreezes();
   process.on('uncaughtExceptionMonitor', e => record({ source: 'server', kind: 'crash', message: 'HaulProof crashed: ' + (e && e.message || e) }));
   const prune = () => { try { db.prepare(`DELETE FROM app_problems WHERE lastAt < ?`).run(Date.now() - KEEP_DAYS * 24 * HOUR); } catch (e) {} };
+  checkDisk(); setInterval(() => checkDisk(), 10 * 60000).unref();
   prune(); setInterval(prune, 24 * HOUR).unref();
   setInterval(() => mailNew().catch(e => console.error('problem email', e.message)), 60000).unref();
 }
 
-module.exports = { router, record, fromPage, list, watchAnswers, noteFailure, noteRestart, mailNew, start, when, WHERE };
+module.exports = { router, record, fromPage, list, watchAnswers, noteFailure, noteRestart, checkDisk, mailNew, start, when, WHERE };
