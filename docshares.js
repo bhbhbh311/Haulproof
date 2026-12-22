@@ -14,6 +14,8 @@ const { db } = require('./db');
 const { requireAuth, createUser } = require('./auth');
 const { sendMail, loginInviteMail } = require('./mailer');
 
+// A full disk (12/22/26) must not keep HaulProof from starting: the table is then made at the next start.
+try {
 db.exec(`CREATE TABLE IF NOT EXISTS doc_shares (
   id            TEXT PRIMARY KEY,
   ownerOrgId    TEXT NOT NULL,     -- whose loads (the company that wrote the rule)
@@ -30,6 +32,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS doc_shares (
 )`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_docshares_viewer ON doc_shares(viewerOrgId)`);
 db.exec(`CREATE INDEX IF NOT EXISTS idx_docshares_owner ON doc_shares(ownerOrgId)`);
+} catch (e) { console.error('shared BOLs table', e.message); }
 try { db.exec(`ALTER TABLE orgs ADD COLUMN viewerOfOrgId TEXT`); } catch (e) {}   // the owner that set up this viewer company
 
 const router = express.Router();
@@ -63,7 +66,8 @@ function ruleMatches(rule, l, pod) {
 }
 function activeRulesFor(viewerOrgId) {
   if (!viewerOrgId) return [];
-  return db.prepare(`SELECT * FROM doc_shares WHERE viewerOrgId = ? AND active = 1`).all(viewerOrgId);
+  try { return db.prepare(`SELECT * FROM doc_shares WHERE viewerOrgId = ? AND active = 1`).all(viewerOrgId); }
+  catch (e) { console.error('shared BOLs', e.message); return []; }
 }
 // pods.canAccess: may this company open this document because a rule shares it?
 function viewerCanSee(viewerOrgId, pod) {
