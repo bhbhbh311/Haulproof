@@ -890,9 +890,6 @@ app.post('/api/report-problem', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// Make sure every company already in the system has its "HaulProof Help" admin login (idempotent).
-try { backfillSupportAdmins(); } catch (e) { console.error('backfillSupportAdmins', e && e.message); }
-
 const PORT = process.env.PORT || 4000;
 try { digest.startDailyDigest(); } catch (e) { console.error('digest arm', e && e.message); }
 try { require('./emailretry').startRetryLoop(); } catch (e) { console.error('email retry loop', e.message); }   // retry failed signed-copy emails
@@ -913,6 +910,8 @@ const httpServer = app.listen(PORT, () => {
     console.log(`   ${REDIRECT_URI}`);
   }
 });
+// Make sure every company already in the system has its "HaulProof Help" admin login (idempotent, in the background).
+httpServer.once('listening', () => backfillSupportAdmins().catch(e => console.error('backfillSupportAdmins', e && e.message)));
 let _stopping = false;
 function shutDown(sig) {
   if (_stopping) return; _stopping = true;

@@ -27,6 +27,18 @@ function createUser({ email, name, role, password, orgId }) {
 // help. The login email is haulproofhelp+<company-slug>@haulproofepod.com: unique per company (the users table
 // requires a unique email), but every one of them still delivers to the HaulProofHelp@haulproofepod.com inbox.
 const HELP_PASSWORD = (process.env.HAULPROOF_HELP_PASSWORD || '').trim();
+// The password check is slow on purpose (~0.1-0.4 s of CPU) and holds up every other request while it runs. The master
+// admin's connector comes through here on every call, so a burst of calls froze the server until Render restarted it
+// (12/21 and 12/22/26). Remember which saved hash already passed; a changed hash is checked again.
+const _helpOk = new Map();   // user id -> the passHash that matched HELP_PASSWORD
+const helpChecked = u => !!u.passHash && _helpOk.get(u.id) === u.passHash;
+function setHelpPassword(userId) {
+  try {
+    const h = bcrypt.hashSync(HELP_PASSWORD, 10);
+    db.prepare(`UPDATE users SET passHash = ?, role = 'admin' WHERE id = ?`).run(h, userId);
+    _helpOk.set(userId, h);
+  } catch (e) {}
+}
 // Ensure the support admin login exists for an org (creating it if needed), and keep its password in sync with
 // the current shared password. Idempotent — safe to call on every org-create and on boot. Returns the user row.
 function ensureSupportAdmin(orgId) {
@@ -34,8 +46,9 @@ function ensureSupportAdmin(orgId) {
   let u = db.prepare(`SELECT * FROM users WHERE orgId = ? AND email LIKE 'haulproofhelp+%@haulproofepod.com'`).get(orgId);
   if (u) {
     // Keep every support login on the current shared password (so it always works even if the password changes).
-    if (HELP_PASSWORD && (!u.passHash || !bcrypt.compareSync(HELP_PASSWORD, u.passHash))) {
-      try { db.prepare(`UPDATE users SET passHash = ?, role = 'admin' WHERE id = ?`).run(bcrypt.hashSync(HELP_PASSWORD, 10), u.id); } catch (e) {}
+    if (HELP_PASSWORD && !helpChecked(u)) {
+      if (u.passHash && bcrypt.compareSync(HELP_PASSWORD, u.passHash)) _helpOk.set(u.id, u.passHash);
+      else setHelpPassword(u.id);
     }
     return db.prepare(`SELECT * FROM users WHERE id = ?`).get(u.id);
   }
@@ -50,12 +63,20 @@ function ensureSupportAdmin(orgId) {
   catch (e) { return db.prepare(`SELECT * FROM users WHERE orgId = ? AND email LIKE 'haulproofhelp+%@haulproofepod.com'`).get(orgId); }
   return db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
 }
-// Create the support admin for every existing company (customer/carrier/broker). Idempotent; run on boot.
-function backfillSupportAdmins() {
-  try {
-    const orgs = db.prepare(`SELECT id FROM orgs WHERE kind IN ('customer','carrier','broker')`).all();
-    orgs.forEach(o => { try { ensureSupportAdmin(o.id); } catch (e) {} });
-  } catch (e) {}
+// Create the support admin for every existing company (customer/carrier/broker). Idempotent; run after the server is
+// up, one company at a time with a breather between, so a restart isn't held up by a password check per company.
+async function backfillSupportAdmins() {
+  const orgs = db.prepare(`SELECT id FROM orgs WHERE kind IN ('customer','carrier','broker')`).all();
+  const find = db.prepare(`SELECT id, passHash FROM users WHERE orgId = ? AND email LIKE 'haulproofhelp+%@haulproofepod.com'`);
+  for (const o of orgs) {
+    try {
+      const u = find.get(o.id);
+      if (u && (!HELP_PASSWORD || helpChecked(u))) continue;
+      if (u && u.passHash && await bcrypt.compare(HELP_PASSWORD, u.passHash)) _helpOk.set(u.id, u.passHash);
+      else ensureSupportAdmin(o.id);
+    } catch (e) {}
+    await new Promise(ok => setTimeout(ok, 200));
+  }
 }
 
 // What kind of org a user belongs to ('customer' | 'carrier' | null for super-admin).
