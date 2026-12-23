@@ -578,6 +578,10 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
     || !!db.prepare(`SELECT 1 FROM pods WHERE loadId = ? AND (assignedDriverId = ? OR signedByDriverId = ?) LIMIT 1`).get(load.id, r.driver.id, r.driver.id);
   if (!engaged) return res.status(403).json({ error: 'This load is not assigned to you' });
   const b = req.body || {};
+  const { at, cid } = sentLate(b);
+  let had = []; try { had = JSON.parse(load.pickedUpPhotos || '[]') || []; } catch (e) {}
+  if (cid && load.pickedUpAt && (had.some(p => p && p.cid === cid) || (!(b.photos || []).length && Math.abs(load.pickedUpAt - at) < 60000)))
+    return res.json({ ok: true, pickedUpAt: load.pickedUpAt, pickedUpGps: null, photoCount: had.length, already: true });   // the phone missed our first answer
   // What this load's company (and its customer) requires before "Pickup complete"
   let need = {};
   try { need = steps.flagsFor(load.orgId || org, load.customerId || null); } catch (e) {}
@@ -592,7 +596,6 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
   const photosIn = Array.isArray(b.photos)
     ? b.photos.filter(s => typeof s === 'string' && s.indexOf('data:image/') === 0).slice(0, 6) : [];
   if (requirePhoto && !photosIn.length) return res.status(400).json({ error: 'A photo is required at pickup — take at least one.' });
-  const at = Date.now();
   let gps = null;
   if (b.gps && typeof b.gps.lat === 'number' && typeof b.gps.lng === 'number') {
     gps = { lat: b.gps.lat, lng: b.gps.lng, acc: (typeof b.gps.acc === 'number' ? Math.round(b.gps.acc) : null) };
@@ -607,7 +610,7 @@ router.post('/my-loads/:loadId/pickup', express.json({ limit: '28mb' }), (req, r
         const m = /^data:image\/[\w.+-]+;base64,(.+)$/.exec(durl);
         if (!m) return;
         const pid = crypto.randomUUID();
-        try { fs.writeFileSync(path.join(dir, pid + '.jpg'), Buffer.from(m[1], 'base64')); photoRefs.push({ id: pid, at }); } catch (e) {}
+        try { fs.writeFileSync(path.join(dir, pid + '.jpg'), Buffer.from(m[1], 'base64')); photoRefs.push(cid ? { id: pid, at, cid } : { id: pid, at }); } catch (e) {}
       });
     } catch (e) {}
   }
@@ -671,6 +674,13 @@ async function emailPickupNotice(load, at, photoRefs) {
   logEvent({ orgId: load.orgId, loadId: load.id, poNumber: load.poNumber, type: 'emailed', detail, actor: 'HaulProof' });
 }
 
+// Photos that waited on the phone for signal: how long ago the driver tapped (an age, so a wrong phone clock doesn't
+// matter) gives the real time, and the phone's id for that send keeps a repeat from filing the photos twice.
+function sentLate(b) {
+  const age = Number(b.ageMs);
+  return { at: Date.now() - (Number.isFinite(age) && age > 0 ? Math.min(age, 7 * 86400000) : 0),
+    cid: /^[\w-]{6,64}$/.test(String(b.clientId || '')) ? String(b.clientId) : null };
+}
 // Driver taps "On my way to pickup" — stamps the load with the time (and GPS) the truck set off, so dispatch and a
 // connected FMS see the load is en route before the driver reaches the shipper. Re-tapping refreshes it; Undo clears it.
 router.post('/my-loads/:loadId/en-route', express.json(), (req, res) => {
@@ -883,7 +893,9 @@ router.post('/my-loads/:loadId/delivery-photos', express.json({ limit: '28mb' })
     ? b.photos.filter(s => typeof s === 'string' && s.indexOf('data:image/') === 0).slice(0, 6) : [];
   if (!photosIn.length) return res.status(400).json({ error: 'No photos to save' });
   let stopNumber = null; { const n = parseInt(b.stopNumber, 10); if (Number.isFinite(n) && n > 0) stopNumber = n; }
-  const at = Date.now();
+  const { at, cid } = sentLate(b);
+  let had = []; try { had = JSON.parse(load.deliveredPhotos || '[]') || []; } catch (e) {}
+  if (cid && had.some(p => p && p.cid === cid)) return res.json({ ok: true, added: 0, total: had.length, already: true });
   const newRefs = [];
   try {
     const dir = path.join(DATA_DIR, 'delivery-photos');
@@ -892,7 +904,7 @@ router.post('/my-loads/:loadId/delivery-photos', express.json({ limit: '28mb' })
       const m = /^data:image\/[\w.+-]+;base64,(.+)$/.exec(durl);
       if (!m) return;
       const pid = crypto.randomUUID();
-      try { fs.writeFileSync(path.join(dir, pid + '.jpg'), Buffer.from(m[1], 'base64')); newRefs.push({ id: pid, at, stopNumber: stopNumber }); } catch (e) {}
+      try { fs.writeFileSync(path.join(dir, pid + '.jpg'), Buffer.from(m[1], 'base64')); newRefs.push(cid ? { id: pid, at, stopNumber: stopNumber, cid } : { id: pid, at, stopNumber: stopNumber }); } catch (e) {}
     });
   } catch (e) {}
   if (!newRefs.length) return res.status(500).json({ error: 'Could not save the photos' });

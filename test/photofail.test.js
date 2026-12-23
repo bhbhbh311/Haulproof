@@ -57,3 +57,34 @@ test('a failed check for a new version is not reported as a problem', () => {
   P.fromPage(req, 'driver', { kind: 'script', message: 'x is not defined' }, who);
   assert.deepEqual(P.list(1).filter(p => p.whoId === 't1').map(p => p.message), ['x is not defined']);
 });
+
+test('photos that waited for signal: filed once however often they are sent, at the time the driver tapped', async () => {
+  const now = Date.now(), JPG = 'data:image/jpeg;base64,' + Buffer.alloc(300, 7).toString('base64');
+  db.prepare('INSERT INTO orgs (id, name, kind, deviceKey, createdAt) VALUES (?,?,?,?,?)').run('o2', 'WAIT CARRIER', 'carrier', 'dk_wait', now);
+  db.prepare('INSERT INTO drivers (id, orgId, name, token, active, mustChangePin, createdAt) VALUES (?,?,?,?,1,0,?)').run('d2', 'o2', 'Wait Driver', 'tok_wait', now);
+  db.prepare('INSERT INTO loads (id, orgId, poNumber, createdAt) VALUES (?,?,?,?)').run('l2', 'o2', 'W-1', now);
+  const app = express(); app.use('/api/drivers', require('../drivers').router || require('../drivers'));
+  const srv = await new Promise(r => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const send = (what, body) => fetch(`http://127.0.0.1:${srv.address().port}/api/drivers/my-loads/l2/${what}`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'tok_wait' }, body: JSON.stringify(body) }).then(r => r.json());
+  const load = () => db.prepare('SELECT * FROM loads WHERE id = ?').get('l2');
+  try {
+    const pick = { photos: [JPG, JPG], clientId: 'wait-pickup-1', ageMs: 2 * 3600000 };
+    assert.equal((await send('pickup', pick)).photoCount, 2);
+    assert.ok(Math.abs(load().pickedUpAt - (Date.now() - 2 * 3600000)) < 10000, 'two hours ago, not now');
+    const again = await send('pickup', pick);
+    assert.ok(again.ok && again.already); assert.equal(JSON.parse(load().pickedUpPhotos).length, 2);
+    const del = { photos: [JPG], stopNumber: 1, clientId: 'wait-delivery-1', ageMs: 60000 };
+    assert.equal((await send('delivery-photos', del)).added, 1);
+    assert.equal((await send('delivery-photos', del)).added, 0);
+    assert.equal(JSON.parse(load().deliveredPhotos).length, 1);
+    assert.equal((await send('delivery-photos', { photos: [JPG], stopNumber: 2 })).added, 1, 'an older app without an id still works');
+    assert.ok(Math.abs(JSON.parse(load().deliveredPhotos)[1].at - Date.now()) < 10000);
+  } finally { srv.close(); }
+});
+
+test('the driver app keeps photos on the phone before sending, and says so when they have not gone', () => {
+  assert.ok(/var it=await waitAdd\(\{type:"pickup"/.test(html) && /await waitAdd\(\{type:"delivery"/.test(html));
+  assert.ok(/classList\.remove\("hide"\); draftSave\(\);/.test(html), 'BOL pages are kept as they are taken');
+  assert.ok(!/online\(\) \? \("✓ (Signed|Shipper|Sent|Saved)/.test(html), 'never "sent" just because the phone thinks it is online');
+});

@@ -748,7 +748,11 @@ app.get('/driver', (req, res) => {
 // The cache name is versioned to the current driver build, so every deploy retires the old cache.
 const SW_JS = `// HaulProof driver service worker (auto-generated)
 var CACHE='__VERSION__';
-self.addEventListener('install', function(e){ self.skipWaiting(); });
+self.addEventListener('install', function(e){
+  self.skipWaiting();
+  // Keep the app page from the very first visit, so it opens with no signal (a miss doesn't hold up the install)
+  e.waitUntil(caches.open(CACHE).then(function(c){ return c.add('/driver'); }).catch(function(){}));
+});
 self.addEventListener('activate', function(e){
   e.waitUntil((async function(){
     var keys = await caches.keys();

@@ -1038,6 +1038,19 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
 "⚠️ Your photo was not sent":["⚠️ Su foto no se envió","⚠️ Ваше фото не отправлено"],
 "Your phone had trouble with it. Tap “Try again” first. If it keeps happening, text a photo of the BOL to your dispatcher.":["Su teléfono tuvo un problema con la foto. Primero toque “Intentar de nuevo”. Si sigue pasando, envíe una foto del BOL por mensaje a su despachador.","Телефон не смог обработать фото. Сначала нажмите «Попробовать снова». Если не помогает, отправьте фото BOL диспетчеру сообщением."],
 "🔄 Try again":["🔄 Intentar de nuevo","🔄 Попробовать снова"],
+"📱 Pickup saved on this phone":["📱 Recogida guardada en este teléfono","📱 Погрузка сохранена на этом телефоне"],
+"It sends by itself when you have signal. Open HaulProof again if you close it.":["Se envía solo cuando tenga señal. Si cierra HaulProof, vuelva a abrirlo.","Отправится само, когда появится связь. Если закроете HaulProof, откройте его снова."],
+"Saved on this phone — it sends when you have signal":["Guardado en este teléfono — se envía cuando tenga señal","Сохранено на этом телефоне — отправится, когда появится связь"],
+"Saved on this phone":["Guardado en este teléfono","Сохранено на этом телефоне"],
+"Send again":["Enviar de nuevo","Отправить снова"],
+"📷 BOL photos not sent yet":["📷 Fotos del BOL sin enviar","📷 Фото BOL ещё не отправлены"],
+"Finish sending":["Terminar de enviar","Завершить отправку"],
+"Delete these photos from the phone? They were not sent.":["¿Borrar estas fotos del teléfono? No se enviaron.","Удалить эти фото с телефона? Они не были отправлены."],
+"Delete this pickup and its photos from the phone? They were not sent.":["¿Borrar esta recogida y sus fotos del teléfono? No se enviaron.","Удалить эту погрузку и её фото с телефона? Они не были отправлены."],
+"Those photos aren't on this phone any more":["Esas fotos ya no están en este teléfono","Этих фото больше нет на телефоне"],
+"The photos aren't on this phone any more — take them again":["Las fotos ya no están en este teléfono — tómelas de nuevo","Фото больше нет на телефоне — сделайте их снова"],
+"📶 No signal — photos you take are saved and sent later.":["📶 Sin señal — las fotos que tome se guardan y se envían después.","📶 Нет связи — ваши фото сохраняются и отправятся позже."],
+"Loads as of":["Cargas a las","Грузы на"],
 "Getting your photo ready…":["Preparando su foto…","Готовим ваше фото…"],
 "Couldn't open that photo":["No se pudo abrir esa foto","Не удалось открыть фото"],
 "Clean it up":["Limpiarla","Очистить"],
@@ -1477,6 +1490,8 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
     </div>
     <!-- Daylight is the ☀ in the header; location sits beside the heading so the loads come first -->
     <div class="routehead"><h1>Today's route</h1><button class="locpill" id="locPill" type="button" aria-live="polite" style="display:none;"></button></div>
+    <div id="draftBox"></div>
+    <div class="hide" id="loadsOld" role="status" style="font-size:13.5px;font-weight:700;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:9px 12px;margin:0 0 12px;line-height:1.4;"></div>
     <div class="pullcard hide" id="myLoadsCard" style="border:2px solid var(--driver-line,var(--primary));">
       <div class="pulltitle">📋 Your loads <span id="myLoadsCount" style="color:var(--muted);font-weight:600;font-size:12px;"></span></div>
       <div id="myLoadsList"></div>
@@ -2060,7 +2075,7 @@ window.__startApp=function(){
   /* ============ connectivity + sync ============ */
   function online(){ return navigator.onLine!==false; }
   function renderCloud(){
-    var pend=loadPods().filter(function(p){return p.status==="pending";}).length;
+    var pend=loadPods().filter(function(p){return p.status==="pending";}).length+waitList().length;
     var pill=$("cloudPill"), txt=$("cloudTxt");
     pill.classList.toggle("on", online()&&pend===0);
     pill.classList.toggle("off", !online());
@@ -2072,10 +2087,9 @@ window.__startApp=function(){
   var syncing=false;
   async function syncOutbox(){
     if(!online()) { renderOutbox(); return; }
-    try{ flushDeliveryPhotoQueue(); }catch(e){}   // retry any delivery photos that couldn't upload when signal dropped
     if(syncing) return;            // prevent overlapping runs from double-uploading the same POD
     syncing=true;
-    try{ await doSync(); } finally { syncing=false; }
+    try{ await flushWaiting(); await doSync(); } finally { syncing=false; }   // photos first: a signed BOL's email carries them
   }
   async function doSync(){
     var cfg=loadCfg(); var ep=(cfg.endpoint||"").trim(), key=(cfg.apikey||"").trim();
@@ -2137,10 +2151,11 @@ window.__startApp=function(){
     if(changed) savePods(pods);
     renderOutbox(); renderCloud();
   }
-  window.addEventListener("online", function(){ renderCloud(); syncOutbox(); });
+  window.addEventListener("online", function(){ renderCloud(); syncOutbox(); drvRefreshRoute(); });
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden && waitList().length+loadPods().filter(function(p){ return p.status==="pending"; }).length) syncOutbox(); });   // back in the app: send what is waiting
   // Weak signal never fires "online" (the phone thinks it's connected the whole time), so a document that missed its
   // upload would wait until the app was reopened. Retry anything waiting every 2 minutes while the app is open.
-  setInterval(function(){ try{ if(online() && loadPods().some(function(p){ return p.status==="pending"; })) syncOutbox(); }catch(e){} }, 120000);
+  setInterval(function(){ try{ if(online() && (waitList().length || loadPods().some(function(p){ return p.status==="pending"; }))) syncOutbox(); }catch(e){} }, 120000);
   setTimeout(function(){ migrateOutboxBytes().then(function(){ try{ if(online()) syncOutbox(); }catch(e){} }); }, 1500);   // free localStorage held by older builds
   window.addEventListener("offline", function(){ renderCloud(); });
 
@@ -2154,7 +2169,7 @@ window.__startApp=function(){
     document.body.classList.toggle("pinLocked", v==="pin" || v==="setpin");
     if(v==="pin" || v==="setpin"){ if(window.__hpHideLocBar) window.__hpHideLocBar(); }
     else if(window.__locBarWanted && window.__hpShowLocBar){ window.__locBarWanted=false; setTimeout(window.__hpShowLocBar, 600); }
-    if(v==="route"){ renderRoute(); if(online()){ loadMyLoads(); loadMyDocuments(); loadDoneLoads(); loadNotices(); } }
+    if(v==="route"){ renderRoute(); renderDrafts(); if(online()){ loadMyLoads(); loadMyDocuments(); loadDoneLoads(); loadNotices(); } else loadMyLoads(); }
     if(v==="outbox"){ renderOutbox(); if(online()) syncOutbox(); }
     // First-time guide: on Home, lead to the one first step (Upload for dispatch). Clear it on other screens.
     if(v==="route") leadOn("dispatchBtn"); else leadOff("dispatchBtn");
@@ -2799,21 +2814,32 @@ window.__startApp=function(){
     card.classList.remove("hide"); $("myLoadsCount").textContent="";
     $("myLoadsList").innerHTML='<div style="padding:14px 4px;text-align:center;color:var(--muted);font-size:14.5px;line-height:1.45;">'+msg+'</div>';
   }
+  // The last list the server gave, kept on the phone: with no signal the driver still opens the load and photographs the BOL.
+  function loadsKeep(j){ try{ if(j) localStorage.setItem("hp_loads_last", JSON.stringify({k:currentKey(), at:Date.now(), loads:j.loads, labels:j.labels||null})); else localStorage.removeItem("hp_loads_last"); }catch(e){} }
+  function loadsOffline(){
+    var c=lsGet("hp_loads_last",null), ok=c && c.k===currentKey() && Array.isArray(c.loads) && c.loads.length && Date.now()-c.at<4*86400000;
+    if(!_lastMyLoads.length && ok){ if(c.labels) applyDrvLabels(c.labels); renderMyLoads(c.loads); }
+    if(!_lastMyLoads.length) return false;
+    var n=$("loadsOld"); if(n && c){ n.innerHTML='<span>📶 No signal — photos you take are saved and sent later.</span> <span>Loads as of</span> '+timeStr(new Date(c.at)); n.classList.remove("hide"); }
+    return true;
+  }
   async function loadMyLoads(){
     var card=$("myLoadsCard"); if(!card) return;
     var key=currentKey(), o=serverOrigin();
     if(!key || !o){ card.classList.add("hide"); return; }
-    if(!online()){ myLoadsNote("📶 You're offline — your loads will show again when you have signal."); return; }
+    if(!online()){ if(loadsOffline()) return; myLoadsNote("📶 You're offline — your loads will show again when you have signal."); return; }
     if(!_lastMyLoads.length) myLoadsNote('<span class="spin" style="display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:6px;"></span>Getting your loads…');
     try{
       var hdr={"X-Api-Key":key}; var unlock=loadUnlock(); if(unlock) hdr["X-Driver-Unlock"]=unlock;
-      var r=await fetch(driverApi("/my-loads"),{headers:hdr});
+      var slow=setTimeout(loadsOffline, 8000), r;
+      try{ r=await fetch(driverApi("/my-loads"),{headers:hdr}); } finally { clearTimeout(slow); }
       if(!r.ok){ updatingNote(); return; }
       var _j=(await r.json())||{}; if(_j.uiFlags) saveUiFlags(_j.uiFlags); if(_j.labels) applyDrvLabels(_j.labels);
       var loads=_j.loads||[];
+      if($("loadsOld")) $("loadsOld").classList.add("hide"); loadsKeep(loads.length?_j:null);
       if(!loads.length){ _lastMyLoads=[]; myLoadsNote("<b>No loads assigned right now.</b><br>When dispatch sends you a load, it shows up here.", "empty"); return; }
       renderMyLoads(loads);
-    }catch(e){ updatingNote(); }
+    }catch(e){ loadsOffline(); updatingNote(); }
   }
   // The server didn't answer (most often HaulProof restarting for an update, ~1 minute): say so, and try again shortly.
   var _loadsRetry=null;
@@ -2935,13 +2961,14 @@ window.__startApp=function(){
           var puGps = null; g.docs.forEach(function(d){ if(!puGps && d.pickedUpGps) puGps=d.pickedUpGps; });
           sec("Pickup");
           // "On my way to pickup": before the truck reaches the shipper (hidden once checked in at pickup or picked up).
-          if(drvFieldOn("enRoute") && !puAt && !(puT && puT.inAt)){ var er=slot("2px 0 6px"); if(erAt) renderEnRoute(er, loadId, erAt); else showEnRouteButton(er, loadId); }
+          if(drvFieldOn("enRoute") && !puAt && !waitingPickup(loadId) && !(puT && puT.inAt)){ var er=slot("2px 0 6px"); if(erAt) renderEnRoute(er, loadId, erAt); else showEnRouteButton(er, loadId); }
           // In/out times (account setting): the pickup check-in sits just above the Pickup complete button.
           if(timesOn) renderStopTimes(slot("2px 0 4px"), loadId, "pickup", 0, "pickup", puT);
           if(stepsFor(gReq, "pickup").length) renderSteps(slot("2px 0 6px"), loadId, gReq, gAnswers, "pickup", 0);
           var pr=slot("2px 0 8px");
           var puMissing = missingSteps(gReq, gAnswers, "pickup", 0);
           if(puAt) renderPickedUp(pr, loadId, puAt, puGps, 0);
+          else if(waitingPickup(loadId)) renderWaitingPickup(pr, waitingPickup(loadId));
           else if(drvFieldOn("requireEnRoute") && !erAt && !(puT && puT.inAt)) blockedNote(pr, 'Tap "On my way to pickup" first — then Pickup complete shows here');
           else if(drvFieldOn("requireStopTimes") && !(puT && puT.inAt)) blockedNote(pr, "Check in at the pickup first — then Pickup complete shows here");
           else if(puMissing.length) blockedNote(pr, "Before pickup complete: "+puMissing.join(", "));
@@ -3278,22 +3305,21 @@ window.__startApp=function(){
     setTimeout(function(){ d(null); }, 22000); }); }
   async function markPickup(loadId, btn, container, photos){
     if(!loadId) return; photos=photos||[];
-    btn.disabled=true; var _t=btn.textContent; btn.textContent="📍 Getting location…";
-    var gps=null; try{ gps=await getPickupGps(); }catch(e){}
-    try{
-      var key=currentKey(); if(!key||!online()){ btn.disabled=false; btn.textContent=_t; toast("You're offline — try the pickup again with a connection"); return; }
-      var hdr={"X-Api-Key":key,"Content-Type":"application/json"}; var unlock=loadUnlock(); if(unlock) hdr["X-Driver-Unlock"]=unlock;
-      btn.textContent = photos.length ? "📤 Saving pickup…" : "📍 Saving…";
-      var r=await fetch(driverApi("/my-loads/"+encodeURIComponent(loadId)+"/pickup"),{method:"POST",headers:hdr,body:JSON.stringify({gps:gps, photos:photos})});
-      var j=await r.json().catch(function(){return {};});
-      if(!r.ok||j.error){ btn.disabled=false; btn.textContent=_t; toast(j.error||"Couldn't save pickup"); return; }
-      var pc=j.photoCount||0;
-      renderPickedUp(container, loadId, j.pickedUpAt||Date.now(), j.pickedUpGps, pc);
-      toast(pc?("Pickup recorded · "+pc+" photo"+(pc===1?"":"s")):(gps?"Pickup recorded with location":"Pickup recorded (no location this time)"));
-      // Relay load: another driver delivers it, so it leaves this phone now (the pickup stays recorded under this driver)
-      if(j.handedOffTo){ toast("Pickup recorded · handed to "+j.handedOffTo+" for delivery"); setTimeout(loadMyLoads, 2500); return; }
-      if(drvFieldOn("stopTimes")) loadMyLoads();   // show the automatic pickup check-out + the delivery check-ins
-    }catch(e){ btn.disabled=false; btn.textContent=_t; toast("Couldn't save pickup — try again"); }
+    btn.disabled=true; btn.textContent="📍 Getting location…";
+    // On the phone first, photos and all; then the location, then the send. Closing the app at any point loses nothing.
+    var it=await waitAdd({type:"pickup", loadId:loadId, po:((_lastMyLoads.find(function(d){ return d.loadId===loadId; })||{}).poNumber)||"", holdUntil:Date.now()+30000}, photos), gps=null;
+    try{ gps=await getPickupGps(); }catch(e){}
+    waitSet(it.id,{gps:gps, holdUntil:0});
+    btn.textContent = photos.length ? "📤 Saving pickup…" : "📍 Saving…";
+    var j=await waitSend(it.id, 20000);
+    if(!j || !j.ok){ it=waitingPickup(loadId)||it; renderWaitingPickup(container, it); renderMyLoads(_lastMyLoads);
+      toast(j && j.error ? j.error : "Saved on this phone — it sends when you have signal"); return; }
+    var pc=j.photoCount||0;
+    renderPickedUp(container, loadId, j.pickedUpAt||Date.now(), j.pickedUpGps||gps, pc);
+    toast(pc?("Pickup recorded · "+pc+" photo"+(pc===1?"":"s")):(gps?"Pickup recorded with location":"Pickup recorded (no location this time)"));
+    // Relay load: another driver delivers it, so it leaves this phone now (the pickup stays recorded under this driver)
+    if(j.handedOffTo){ toast("Pickup recorded · handed to "+j.handedOffTo+" for delivery"); setTimeout(loadMyLoads, 2500); return; }
+    if(drvFieldOn("stopTimes")) loadMyLoads();   // show the automatic pickup check-out + the delivery check-ins
   }
   // ---- On my way to pickup: one tap when the truck sets off for the shipper (time + GPS), with Undo ----
   function showEnRouteButton(container, loadId){
@@ -3534,30 +3560,115 @@ window.__startApp=function(){
   // queue flushes on the next successful sync — so a required photo is never lost even if signal drops at send.
   // Returns a promise so the completion screen can AWAIT the photos landing before it uploads the signed PDF —
   // that way the server has them on the load when it auto-emails the customer, so the emailed BOL includes them.
-  function sendDeliveryPhotos(loadId, stopNum, photos){
-    if(!loadId || !photos || !photos.length) return Promise.resolve();
-    var key=currentKey();
-    if(!online() || !key){ queueDeliveryPhotos(loadId, stopNum, photos); return Promise.resolve(); }
-    var hdr={"X-Api-Key":key,"Content-Type":"application/json"}; var u=loadUnlock(); if(u) hdr["X-Driver-Unlock"]=u;
-    return fetch(driverApi("/my-loads/"+encodeURIComponent(loadId)+"/delivery-photos"),{method:"POST",headers:hdr,body:JSON.stringify({photos:photos, stopNumber:stopNum})})
-      .then(function(r){ return r.json().catch(function(){return {};}).then(function(j){ if(!r.ok||j.error) throw new Error(j.error||"save failed"); }); })
-      .catch(function(){ queueDeliveryPhotos(loadId, stopNum, photos); });
+  async function sendDeliveryPhotos(loadId, stopNum, photos){
+    if(!loadId || !photos || !photos.length) return;
+    var it=await waitAdd({type:"delivery", loadId:loadId, stopNumber:stopNum, po:hpProblemPo()}, photos);
+    await waitSend(it.id, 30000);
   }
-  function queueDeliveryPhotos(loadId, stopNum, photos){
-    try{ var q=lsGet("hp_dvq",[])||[]; q.push({loadId:loadId, stopNumber:stopNum, photos:photos, at:Date.now()}); lsSet("hp_dvq",q); }catch(e){}
+
+  // ---- Photos waiting for signal (12/23/26, Brian: "save on the phone and send later when the signal is fixed") ----
+  // Pickup and delivery photos are kept on the phone BEFORE they are sent, and come off only when the server has them.
+  // The list is in localStorage (hp_wait), the photos in IndexedDB. The server knows each one's id, so a repeat is safe.
+  var _waitMem=[];   // a phone that can't keep anything: at least hold them while the app is open
+  function waitList(){ var a=lsGet("hp_wait",[]); return (Array.isArray(a)?a:[]).concat(_waitMem||[]); }
+  function waitSet(id, patch){   // patch=null removes it
+    _waitMem=_waitMem.filter(function(x){ if(x.id!==id) return true; if(patch) Object.assign(x,patch); return !!patch; });
+    var a=lsGet("hp_wait",[]); if(!Array.isArray(a)) a=[];
+    if(a.some(function(x){ return x.id===id; })) lsSet("hp_wait", a.filter(function(x){ if(x.id===id && patch) Object.assign(x,patch); return patch || x.id!==id; }));
+    if(!patch) bytesDel(id);
+    renderCloud();
   }
-  function flushDeliveryPhotoQueue(){
-    if(!online()) return; var key=currentKey(); if(!key) return;
-    var q; try{ q=lsGet("hp_dvq",[])||[]; }catch(e){ return; }
-    if(!q.length) return;
-    var hdr={"X-Api-Key":key,"Content-Type":"application/json"}; var u=loadUnlock(); if(u) hdr["X-Driver-Unlock"]=u;
-    var remaining=[], pending=q.length;
-    q.forEach(function(item){
-      fetch(driverApi("/my-loads/"+encodeURIComponent(item.loadId)+"/delivery-photos"),{method:"POST",headers:hdr,body:JSON.stringify({photos:item.photos, stopNumber:item.stopNumber})})
-        .then(function(r){ if(!r.ok) remaining.push(item); }).catch(function(){ remaining.push(item); })
-        .then(function(){ pending--; if(pending<=0){ try{ lsSet("hp_dvq",remaining); }catch(e){} } });
+  async function waitAdd(it, photos){
+    it.id=genId(); it.at=it.at||Date.now(); it.n=photos.length;
+    var kept=!photos.length || (await idbDo("readwrite",function(st){ return st.put(photos, it.id); }))===true;
+    if(kept){ var a=lsGet("hp_wait",[]); if(!Array.isArray(a)) a=[]; a.push(it); kept=lsSet("hp_wait",a); }
+    if(!kept){ it.photos=photos; _waitMem.push(it); }
+    renderCloud(); return it;
+  }
+  var _waitRun=null, _waitDone={};
+  function flushWaiting(){ if(!_waitRun) _waitRun=doFlushWaiting().catch(function(){}).then(function(){ _waitRun=null; }); return _waitRun; }
+  async function doFlushWaiting(){
+    var tried={}, sent=0;
+    for(;;){
+      var key=currentKey(); if(!key || !online()) break;
+      var it=waitList().find(function(x){ return !tried[x.id] && !(x.holdUntil>Date.now()); }); if(!it) break;
+      tried[it.id]=1;
+      var photos=it.n ? (it.photos || await bytesGet(it.id)) : [];
+      if(it.n && !(photos && photos.length)){ waitSet(it.id,{error:"The photos aren't on this phone any more — take them again"}); continue; }
+      var hdr=drvHeaders(); hdr["Content-Type"]="application/json";
+      var stop=new AbortController(), t=setTimeout(function(){ stop.abort(); }, 180000), r, j;
+      try{
+        r=await fetch(driverApi("/my-loads/"+encodeURIComponent(it.loadId)+(it.type==="pickup"?"/pickup":"/delivery-photos")),{method:"POST",headers:hdr,signal:stop.signal,
+          body:JSON.stringify({photos:photos, gps:it.gps||null, stopNumber:it.stopNumber||null, clientId:it.id, ageMs:Math.max(0,Date.now()-it.at)})});
+        j=await r.json().catch(function(){ return {}; });
+      }catch(e){ break; }   // no signal: everything stays on the phone for the next try
+      finally{ clearTimeout(t); }
+      if(r.ok && j.ok){ _waitDone[it.id]=j; waitSet(it.id,null); sent++; continue; }
+      if(isLinkError(r.status, j.error)){ showLinkExpired(); break; }
+      if(r.ok || r.status>=500) break;
+      if(!it.error) hpProblem("upload", "Photos waiting on the phone were turned down: "+(j.error||r.status), it.po);
+      waitSet(it.id,{error:j.error||("Upload failed ("+r.status+")")});
+    }
+    if(sent && !document.hidden && !$("viewRoute").classList.contains("hide")) loadMyLoads();
+  }
+  // Try now; answers the server's reply, {error}, or null when it is still waiting (no signal, or slower than `ms`).
+  function waitSend(id, ms){
+    var look=function(){ if(_waitDone[id]) return _waitDone[id]; var x=waitList().find(function(w){ return w.id===id; }); return x && x.error ? {error:x.error} : null; };
+    var go=(_waitRun||Promise.resolve()).then(function(){ return look() || flushWaiting().then(look); });   // a run already under way may have started without it
+    return Promise.race([go, new Promise(function(res){ setTimeout(function(){ res(look()); }, ms); })]);
+  }
+  function waitingPickup(loadId){ return waitList().filter(function(x){ return x.type==="pickup" && x.loadId===loadId; }).pop(); }
+  function renderWaitingPickup(container, it){
+    container.innerHTML='<div style="background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);border-radius:10px;padding:9px 11px;font-size:13px;font-weight:700;line-height:1.4;"><span>📱 Pickup saved on this phone</span> · '+timeStr(new Date(it.at))+(it.n?(' · 📷 '+it.n):'')
+      +'<br><span style="font-weight:600;">'+(it.error?esc(it.error):"It sends by itself when you have signal. Open HaulProof again if you close it.")+'</span></div>'
+      +(it.error?'<div style="margin-top:6px;"><button class="btn sm wTry" type="button">Send again</button> <button class="btn sm ghost wDel" type="button">Delete</button></div>':'');
+    var a=container.querySelector(".wTry"), d=container.querySelector(".wDel");
+    if(a) a.addEventListener("click", async function(){ a.disabled=true; var j=await waitSend(it.id, 20000); if(j && j.ok) loadMyLoads(); else renderWaitingPickup(container, waitingPickup(it.loadId)||it); });
+    if(d) d.addEventListener("click", function(){ if(!confirm("Delete this pickup and its photos from the phone? They were not sent.")) return; waitSet(it.id,null); showPickupButton(container, it.loadId); });
+  }
+  // Delivery photos an older version kept in localStorage: move them over so they still go out.
+  (async function(){ var q=lsGet("hp_dvq",null); if(!Array.isArray(q)) return; try{ localStorage.removeItem("hp_dvq"); }catch(e){}
+    for(var i=0;i<q.length;i++) if(q[i] && q[i].photos) await waitAdd({type:"delivery", loadId:q[i].loadId, stopNumber:q[i].stopNumber, at:q[i].at}, q[i].photos); })();
+
+  // ---- BOL pages photographed but not sent yet: kept on the phone page by page, so closing the app loses nothing ----
+  var _draftId=null, _draftWork=Promise.resolve();
+  function draftList(){ var a=lsGet("hp_drafts",[]); return Array.isArray(a)?a:[]; }
+  function draftSave(){
+    if(_reup) return;
+    if(!capturedPages.length){ draftDrop(); return; }   // the driver took the last page out
+    if(!_draftId) _draftId=genId();
+    var id=_draftId, body={ pages:capturedPages.slice(), stops:capturedStops.slice(), count:capStopCount };
+    var m={ id:id, at:Date.now(), n:body.pages.length, po:($("poNum")&&$("poNum").value.trim())||"", paper:_paperUpload, dispatch:!!_dispatchUpload, loadId:_dispatchLoadId||null, back:_backToLoad };
+    _draftWork=_draftWork.then(async function(){
+      if((await idbDo("readwrite",function(st){ return st.put(body,"draft:"+id); }))!==true) return;
+      try{ localStorage.setItem("hp_drafts", JSON.stringify([m].concat(draftList().filter(function(x){ return x.id!==id; })))); }catch(e){}
+    }).catch(function(){});
+  }
+  function draftDrop(id){
+    id=id||_draftId; if(!id) return; if(id===_draftId) _draftId=null;
+    _draftWork=_draftWork.then(function(){ try{ localStorage.setItem("hp_drafts", JSON.stringify(draftList().filter(function(x){ return x.id!==id; }))); }catch(e){} return bytesDel("draft:"+id); }).then(renderDrafts).catch(function(){});
+  }
+  function renderDrafts(){
+    var box=$("draftBox"); if(!box) return; box.innerHTML="";
+    draftList().forEach(function(m){
+      if(Date.now()-m.at>7*86400000){ draftDrop(m.id); return; }
+      var c=document.createElement("div"); c.className="draftcard"; c.style.cssText="background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);border-radius:12px;padding:12px;margin:0 0 14px;font-size:14px;line-height:1.4;";
+      c.innerHTML='<b>📷 BOL photos not sent yet</b> · <span>PO '+esc(m.po||"—")+'</span> · 📷 '+m.n+'<div style="margin-top:9px;"><button class="btn sm primary dGo" type="button">Finish sending</button> <button class="btn sm ghost dDel" type="button">Delete</button></div>';
+      c.querySelector(".dGo").addEventListener("click", function(){ draftOpen(m); });
+      c.querySelector(".dDel").addEventListener("click", function(){ if(confirm("Delete these photos from the phone? They were not sent.")) draftDrop(m.id); });
+      box.appendChild(c);
     });
   }
+  async function draftOpen(m){
+    await _draftWork; var v=await bytesGet("draft:"+m.id);
+    if(!v || !v.pages || !v.pages.length){ draftDrop(m.id); toast("Those photos aren't on this phone any more"); return; }
+    _paperUpload=m.paper||null; _dispatchUpload=!!m.dispatch; pulledMeta=null; enterSign(null);
+    _dispatchLoadId=m.loadId||null; setBackToLoad(m.back||null);
+    fillDetails({ poNumber:m.po||"" }); if(m.po) setDetailsMode(false,false);
+    capturedPages=v.pages; capturedStops=v.stops; capStopCount=v.count||1; capturedMeta=v.pages.map(function(){ return {scanned:true}; });
+    _draftId=m.id; renderCapTray();
+  }
+  setTimeout(renderDrafts, 0);
 
   function arrive(s){
     s.status="arrived"; s.arriveAt=Date.now();
@@ -3787,6 +3898,7 @@ window.__startApp=function(){
   }
   function enterSign(stop){
     setBackToLoad(null);   // callers that start from a load set it again right after
+    _draftId=null;         // pages of an earlier document stay saved under their own entry
     _dispatchLoadId=null;
     _reup=null;   // leaving any re-shoot flow
     currentStop=stop;
@@ -4083,7 +4195,7 @@ window.__startApp=function(){
   });
 
   function renderCapTray(){
-    var tray=$("capTray"), box=$("capThumbs"); tray.classList.remove("hide");
+    var tray=$("capTray"), box=$("capThumbs"); tray.classList.remove("hide"); draftSave();
     var multi = capStopCount > 1;
     var n = capturedPages.length;
     $("capCount").textContent = n + (n===1?" page added":" pages added") + (multi ? (" · " + capStopCount + " stops") : "");
@@ -5066,7 +5178,7 @@ window.__startApp=function(){
       }
       if(!savePods(pods)){ pruneUploadedBytes(); var fresh=loadPods(); pods.forEach(function(p){ if(!fresh.some(function(x){ return x.id===p.id; })) fresh.push(p); }); fresh.sort(function(a,b){ return (b.createdAt||0)-(a.createdAt||0); });
         if(!savePods(fresh)){ alert("Couldn't save these stops on this phone. Nothing was sent — check your signal and tap Create again."); return; } }
-      $("stopSplit").classList.add("hide");
+      $("stopSplit").classList.add("hide"); draftDrop();
       toast(groups.length+" stops created — sign each from Your loads");
       // Reset the build screen and jump to Your loads, where each stop now shows ready to sign.
       origBytes=null; docPageStops=null; $("pages").innerHTML=""; if($("saveLaterRow")) $("saveLaterRow").classList.add("hide");
@@ -5640,7 +5752,7 @@ window.__startApp=function(){
     if(loadPods().some(function(p){ return p.id===cid && p.status!=="uploaded"; })){   // already queued from an earlier tap
       toast("Already saved — it sends on its own as soon as HaulProof is reachable");
       try{ syncOutbox(); }catch(_){}
-      showSavedConfirmation(poNum, null, paper); return;
+      showSavedConfirmation(poNum, null, paper, true); return;
     }
     // ONLINE: upload straight to the load right now, from the copy in memory. This avoids stuffing a big
     // multi-photo PDF into the phone's limited browser storage (which was silently filling up and dropping
@@ -5663,7 +5775,7 @@ window.__startApp=function(){
           var unlock=loadUnlock(); if(unlock) hdrs["X-Driver-Unlock"]=unlock;
           var _ug=lastGps||bestGps(); if(_ug&&_ug.lat!=null){ hdrs["X-POD-Gps"]=_ug.lat+","+_ug.lng;
             if(_ug.source) hdrs["X-POD-Gps-Source"]=_ug.source; if(_ug.acc!=null) hdrs["X-POD-Gps-Acc"]=String(_ug.acc); }
-          var res=await postRetrying(ep,{method:"POST",headers:hdrs,body:new Blob([bytes],{type:"application/pdf"})});
+          var res=await postRetrying(ep,{method:"POST",headers:hdrs,body:new Blob([bytes],{type:"application/pdf"}), signal:giveUpAfter(60000)});   // too slow: keep it on the phone and send in the background
           if(res.ok){ var okj=await res.json().catch(function(){return {};}); try{ loadMyLoads(); }catch(_){} showSavedConfirmation(okj.poNumber||poNum, okj.poRenamed?(okj.originalPo||poNum):null, paper);
             if(fullBytes && okj.podId) sendFullPhoto(okj.podId, cid, fullBytes);   // after the document, in the background
             return; }
@@ -5690,7 +5802,7 @@ window.__startApp=function(){
       alert("Not sent yet.\n\nHaulProof couldn't reach the office and couldn't keep this on your phone. Your photo is still here: move to better signal and tap the button again.");
       return;
     }
-    showSavedConfirmation(poNum, null, paper);
+    showSavedConfirmation(poNum, null, paper, true);
     setTimeout(function(){ try{ syncOutbox(); }catch(_){} }, 5000);   // signal often comes right back: try again shortly
   }
   // Reclaim phone storage: drop the heavy PDF bytes of PODs that already uploaded (they live on the server
@@ -5703,7 +5815,8 @@ window.__startApp=function(){
   }
   // After a save-for-later: a clear confirmation with a button that takes the driver straight to the
   // "Your loads" list where the saved doc waits to be signed.
-  function showSavedConfirmation(poNum, renamedFrom, paper){
+  function showSavedConfirmation(poNum, renamedFrom, paper, waiting){   // waiting: it is on the phone, not sent yet
+    draftDrop(); var sent=online() && !waiting;
     setGuided();   // they've completed a first upload — stop the first-time lead pulses from here on
     captureMode=false;
     $("banner").classList.remove("on");
@@ -5712,15 +5825,15 @@ window.__startApp=function(){
     ["docMeta","pages","capTray","uploadTools","drop","saveLaterRow","splitStopsBtn"].forEach(function(id){ var el=$(id); if(el) el.classList.add("hide"); });
     if($("sampleDocBtn") && $("sampleDocBtn").parentElement) $("sampleDocBtn").parentElement.classList.add("hide");
     var fromLoad = !paper && _dispatchUpload && !!_backToLoad;   // "Scan the shipper's BOL" on a load
-    if($("signCtx")) $("signCtx").textContent = paper ? (paper.stop ? "Signed BOL sent ✓ · Stop "+paper.stop+" done" : "Signed BOL sent ✓ · Load complete") : fromLoad ? "Shipper's BOL sent ✓" : "Sent to dispatch ✓";
+    if($("signCtx")) $("signCtx").textContent = !sent ? "Saved on this phone" : paper ? (paper.stop ? "Signed BOL sent ✓ · Stop "+paper.stop+" done" : "Signed BOL sent ✓ · Load complete") : fromLoad ? "Shipper's BOL sent ✓" : "Sent to dispatch ✓";
     try{ if(typeof hideLocBar==="function") hideLocBar(); }catch(e){}   // clear the fixed bottom location bar so it can't sit over the buttons
     try{ window.scrollTo(0,0); }catch(e){}                              // render the confirmation + buttons at the top, nothing to scroll to
     var da=$("doneActions"); da.classList.remove("hide"); da.innerHTML="";
-    var sb=document.createElement("div"); sb.className="connbanner "+(online()?"on":"off"); sb.style.marginBottom="12px";
-    if(paper) sb.textContent = online() ? ("✓ Signed BOL sent — "+(paper.stop?("Stop "+paper.stop+" done"):"load complete")+" · PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
-    else if(fromLoad) sb.textContent = online() ? ("✓ Shipper's BOL sent — PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
-    else if(_dispatchUpload) sb.textContent = online() ? ("✓ Sent to dispatch — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
-    else sb.textContent = online() ? ("✓ Saved to load — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will upload when you have signal");
+    var sb=document.createElement("div"); sb.className="connbanner "+(sent?"on":"off"); sb.style.marginBottom="12px";
+    if(paper) sb.textContent = sent ? ("✓ Signed BOL sent — "+(paper.stop?("Stop "+paper.stop+" done"):"load complete")+" · PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    else if(fromLoad) sb.textContent = sent ? ("✓ Shipper's BOL sent — PO "+poNum) : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    else if(_dispatchUpload) sb.textContent = sent ? ("✓ Sent to dispatch — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will send when you have signal");
+    else sb.textContent = sent ? ("✓ Saved to load — PO "+poNum+" · uploading…") : ("✓ Saved on device — PO "+poNum+" · will upload when you have signal");
     da.appendChild(sb);
     // If dispatch upload found the PO already in use, the server filed it as a new PO — tell the driver clearly.
     if(renamedFrom && renamedFrom!==poNum){
@@ -5730,7 +5843,8 @@ window.__startApp=function(){
       da.appendChild(rn);
     }
     var note=document.createElement("div"); note.style.cssText="font-size:14px;color:var(--muted);margin:0 0 16px;";
-    note.textContent = paper ? "That's your POD — dispatch has it. You're done with "+(paper.stop?"this stop":"this load")+"."
+    note.textContent = !sent ? "It sends by itself when you have signal. Open HaulProof again if you close it."
+      : paper ? "That's your POD — dispatch has it. You're done with "+(paper.stop?"this stop":"this load")+"."
       : fromLoad ? "It's on this load — dispatch has it. Carry on with the load."
       : _dispatchUpload
       ? "Dispatch will set it up. It'll appear under “Your loads” as Ready to sign when they're done."
@@ -5748,6 +5862,7 @@ window.__startApp=function(){
   // POD. Returns {ok,resp} | {linkError:true} | {error} | {network:true}.
   // POST that rides out a server restart: the deploy-retry script in <head> waits out a 502/503/504 (HaulProof
   // updating) for up to 3 minutes. The caller's X-POD-ClientId keeps a retry from filing a duplicate.
+  function giveUpAfter(ms){ var a=new AbortController(); setTimeout(function(){ a.abort(); }, ms); return a.signal; }
   async function postRetrying(ep, opts){ return fetch(ep, opts); }
   async function uploadSignedNow(pod, bytes){
     var cfg=loadCfg(); var ep=(cfg.endpoint||"").trim(), key=(cfg.apikey||"").trim();
