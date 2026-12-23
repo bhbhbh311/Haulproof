@@ -22,6 +22,7 @@
     "express": "^4.19.2",
     "jpeg-js": "^0.4.4",
     "jsonwebtoken": "^9.0.2",
+    "libheif-js": "1.23.7",
     "nodemailer": "^10.2.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^3.11.174"

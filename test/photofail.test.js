@@ -39,3 +39,21 @@ test('the phone reports the failure: one plain log line, only for a real driver 
   assert.ok(!/\n/.test(lines[0]), 'one line, whatever the phone sends');
   assert.equal(lines.length, 30);
 });
+
+test('HEIC photos: every way of adding a photo converts one the phone cannot open, with files that are really there', () => {
+  assert.ok(/function fileToDataUrl\(f\)\{ return openable\(f\)/.test(html) && /function smallPhoto\(f\)\{\s*return openable\(f\)/.test(html));
+  const worker = fs.readFileSync(path.join(__dirname, '..', 'heic-worker.js'), 'utf8'), server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const lib = /importScripts\('([^']+)'\)/.exec(worker)[1], version = require('../package.json').dependencies['libheif-js'];
+  assert.equal(lib, '/vendor/libheif-' + version + '.js', 'a new converter version needs a new name');
+  assert.ok(server.includes("app.get('" + lib + "'") && server.includes("app.get('/vendor/heic-worker.js'"));
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'node_modules/libheif-js/libheif-wasm/libheif-bundle.js')));
+});
+
+test('a failed check for a new version is not reported as a problem', () => {
+  assert.ok(/reg\.update\(\); if\(p && p\.catch\) p\.catch\(/.test(html));
+  const P = require('../problems'), req = { get: () => 'phone' }, who = { who: 'T', whoId: 't1', company: 'C' };
+  const sw = "Failed to update a ServiceWorker for scope ('https://x/driver') with script ('https://x/sw.js'): ";
+  P.fromPage(req, 'driver', { kind: 'script', message: sw + 'An unknown error occurred when fetching the script.' }, who);
+  P.fromPage(req, 'driver', { kind: 'script', message: 'x is not defined' }, who);
+  assert.deepEqual(P.list(1).filter(p => p.whoId === 't1').map(p => p.message), ['x is not defined']);
+});

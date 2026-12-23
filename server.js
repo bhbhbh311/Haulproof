@@ -818,6 +818,9 @@ function _aiAsset(res, file, type) {
 }
 app.get('/vendor/ort.wasm.min.js', (_req, res) => _aiAsset(res, 'ort.wasm.min.js', 'text/javascript'));
 app.get('/vendor/ort-wasm-simd.wasm', (_req, res) => _aiAsset(res, 'ort-wasm-simd.wasm', 'application/wasm'));
+// HEIC photos (some Android phones) are turned into JPEG on the phone. The version is in the name because phones keep it for a year.
+app.get('/vendor/libheif-1.23.7.js', (_req, res) => _aiAsset(res, 'node_modules/libheif-js/libheif-wasm/libheif-bundle.js', 'text/javascript'));
+app.get('/vendor/heic-worker.js', (_req, res) => { res.set('Cache-Control', 'no-cache'); res.type('text/javascript'); res.sendFile(path.join(__dirname, 'heic-worker.js')); });
 app.get('/vendor/u2netp.onnx', (_req, res) => _aiAsset(res, 'u2netp.onnx', 'application/octet-stream'));
 
 // --- public marketing landing page at the root; the portal app lives at /app ---

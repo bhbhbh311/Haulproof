@@ -1038,6 +1038,7 @@ window.HP_I18N = {"Ready · runs fully offline on this device":["Listo · funcio
 "⚠️ Your photo was not sent":["⚠️ Su foto no se envió","⚠️ Ваше фото не отправлено"],
 "Your phone had trouble with it. Tap “Try again” first. If it keeps happening, text a photo of the BOL to your dispatcher.":["Su teléfono tuvo un problema con la foto. Primero toque “Intentar de nuevo”. Si sigue pasando, envíe una foto del BOL por mensaje a su despachador.","Телефон не смог обработать фото. Сначала нажмите «Попробовать снова». Если не помогает, отправьте фото BOL диспетчеру сообщением."],
 "🔄 Try again":["🔄 Intentar de nuevo","🔄 Попробовать снова"],
+"Getting your photo ready…":["Preparando su foto…","Готовим ваше фото…"],
 "Couldn't open that photo":["No se pudo abrir esa foto","Не удалось открыть фото"],
 "Clean it up":["Limpiarla","Очистить"],
 "Cropped for you. Looks right? Use it — or tap ‹ Back to move the corners.":["Recortada para usted. ¿Se ve bien? Úsela — o toque ‹ Atrás para mover las esquinas.","Обрезано автоматически. Всё верно? Используйте — или нажмите ‹ Назад, чтобы сдвинуть углы."],
@@ -3869,8 +3870,8 @@ window.__startApp=function(){
   }
   // A small copy (1800 px, still readable) decoded straight from the file: far less memory than the full picture.
   function smallPhoto(f){
-    return new Promise(function(res,rej){
-      var u=URL.createObjectURL(f), im=new Image();
+    return openable(f).then(function(b){ return new Promise(function(res,rej){
+      var u=URL.createObjectURL(b), im=new Image();
       im.onload=function(){
         try{
           var w=im.naturalWidth, h=im.naturalHeight, s=Math.min(1,1800/Math.max(w,h)), c=document.createElement("canvas");
@@ -3883,13 +3884,14 @@ window.__startApp=function(){
       };
       im.onerror=function(){ URL.revokeObjectURL(u); rej(new Error("small copy decode failed")); };
       im.src=u;
-    });
+    }); });
   }
   function goodJpeg(u){ return typeof u==="string" && u.length>1000 && u.indexOf("data:image/jpeg")===0; }   // out of memory, Safari hands back "data:,"
   function freeCanvas(c){ if(c){ c.width=0; c.height=0; } }   // iPhones cap total canvas memory; give it back right away
+  var HEIC_WAIT=60000;   // a HEIC may need the converter downloaded first, on whatever signal there is
   function addPhoto(f, done, reopen){
     hidePhotoFail();
-    var settled=false, wait=setTimeout(function(){ giveUp("timeout", "no answer from the phone"); }, 25000);
+    var settled=false, wait=setTimeout(function(){ giveUp("timeout", "no answer from the phone"); }, isHeic(f) ? 2*HEIC_WAIT+15000 : 25000);   // HEIC: room for a second try
     function opened(){ settled=true; clearTimeout(wait); hidePhotoFail(); }
     function giveUp(step, e){ if(settled) return; settled=true; clearTimeout(wait); reportPhotoProblem(step, e, f);
       showPhotoFail(function(){ addPhoto(f, done, reopen); }); }
@@ -4773,14 +4775,39 @@ window.__startApp=function(){
   }
   // ================= end scan editor =================
 
-  function fileToDataUrl(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){res(r.result);}; r.onerror=rej; r.readAsDataURL(f); }); }
+  function fileToDataUrl(f){ return openable(f).then(function(b){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){res(r.result);}; r.onerror=rej; r.readAsDataURL(b); }); }); }
+  // Some Android phones save photos as HEIC, which their browser can't open. Those are turned into a JPEG first
+  // (heic-worker.js); every other photo, and a HEIC the phone can open itself (iPhone), is used as it is.
+  function isHeic(f){ return !!f && (/^image\/hei[cf]/i.test(f.type||"") || /\.hei[cf]$/i.test(f.name||"")); }
+  var _heicDone=new WeakMap();   // so "Try again" doesn't convert the same photo twice
+  function openable(f){
+    if(!isHeic(f)) return Promise.resolve(f);
+    if(_heicDone.has(f)) return Promise.resolve(_heicDone.get(f));
+    return new Promise(function(res){
+      var u=URL.createObjectURL(f), im=new Image();
+      im.onload=function(){ URL.revokeObjectURL(u); res(true); }; im.onerror=function(){ URL.revokeObjectURL(u); res(false); }; im.src=u;
+    }).then(function(opens){ return opens ? f : heicToJpeg(f); }).then(function(b){ _heicDone.set(f,b); return b; });
+  }
+  function heicToJpeg(f){
+    var note=document.createElement("div"); note.setAttribute("role","status");
+    note.style.cssText="position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top,0px) + 74px);z-index:99999;background:#1f5ad6;color:#fff;font:700 15px/1.35 system-ui,sans-serif;padding:13px 16px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);text-align:center;";
+    note.textContent="Getting your photo ready…"; document.body.appendChild(note);
+    var w=null, t=null;
+    return f.arrayBuffer().then(function(buf){ return new Promise(function(res,rej){
+      t=setTimeout(function(){ rej(new Error("HEIC: took too long")); }, HEIC_WAIT);
+      w=new Worker("/vendor/heic-worker.js");
+      w.onmessage=function(e){ if(e.data && e.data.jpeg) res(e.data.jpeg); else rej(new Error("HEIC: "+((e.data&&e.data.error)||"no answer"))); };
+      w.onerror=function(e){ rej(new Error("HEIC: "+((e&&e.message)||"converter did not load"))); };
+      w.postMessage(buf,[buf]);
+    }); }).finally(function(){ clearTimeout(t); if(w) w.terminate(); note.remove(); });
+  }
   function fileToBytes(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){res(new Uint8Array(r.result));}; r.onerror=rej; r.readAsArrayBuffer(f); }); }
 
   // Handle whatever the file picker returned. A PDF wins; otherwise combine every image into one multi-page PDF.
   async function readFiles(fs){
     var pdf=fs.filter(function(f){return f.type==="application/pdf";})[0];
     if(pdf){ startDoc(await fileToBytes(pdf)); return; }
-    var imgs=fs.filter(function(f){return /^image\//.test(f.type);});
+    var imgs=fs.filter(function(f){return /^image\//.test(f.type) || isHeic(f);});
     if(!imgs.length){ toast("Choose a PDF or photos"); return; }
     // Photos go through the scan editor one at a time, then land in the page tray to review.
     scanQueue(imgs, 0);   // read one at a time: a stack of full photos in memory at once is what a phone chokes on
@@ -6236,7 +6263,8 @@ if(window.__LIBS) window.__startApp();
   // scopeless call created — it never controlled the driver page, so its updates never reached drivers.
   try{ navigator.serviceWorker.getRegistrations().then(function(regs){ regs.forEach(function(r){ try{ if(new URL(r.scope).pathname==="/") r.unregister(); }catch(e){} }); }); }catch(e){}
   navigator.serviceWorker.register("/sw.js",{scope:"/driver"}).then(function(reg){
-    function tick(){ try{ reg.update(); }catch(e){} tryReload(); }
+    // A check that can't get through (weak signal) is normal: the next one is a minute away, so it isn't a problem to report.
+    function tick(){ try{ var p=reg.update(); if(p && p.catch) p.catch(function(){}); }catch(e){} tryReload(); }
     setInterval(tick, 60000);                                                           // re-check every minute
     document.addEventListener("visibilitychange", function(){ if(!document.hidden) tick(); });  // and on reopen
     window.addEventListener("focus", tick);

@@ -59,6 +59,8 @@ function record({ source, kind, message, page, po, who, whoId, company, device, 
 // What a page sends: { kind, message, page, po, at }. `at` is when it happened, if the phone had to wait for signal.
 function fromPage(req, source, b, person) {
   b = b || {};
+  // A driver app still on the version before 12/23/26 reports every update check that had no signal. Nothing is wrong.
+  if (/^Failed to update a ServiceWorker.*unknown error occurred when fetching/.test(String(b.message || ''))) return;
   const late = Number(b.at) && Date.now() - Number(b.at) > 5 * 60000 ? ' (happened ' + when(Number(b.at)) + ')' : '';
   record({ source, kind: b.kind, message: clean(b.message, 440) + late, page: b.page, po: b.po, device: req.get('user-agent'), ...person });
 }
